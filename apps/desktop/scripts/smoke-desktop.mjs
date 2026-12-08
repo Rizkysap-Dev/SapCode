@@ -194,8 +194,52 @@ try {
   });
   assert.equal(okMcpRes.status, 201);
 
+  const pairTokRes = await fetch(`${smokeInfo.baseUrl}/v1/nodes/pairing-token`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ ttlSeconds: 120, label: 'smoke-companion' }),
+  });
+  assert.equal(pairTokRes.status, 201);
+  const pairTokJson = await pairTokRes.json();
+
+  const pairRes = await fetch(`${smokeInfo.baseUrl}/v1/nodes/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      pairingToken: pairTokJson.pairingToken,
+      name: 'Smoke Companion',
+      platform: 'cli-smoke',
+      role: 'client',
+      capabilities: ['events:read'],
+    }),
+  });
+  assert.equal(pairRes.status, 201);
+  const pairJson = await pairRes.json();
+
+  const nodeHealthRes = await fetch(`${smokeInfo.baseUrl}/v1/health`, {
+    headers: { authorization: `Bearer ${pairJson.nodeToken}` },
+  });
+  assert.equal(nodeHealthRes.status, 200);
+
+  const revokeNodeRes = await fetch(
+    `${smokeInfo.baseUrl}/v1/nodes/${pairJson.node.id}/revoke`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${smokeInfo.token}` },
+    },
+  );
+  assert.equal(revokeNodeRes.status, 200);
+
+  const revokedHealthRes = await fetch(`${smokeInfo.baseUrl}/v1/health`, {
+    headers: { authorization: `Bearer ${pairJson.nodeToken}` },
+  });
+  assert.equal(revokedHealthRes.status, 401);
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}, pairedNode=${pairJson.node.id}`,
   );
 } finally {
   if (corePid) {

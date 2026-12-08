@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import {
@@ -13,6 +13,7 @@ import {
   CreateMcpServerInputSchema,
   CreateMemoryEntryInputSchema,
   CreateOrchestrationRunInputSchema,
+  CreatePairingTokenInputSchema,
   CreateProjectInputSchema,
   CreatePtyInputSchema,
   CreateSessionInputSchema,
@@ -23,6 +24,9 @@ import {
   McpToolCallInputSchema,
   MemoryExportBundleSchema,
   MemoryScopeSchema,
+  NodeHeartbeatInputSchema,
+  type PairedNode,
+  PairNodeInputSchema,
   PtyResizeInputSchema,
   PtyWriteInputSchema,
   type RecoveredSession,
@@ -60,7 +64,14 @@ import {
   PathSecurityError,
 } from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
-import { isAllowedOrigin, verifyBearerToken, WsTicketManager } from './auth.js';
+import {
+  extractBearerToken,
+  hashTokenSha256,
+  isAllowedOrigin,
+  PairingTokenManager,
+  verifyBearerToken,
+  WsTicketManager,
+} from './auth.js';
 import { CommandOutputHub } from './command-output-hub.js';
 import {
   callMcpServerTool,
@@ -152,6 +163,11 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const outputHub = new CommandOutputHub();
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
   const ticketManager = new WsTicketManager();
+  const pairingTokens = new PairingTokenManager();
+  const requestPrincipals = new WeakMap<
+    FastifyRequest,
+    { readonly kind: 'owner' } | { readonly kind: 'node'; readonly node: PairedNode }
+  >();
   const sessionSubscribers = new Map<string, Set<WebSocket>>();
   const ptyManager = new PtyManager({
     outputHub,
@@ -173,21 +189,48 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const app = Fastify({ logger: false });
   await app.register(websocket);
 
+  function isOwnerOnlyPath(method: string, urlPath: string): boolean {
+    if (urlPath === '/v1/nodes/pairing-token') return true;
+    if (urlPath === '/v1/nodes' && method === 'GET') return true;
+    if (/^\/v1\/nodes\/[^/]+\/revoke$/u.test(urlPath)) return true;
+    if (urlPath === '/v1/emergency-stop') return true;
+    if (urlPath === '/v1/pty' || urlPath.startsWith('/v1/pty/')) return true;
+    return false;
+  }
+
   app.addHook('onRequest', async (request, reply) => {
     if (!isAllowedOrigin(request.headers.origin, allowedOrigins)) {
       return reply.code(403).send({ error: 'ORIGIN_FORBIDDEN' });
     }
-    const urlPath = request.url.split('?')[0];
-    if (
-      urlPath === '/v1/events/ws' ||
-      (urlPath !== undefined && /^\/v1\/pty\/[^/]+\/ws$/u.test(urlPath))
-    ) {
+    const urlPath = request.url.split('?')[0] ?? '';
+    if (urlPath === '/v1/events/ws' || /^\/v1\/pty\/[^/]+\/ws$/u.test(urlPath)) {
       // WebSocket routes authenticate via single-use ticket during handler check
       return;
     }
-    if (!verifyBearerToken(request.headers.authorization, token)) {
-      return reply.code(401).send({ error: 'UNAUTHORIZED' });
+    if (urlPath === '/v1/nodes/pair' && request.method === 'POST') {
+      // Pairing consumes a single-use cryptographic pairingToken inside the handler
+      return;
     }
+
+    if (verifyBearerToken(request.headers.authorization, token)) {
+      requestPrincipals.set(request, { kind: 'owner' });
+      return;
+    }
+
+    const rawBearer = extractBearerToken(request.headers.authorization);
+    if (rawBearer) {
+      const node = await storage.findActiveNodeByTokenHash(hashTokenSha256(rawBearer));
+      if (node) {
+        if (isOwnerOnlyPath(request.method, urlPath)) {
+          return reply.code(403).send({ error: 'OWNER_ONLY' });
+        }
+        requestPrincipals.set(request, { kind: 'node', node });
+        void storage.touchPairedNode(node.id).catch(() => undefined);
+        return;
+      }
+    }
+
+    return reply.code(401).send({ error: 'UNAUTHORIZED' });
   });
 
   app.get('/v1/health', async () => {
@@ -200,9 +243,105 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     });
   });
 
-  app.post('/v1/auth/ws-ticket', async () => {
-    return ticketManager.issue();
+  app.post('/v1/auth/ws-ticket', async (request) => {
+    const principal = requestPrincipals.get(request);
+    const principalId = principal?.kind === 'node' ? principal.node.id : 'local-owner';
+    return ticketManager.issue(Date.now(), principalId);
   });
+
+  app.post('/v1/nodes/pairing-token', async (request, reply) => {
+    const parsed = CreatePairingTokenInputSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const issued = pairingTokens.issue(parsed.data.ttlSeconds, parsed.data.label);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'node.pairing_token.issue',
+      target: parsed.data.label ?? 'default',
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return reply.code(201).send(issued);
+  });
+
+  app.post('/v1/nodes/pair', async (request, reply) => {
+    const parsed = PairNodeInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const consumed = pairingTokens.consume(parsed.data.pairingToken);
+    if (!consumed.ok) {
+      return reply.code(401).send({
+        error: 'INVALID_PAIRING_TOKEN',
+        message: 'Pairing token is invalid, expired, or already used',
+      });
+    }
+    const nodeToken = `sapnode_${crypto.randomBytes(32).toString('hex')}`;
+    const node = await storage.createPairedNode({
+      name: parsed.data.name,
+      platform: parsed.data.platform,
+      role: parsed.data.role,
+      capabilities: parsed.data.capabilities,
+      tokenSha256: hashTokenSha256(nodeToken),
+    });
+    await storage.recordAudit({
+      actor: node.id,
+      action: 'node.pair',
+      target: node.name,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return reply.code(201).send({ node, nodeToken });
+  });
+
+  app.get('/v1/nodes', async () => {
+    return storage.listPairedNodes();
+  });
+
+  app.post('/v1/nodes/heartbeat', async (request, reply) => {
+    const principal = requestPrincipals.get(request);
+    if (!principal || principal.kind !== 'node') {
+      return reply.code(400).send({ error: 'NODE_AUTH_REQUIRED' });
+    }
+    const parsed = NodeHeartbeatInputSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const updated = await storage.touchPairedNode(principal.node.id, parsed.data.capabilities);
+    if (!updated) {
+      return reply.code(401).send({ error: 'UNAUTHORIZED' });
+    }
+    return updated;
+  });
+
+  app.post<{ Params: { nodeId: string } }>(
+    '/v1/nodes/:nodeId/revoke',
+    async (request, reply) => {
+      const revoked = await storage.revokePairedNode(request.params.nodeId);
+      if (!revoked) {
+        return reply.code(404).send({ error: 'NODE_NOT_FOUND' });
+      }
+      ticketManager.revokePrincipal(revoked.id);
+      for (const subs of sessionSubscribers.values()) {
+        for (const ws of Array.from(subs)) {
+          const tagged = ws as WebSocket & { __sapcodePrincipalId?: string };
+          if (tagged.__sapcodePrincipalId === revoked.id) {
+            ws.close(4403, 'NODE_REVOKED');
+            subs.delete(ws);
+          }
+        }
+      }
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'node.revoke',
+        target: revoked.id,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return revoked;
+    },
+  );
 
   app.get('/v1/agents', async () => {
     return agentRegistry.listDescriptors();
@@ -1252,7 +1391,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     '/v1/events/ws',
     { websocket: true },
     (socket, request) => {
-      if (!ticketManager.consume(request.query.ticket)) {
+      const ticketAuth = ticketManager.consumeWithPrincipal(request.query.ticket);
+      if (!ticketAuth.valid) {
         socket.close(4401, 'UNAUTHORIZED');
         return;
       }
@@ -1261,6 +1401,9 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         socket.close(4400, 'SESSION_ID_REQUIRED');
         return;
       }
+
+      (socket as WebSocket & { __sapcodePrincipalId?: string }).__sapcodePrincipalId =
+        ticketAuth.principalId;
 
       const afterSeqRaw = Number(request.query.afterSeq ?? '0');
       let lastDeliveredSeq = Number.isFinite(afterSeqRaw) && afterSeqRaw >= 0 ? Math.floor(afterSeqRaw) : 0;

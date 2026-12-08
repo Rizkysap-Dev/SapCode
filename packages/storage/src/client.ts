@@ -17,10 +17,12 @@ import type {
   McpServer,
   MemoryEntry,
   MemoryScope,
+  NodeRole,
   OrchestrationRun,
   OrchestrationStatus,
   OrchestrationTask,
   OrchestrationTaskStatus,
+  PairedNode,
   PermissionProfile,
   Project,
   RecoveredSession,
@@ -381,6 +383,41 @@ export class StorageClient {
 
   deleteSkill(skillId: string): Promise<boolean> {
     return this.#call((id) => ({ id, op: 'deleteSkill', skillId }));
+  }
+
+  createPairedNode(input: {
+    readonly name: string;
+    readonly platform: string;
+    readonly role: NodeRole;
+    readonly capabilities: readonly string[];
+    readonly tokenSha256: string;
+  }): Promise<PairedNode> {
+    return this.#call((id) => ({ id, op: 'createPairedNode', input }));
+  }
+
+  listPairedNodes(): Promise<PairedNode[]> {
+    return this.#call((id) => ({ id, op: 'listPairedNodes' }));
+  }
+
+  getPairedNode(nodeId: string): Promise<PairedNode | null> {
+    return this.#call((id) => ({ id, op: 'getPairedNode', nodeId }));
+  }
+
+  findActiveNodeByTokenHash(tokenSha256: string): Promise<PairedNode | null> {
+    return this.#call((id) => ({ id, op: 'findActiveNodeByTokenHash', tokenSha256 }));
+  }
+
+  touchPairedNode(nodeId: string, capabilities?: readonly string[]): Promise<PairedNode | null> {
+    return this.#call((id) => ({
+      id,
+      op: 'touchPairedNode',
+      nodeId,
+      ...(capabilities !== undefined ? { capabilities } : {}),
+    }));
+  }
+
+  revokePairedNode(nodeId: string): Promise<PairedNode | null> {
+    return this.#call((id) => ({ id, op: 'revokePairedNode', nodeId }));
   }
 
   async close(): Promise<void> {

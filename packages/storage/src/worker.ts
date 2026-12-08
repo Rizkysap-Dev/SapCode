@@ -18,10 +18,12 @@ import type {
   McpTransport,
   MemoryEntry,
   MemoryScope,
+  NodeRole,
   OrchestrationRun,
   OrchestrationStatus,
   OrchestrationTask,
   OrchestrationTaskStatus,
+  PairedNode,
   PermissionProfile,
   Project,
   RecoveredSession,
@@ -219,6 +221,27 @@ export type StorageRpcRequest =
       readonly patch: UpdateSkillInput;
     }
   | { readonly id: string; readonly op: 'deleteSkill'; readonly skillId: string }
+  | {
+      readonly id: string;
+      readonly op: 'createPairedNode';
+      readonly input: {
+        readonly name: string;
+        readonly platform: string;
+        readonly role: NodeRole;
+        readonly capabilities: readonly string[];
+        readonly tokenSha256: string;
+      };
+    }
+  | { readonly id: string; readonly op: 'listPairedNodes' }
+  | { readonly id: string; readonly op: 'getPairedNode'; readonly nodeId: string }
+  | { readonly id: string; readonly op: 'findActiveNodeByTokenHash'; readonly tokenSha256: string }
+  | {
+      readonly id: string;
+      readonly op: 'touchPairedNode';
+      readonly nodeId: string;
+      readonly capabilities?: readonly string[];
+    }
+  | { readonly id: string; readonly op: 'revokePairedNode'; readonly nodeId: string }
   | { readonly id: string; readonly op: 'close' };
 
 export type StorageRpcResponse =
@@ -335,6 +358,22 @@ function mapMcpServer(row: Record<string, unknown>): McpServer {
     enabled: Number(row.enabled) === 1,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+  };
+}
+
+function mapPairedNode(row: Record<string, unknown>): PairedNode {
+  const revokedAt =
+    row.revoked_at === null || row.revoked_at === undefined ? null : String(row.revoked_at);
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    platform: String(row.platform),
+    role: row.role as NodeRole,
+    capabilities: JSON.parse(String(row.capabilities_json)) as string[],
+    status: revokedAt === null ? 'active' : 'revoked',
+    pairedAt: String(row.paired_at),
+    lastSeenAt: String(row.last_seen_at),
+    revokedAt,
   };
 }
 
@@ -1379,6 +1418,80 @@ function handleRequest(req: StorageRpcRequest): unknown {
     case 'deleteSkill': {
       const info = db.prepare('DELETE FROM skills_registry WHERE id = ?').run(req.skillId);
       return Number(info.changes) > 0;
+    }
+    case 'createPairedNode': {
+      const id = `nod_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const safeName = redactSecrets(req.input.name);
+      db.prepare(
+        `INSERT INTO paired_nodes (
+           id, name, platform, role, capabilities_json, token_sha256, paired_at, last_seen_at, revoked_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      ).run(
+        id,
+        safeName,
+        req.input.platform,
+        req.input.role,
+        JSON.stringify(req.input.capabilities),
+        req.input.tokenSha256,
+        now,
+        now,
+      );
+      return {
+        id,
+        name: safeName,
+        platform: req.input.platform,
+        role: req.input.role,
+        capabilities: [...req.input.capabilities],
+        status: 'active',
+        pairedAt: now,
+        lastSeenAt: now,
+        revokedAt: null,
+      } satisfies PairedNode;
+    }
+    case 'listPairedNodes': {
+      const rows = db
+        .prepare('SELECT * FROM paired_nodes ORDER BY paired_at DESC')
+        .all() as Record<string, unknown>[];
+      return rows.map(mapPairedNode);
+    }
+    case 'getPairedNode': {
+      const row = db
+        .prepare('SELECT * FROM paired_nodes WHERE id = ?')
+        .get(req.nodeId) as Record<string, unknown> | undefined;
+      return row ? mapPairedNode(row) : null;
+    }
+    case 'findActiveNodeByTokenHash': {
+      const row = db
+        .prepare('SELECT * FROM paired_nodes WHERE token_sha256 = ? AND revoked_at IS NULL')
+        .get(req.tokenSha256) as Record<string, unknown> | undefined;
+      return row ? mapPairedNode(row) : null;
+    }
+    case 'touchPairedNode': {
+      const now = new Date().toISOString();
+      if (req.capabilities !== undefined) {
+        db.prepare(
+          'UPDATE paired_nodes SET last_seen_at = ?, capabilities_json = ? WHERE id = ? AND revoked_at IS NULL',
+        ).run(now, JSON.stringify(req.capabilities), req.nodeId);
+      } else {
+        db.prepare(
+          'UPDATE paired_nodes SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL',
+        ).run(now, req.nodeId);
+      }
+      const row = db
+        .prepare('SELECT * FROM paired_nodes WHERE id = ?')
+        .get(req.nodeId) as Record<string, unknown> | undefined;
+      return row ? mapPairedNode(row) : null;
+    }
+    case 'revokePairedNode': {
+      const now = new Date().toISOString();
+      db.prepare(
+        'UPDATE paired_nodes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+      ).run(now, req.nodeId);
+      const row = db
+        .prepare('SELECT * FROM paired_nodes WHERE id = ?')
+        .get(req.nodeId) as Record<string, unknown> | undefined;
+      return row ? mapPairedNode(row) : null;
     }
     case 'close': {
       db.close();

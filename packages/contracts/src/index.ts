@@ -4,6 +4,7 @@ export * from './events.js';
 export * from './extensions.js';
 export * from './git.js';
 export * from './memory.js';
+export * from './nodes.js';
 export * from './orchestration.js';
 export * from './policy.js';
 export * from './projects.js';

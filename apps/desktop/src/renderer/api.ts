@@ -25,6 +25,8 @@ import type {
   MemorySearchHit,
   OrchestrationRun,
   OsSandboxCapabilities,
+  PairedNode,
+  PairingTokenResponse,
   PermissionProfile,
   Project,
   PtyInfo,
@@ -494,6 +496,24 @@ export class CoreApiClient {
 
   async killPty(ptyId: string): Promise<{ readonly ok: true }> {
     return this.#request<{ readonly ok: true }>('DELETE', `/v1/pty/${encodeURIComponent(ptyId)}`);
+  }
+
+  async listPairedNodes(): Promise<PairedNode[]> {
+    return this.#request<PairedNode[]>('GET', '/v1/nodes');
+  }
+
+  async createPairingToken(ttlSeconds = 300, label?: string): Promise<PairingTokenResponse> {
+    return this.#request<PairingTokenResponse>('POST', '/v1/nodes/pairing-token', {
+      ttlSeconds,
+      ...(label !== undefined ? { label } : {}),
+    });
+  }
+
+  async revokePairedNode(nodeId: string): Promise<PairedNode> {
+    return this.#request<PairedNode>(
+      'POST',
+      `/v1/nodes/${encodeURIComponent(nodeId)}/revoke`,
+    );
   }
 
   async #request<T>(method: string, reqPath: string, body?: unknown): Promise<T> {

@@ -19,12 +19,15 @@ import {
   CreateMcpServerInputSchema,
   CreateMemoryEntryInputSchema,
   CreateOrchestrationRunInputSchema,
+  CreatePairingTokenInputSchema,
   CreatePtyInputSchema,
   CustomAgentExportBundleSchema,
   FileEntrySchema,
   HandoffBundleSchema,
   MemoryExportBundleSchema,
   OsSandboxCapabilitiesSchema,
+  PairNodeInputSchema,
+  PairedNodeSchema,
   RecoveredSessionSchema,
   SearchMemoryInputSchema,
   VaultCredentialRefSchema,
@@ -259,5 +262,28 @@ describe('@sapcode/contracts', () => {
       diagnostic: 'Available',
     });
     expect(sb.supported).toBe(true);
+
+    const pt = CreatePairingTokenInputSchema.parse({});
+    expect(pt.ttlSeconds).toBe(300);
+
+    const pairIn = PairNodeInputSchema.parse({
+      pairingToken: 'pair_abc',
+      name: 'MacBook Pro Remote',
+      platform: 'darwin',
+    });
+    expect(pairIn.role).toBe('client');
+
+    const node = PairedNodeSchema.parse({
+      id: 'nod_1',
+      name: 'MacBook Pro Remote',
+      platform: 'darwin',
+      role: 'client',
+      capabilities: ['streaming'],
+      status: 'active',
+      pairedAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+      revokedAt: null,
+    });
+    expect(node.status).toBe('active');
   });
 });

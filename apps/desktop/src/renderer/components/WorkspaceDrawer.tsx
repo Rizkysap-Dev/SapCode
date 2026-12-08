@@ -15,6 +15,8 @@ import type {
   MemoryScope,
   OrchestrationRun,
   OsSandboxCapabilities,
+  PairedNode,
+  PairingTokenResponse,
   PermissionProfile,
   Project,
   ReadFileResponse,
@@ -74,7 +76,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [taskAPrompt, setTaskAPrompt] = useState('Inspect workspace structure');
   const [taskBPrompt, setTaskBPrompt] = useState('Review recent diffs');
   const [useWorktrees, setUseWorktrees] = useState(false);
-  const [extSubView, setExtSubView] = useState<'mcp' | 'skills'>('mcp');
+  const [extSubView, setExtSubView] = useState<'mcp' | 'skills' | 'nodes'>('mcp');
   const [sandboxCaps, setSandboxCaps] = useState<OsSandboxCapabilities | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [mcpProbeMap, setMcpProbeMap] = useState<Record<string, McpHealthResult>>({});
@@ -83,6 +85,9 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [mcpArgsText, setMcpArgsText] = useState('');
   const [mcpAllowedText, setMcpAllowedText] = useState('');
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [nodes, setNodes] = useState<PairedNode[]>([]);
+  const [pairingLabel, setPairingLabel] = useState('');
+  const [pairingToken, setPairingToken] = useState<PairingTokenResponse | null>(null);
   const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -158,11 +163,13 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       api.getSandboxCapabilities(),
       props.project ? api.listMcpServers(props.project.id) : Promise.resolve([]),
       props.project ? api.listSkills(props.project.id) : Promise.resolve([]),
+      api.listPairedNodes(),
     ])
-      .then(([caps, srvs, skls]) => {
+      .then(([caps, srvs, skls, nodeList]) => {
         setSandboxCaps(caps);
         setMcpServers(srvs);
         setSkills(skls);
+        setNodes(nodeList);
       })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab]);
@@ -1162,6 +1169,13 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
               >
                 Skills ({skills.length})
               </button>
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${extSubView === 'nodes' ? 'active' : ''}`}
+                onClick={() => setExtSubView('nodes')}
+              >
+                Nodes ({nodes.filter((n) => n.status === 'active').length})
+              </button>
             </div>
             <span
               className={`status-pill ${sandboxCaps?.supported ? 'status-running' : 'status-awaiting_approval'}`}
@@ -1331,7 +1345,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                 )}
               </div>
             </>
-          ) : (
+          ) : extSubView === 'skills' ? (
             <>
               <div className="context-form">
                 <div className="item-row">
@@ -1409,6 +1423,116 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                         {sk.sourcePath} · sha256:{sk.contentSha256.slice(0, 12)}
                       </div>
                       {sk.description ? <div className="event-body">{sk.description}</div> : null}
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="context-form">
+                <div className="header-actions">
+                  <input
+                    aria-label="Pairing label"
+                    placeholder="Node label (optional)"
+                    value={pairingLabel}
+                    onChange={(e) => setPairingLabel(e.target.value)}
+                    style={{ width: '160px' }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api}
+                    onClick={() => {
+                      if (!props.api) return;
+                      const label = pairingLabel.trim();
+                      void props.api
+                        .createPairingToken(300, label.length > 0 ? label : undefined)
+                        .then((issued) => {
+                          setPairingToken(issued);
+                          setPairingLabel('');
+                        })
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Generate Pairing Code
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!props.api}
+                    onClick={() => {
+                      if (!props.api) return;
+                      void props.api
+                        .listPairedNodes()
+                        .then(setNodes)
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {pairingToken ? (
+                  <div className="item-sub" style={{ marginTop: '8px' }}>
+                    <strong>Single-use pairing token:</strong>{' '}
+                    <code>{pairingToken.pairingToken}</code> · Expires: {pairingToken.expiresAt}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="context-list">
+                {nodes.length === 0 ? (
+                  <div className="empty-state">
+                    No remote companion or worker nodes paired yet.
+                  </div>
+                ) : (
+                  nodes.map((node) => (
+                    <div key={node.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span
+                            className={`status-pill ${
+                              node.status === 'active' ? 'status-running' : 'status-failed'
+                            }`}
+                          >
+                            {node.status}
+                          </span>
+                          <strong>{node.name}</strong>
+                          <span className="status-pill">{node.role}</span>
+                        </div>
+                        {node.status === 'active' ? (
+                          <button
+                            type="button"
+                            className="btn-danger btn-xs"
+                            disabled={!props.api}
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .revokePairedNode(node.id)
+                                .then((revoked) =>
+                                  setNodes((prev) =>
+                                    prev.map((item) => (item.id === revoked.id ? revoked : item)),
+                                  ),
+                                )
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Revoke
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="item-sub">
+                        {node.platform} · Last seen: {node.lastSeenAt}
+                        {node.capabilities.length > 0
+                          ? ` · Caps: ${node.capabilities.join(', ')}`
+                          : ''}
+                      </div>
                     </div>
                   ))
                 )}

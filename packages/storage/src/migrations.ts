@@ -238,6 +238,23 @@ export const FOUNDATION_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    name: '006_paired_nodes',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS paired_nodes (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        role TEXT NOT NULL,
+        capabilities_json TEXT NOT NULL,
+        token_sha256 TEXT NOT NULL UNIQUE,
+        paired_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+    `,
+  },
 ];
 
 export function applyMigrations(

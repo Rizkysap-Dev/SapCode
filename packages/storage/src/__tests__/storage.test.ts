@@ -390,4 +390,36 @@ describe('@sapcode/storage worker & migrations', () => {
       await client.close();
     }
   });
+
+  it('persists paired nodes by token SHA-256 hash and blocks lookups immediately upon revocation', async () => {
+    const { dbPath } = makeTempDb('nodes.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const hash = 'f'.repeat(64);
+      const node = await client.createPairedNode({
+        name: 'Remote Mac',
+        platform: 'darwin',
+        role: 'client',
+        capabilities: ['streaming'],
+        tokenSha256: hash,
+      });
+      expect(node.status).toBe('active');
+      expect(node.revokedAt).toBeNull();
+
+      const found = await client.findActiveNodeByTokenHash(hash);
+      expect(found?.id).toBe(node.id);
+
+      const touched = await client.touchPairedNode(node.id, ['streaming', 'mcp']);
+      expect(touched?.capabilities).toEqual(['streaming', 'mcp']);
+
+      const revoked = await client.revokePairedNode(node.id);
+      expect(revoked?.status).toBe('revoked');
+      expect(revoked?.revokedAt).not.toBeNull();
+
+      expect(await client.findActiveNodeByTokenHash(hash)).toBeNull();
+    } finally {
+      await client.close();
+    }
+  });
 });
