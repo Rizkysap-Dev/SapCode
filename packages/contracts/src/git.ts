@@ -1,0 +1,58 @@
+import { z } from 'zod';
+
+export const GitFileChangeSchema = z.object({
+  path: z.string().min(1),
+  indexStatus: z.string(),
+  worktreeStatus: z.string(),
+  unmerged: z.boolean(),
+});
+export type GitFileChange = z.infer<typeof GitFileChangeSchema>;
+
+export const GitStatusSchema = z.object({
+  branch: z.string().nullable(),
+  headSha: z.string().nullable(),
+  ahead: z.number().int().nonnegative(),
+  behind: z.number().int().nonnegative(),
+  clean: z.boolean(),
+  files: z.array(GitFileChangeSchema),
+  conflicts: z.array(z.string()),
+});
+export type GitStatus = z.infer<typeof GitStatusSchema>;
+
+export const WorktreeInfoSchema = z.object({
+  path: z.string().min(1),
+  headSha: z.string().nullable(),
+  branch: z.string().nullable(),
+  bare: z.boolean(),
+  detached: z.boolean(),
+  locked: z.boolean(),
+});
+export type WorktreeInfo = z.infer<typeof WorktreeInfoSchema>;
+
+export const CreateWorktreeInputSchema = z.object({
+  branchName: z.string().min(1).max(200),
+  worktreePath: z.string().min(1),
+  baseRef: z.string().min(1).optional(),
+});
+export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInputSchema>;
+
+export const RemoveWorktreeInputSchema = z.object({
+  worktreePath: z.string().min(1),
+  force: z.boolean().default(false),
+});
+export type RemoveWorktreeInput = z.infer<typeof RemoveWorktreeInputSchema>;
+
+export const GitDiffResultSchema = z.object({
+  diff: z.string(),
+  staged: z.boolean(),
+  filePath: z.string().optional(),
+});
+export type GitDiffResult = z.infer<typeof GitDiffResultSchema>;
+
+export const GitCheckpointSchema = z.object({
+  id: z.string().min(1),
+  refName: z.string().min(1),
+  commitSha: z.string().min(1),
+  createdAt: z.string().datetime(),
+});
+export type GitCheckpoint = z.infer<typeof GitCheckpointSchema>;

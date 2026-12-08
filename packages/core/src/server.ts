@@ -7,10 +7,28 @@ import {
   AppendEventInputSchema,
   CreateProjectInputSchema,
   CreateSessionInputSchema,
+  CreateWorktreeInputSchema,
   type EventEnvelopeV1,
   HealthResponseSchema,
+  RemoveWorktreeInputSchema,
   SessionStatusSchema,
 } from '@sapcode/contracts';
+import { AgentRegistry } from '@sapcode/agent-core';
+import {
+  ClaudeCodeCliAdapter,
+  CodexAppServerAdapter,
+  StrictAcpAdapter,
+} from '@sapcode/agent-adapters';
+import {
+  createHiddenCheckpoint,
+  createWorktree,
+  getGitDiff,
+  getGitStatus,
+  GitOperationError,
+  listHiddenCheckpoints,
+  listWorktrees,
+  removeWorktree,
+} from '@sapcode/git';
 import { assertPathWithinRoot, PathSecurityError } from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
 import { isAllowedOrigin, verifyBearerToken, WsTicketManager } from './auth.js';
@@ -24,18 +42,43 @@ export interface CoreServerOptions {
   readonly socketPath?: string;
   readonly allowedOrigins?: readonly string[];
   readonly version?: string;
+  readonly agentRegistry?: AgentRegistry;
 }
 
 export interface CoreServerHandle {
   readonly app: FastifyInstance;
   readonly storage: StorageClient;
   readonly outputHub: CommandOutputHub;
+  readonly agentRegistry: AgentRegistry;
   readonly token: string;
   readonly baseUrl: string;
   readonly wsBaseUrl: string;
   readonly socketPath?: string;
   readonly port?: number;
   close(): Promise<void>;
+}
+
+function createDefaultAgentRegistry(): AgentRegistry {
+  const registry = new AgentRegistry();
+  registry.register(new CodexAppServerAdapter());
+  registry.register(new ClaudeCodeCliAdapter());
+  registry.register(
+    new StrictAcpAdapter({
+      runtimeId: 'gemini',
+      displayName: 'Google Gemini CLI (ACP)',
+      command: 'gemini',
+      args: ['--acp'],
+    }),
+  );
+  registry.register(
+    new StrictAcpAdapter({
+      runtimeId: 'opencode',
+      displayName: 'OpenCode (ACP)',
+      command: 'opencode',
+      args: ['acp'],
+    }),
+  );
+  return registry;
 }
 
 export async function startCoreServer(options: CoreServerOptions): Promise<CoreServerHandle> {
@@ -48,6 +91,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
 
   const storage = new StorageClient(options.dbPath);
   const outputHub = new CommandOutputHub();
+  const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
   const ticketManager = new WsTicketManager();
   const sessionSubscribers = new Map<string, Set<WebSocket>>();
 
@@ -80,6 +124,10 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
 
   app.post('/v1/auth/ws-ticket', async () => {
     return ticketManager.issue();
+  });
+
+  app.get('/v1/agents', async () => {
+    return agentRegistry.listDescriptors();
   });
 
   app.get('/v1/projects', async () => {
@@ -116,6 +164,120 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   app.get<{ Params: { projectId: string } }>('/v1/projects/:projectId/sessions', async (request) => {
     return storage.listSessions(request.params.projectId);
   });
+
+  app.get<{ Params: { projectId: string } }>('/v1/projects/:projectId/git/status', async (request, reply) => {
+    const project = await storage.getProject(request.params.projectId);
+    if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+    return getGitStatus(project.rootPath);
+  });
+
+  app.get<{ Params: { projectId: string }; Querystring: { staged?: string; filePath?: string } }>(
+    '/v1/projects/:projectId/git/diff',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      try {
+        return await getGitDiff(project.rootPath, {
+          staged: request.query.staged === 'true',
+          ...(request.query.filePath ? { filePath: request.query.filePath } : {}),
+        });
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/worktrees',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return listWorktrees(project.rootPath);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/worktrees',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateWorktreeInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const wt = await createWorktree(project.rootPath, parsed.data);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.worktree.create',
+          target: wt.path,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return reply.code(201).send(wt);
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/worktrees',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = RemoveWorktreeInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        await removeWorktree(project.rootPath, parsed.data);
+        return { removed: true };
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          const code = err.code === 'DIRTY_WORKTREE' ? 409 : 400;
+          return reply.code(code).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/checkpoints',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return listHiddenCheckpoints(project.rootPath);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/checkpoints',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const body = (request.body ?? {}) as { id?: unknown };
+      if (typeof body.id !== 'string' || body.id.length === 0) {
+        return reply.code(400).send({ error: 'INVALID_CHECKPOINT_ID' });
+      }
+      try {
+        const cp = await createHiddenCheckpoint(project.rootPath, body.id);
+        return reply.code(201).send(cp);
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
 
   app.post<{ Params: { projectId: string } }>(
     '/v1/projects/:projectId/sessions',
@@ -271,6 +433,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     app,
     storage,
     outputHub,
+    agentRegistry,
     token,
     baseUrl,
     wsBaseUrl,

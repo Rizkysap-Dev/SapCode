@@ -216,6 +216,27 @@ importers:
         specifier: ^19.0.0
         version: 19.3.0(@types/react@19.3.3)
 
+  packages/agent-adapters:
+    dependencies:
+      '@sapcode/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+      '@sapcode/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@sapcode/security':
+        specifier: workspace:*
+        version: link:../security
+
+  packages/agent-core:
+    dependencies:
+      '@sapcode/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@sapcode/security':
+        specifier: workspace:*
+        version: link:../security
+
   packages/contracts:
     dependencies:
       zod:
@@ -227,9 +248,18 @@ importers:
       '@fastify/websocket':
         specifier: ^11.1.0
         version: 11.3.8
+      '@sapcode/agent-adapters':
+        specifier: workspace:*
+        version: link:../agent-adapters
+      '@sapcode/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
       '@sapcode/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@sapcode/git':
+        specifier: workspace:*
+        version: link:../git
       '@sapcode/security':
         specifier: workspace:*
         version: link:../security
@@ -246,6 +276,15 @@ importers:
       '@types/ws':
         specifier: ^8.18.0
         version: 8.18.2
+
+  packages/git:
+    dependencies:
+      '@sapcode/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@sapcode/security':
+        specifier: workspace:*
+        version: link:../security
 
   packages/security:
     dependencies:

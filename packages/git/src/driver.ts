@@ -1,0 +1,370 @@
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  CreateWorktreeInput,
+  GitCheckpoint,
+  GitDiffResult,
+  GitFileChange,
+  GitStatus,
+  RemoveWorktreeInput,
+  WorktreeInfo,
+} from '@sapcode/contracts';
+import { assertPathWithinRoot } from '@sapcode/security';
+
+export type GitErrorCode =
+  | 'GIT_COMMAND_FAILED'
+  | 'DIRTY_WORKTREE'
+  | 'INVALID_WORKTREE_PATH'
+  | 'INVALID_CHECKPOINT_ID';
+
+export class GitOperationError extends Error {
+  readonly code: GitErrorCode;
+
+  constructor(code: GitErrorCode, message: string) {
+    super(message);
+    this.name = 'GitOperationError';
+    this.code = code;
+  }
+}
+
+export interface GitExecResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export function runGit(
+  cwd: string,
+  args: readonly string[],
+  options: { readonly allowNonZero?: boolean; readonly env?: Record<string, string> } = {},
+): Promise<GitExecResult> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      [...args],
+      {
+        cwd,
+        maxBuffer: 16 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          ...(options.env ?? {}),
+        },
+      },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ exitCode: 0, stdout: String(stdout), stderr: String(stderr) });
+          return;
+        }
+        const exitCode = typeof (err as { code?: unknown }).code === 'number'
+          ? (err as { code: number }).code
+          : 1;
+        if (options.allowNonZero) {
+          resolve({ exitCode, stdout: String(stdout), stderr: String(stderr) });
+          return;
+        }
+        reject(
+          new GitOperationError(
+            'GIT_COMMAND_FAILED',
+            `git ${args.join(' ')} failed (${exitCode}): ${String(stderr || err.message).trim()}`,
+          ),
+        );
+      },
+    );
+  });
+}
+
+export async function getGitStatus(repoPath: string): Promise<GitStatus> {
+  const res = await runGit(repoPath, ['status', '--porcelain=v2', '--branch']);
+  const lines = res.stdout.split(/\r?\n/).filter((l) => l.length > 0);
+
+  let branch: string | null = null;
+  let headSha: string | null = null;
+  let ahead = 0;
+  let behind = 0;
+  const files: GitFileChange[] = [];
+  const conflicts: string[] = [];
+
+  for (const line of lines) {
+    if (line.startsWith('# branch.oid ')) {
+      const oid = line.slice('# branch.oid '.length).trim();
+      headSha = oid === '(initial)' ? null : oid;
+    } else if (line.startsWith('# branch.head ')) {
+      const head = line.slice('# branch.head '.length).trim();
+      branch = head === '(detached)' ? null : head;
+    } else if (line.startsWith('# branch.ab ')) {
+      const m = line.match(/\+(\d+)\s+-(\d+)/);
+      if (m) {
+        ahead = Number(m[1] ?? '0');
+        behind = Number(m[2] ?? '0');
+      }
+    } else if (line.startsWith('1 ') || line.startsWith('2 ')) {
+      const parts = line.split(' ');
+      const xy = parts[1] ?? '..';
+      const filePath = line.startsWith('2 ')
+        ? (line.split('\t').pop() ?? parts[parts.length - 1] ?? '')
+        : (parts.slice(8).join(' ') || (parts[parts.length - 1] ?? ''));
+      if (filePath) {
+        files.push({
+          path: filePath,
+          indexStatus: xy[0] ?? '.',
+          worktreeStatus: xy[1] ?? '.',
+          unmerged: false,
+        });
+      }
+    } else if (line.startsWith('u ')) {
+      const parts = line.split(' ');
+      const xy = parts[1] ?? 'UU';
+      const filePath = parts.slice(10).join(' ');
+      if (filePath) {
+        conflicts.push(filePath);
+        files.push({
+          path: filePath,
+          indexStatus: xy[0] ?? 'U',
+          worktreeStatus: xy[1] ?? 'U',
+          unmerged: true,
+        });
+      }
+    } else if (line.startsWith('? ')) {
+      const filePath = line.slice(2);
+      if (filePath) {
+        files.push({
+          path: filePath,
+          indexStatus: '?',
+          worktreeStatus: '?',
+          unmerged: false,
+        });
+      }
+    }
+  }
+
+  return {
+    branch,
+    headSha,
+    ahead,
+    behind,
+    clean: files.length === 0,
+    files,
+    conflicts,
+  };
+}
+
+export async function getGitDiff(
+  repoPath: string,
+  options: { readonly staged?: boolean; readonly filePath?: string } = {},
+): Promise<GitDiffResult> {
+  const staged = options.staged ?? false;
+  const args = ['diff', '--unified=3'];
+  if (staged) args.push('--cached');
+
+  let safeFilePath: string | undefined;
+  if (options.filePath !== undefined && options.filePath.length > 0) {
+    const abs = assertPathWithinRoot(repoPath, options.filePath, { allowGitMetadata: false });
+    safeFilePath = path.relative(fs.realpathSync(repoPath), abs);
+    args.push('--', safeFilePath);
+  }
+
+  const res = await runGit(repoPath, args);
+  return {
+    diff: res.stdout,
+    staged,
+    ...(safeFilePath !== undefined ? { filePath: safeFilePath } : {}),
+  };
+}
+
+export async function listWorktrees(repoPath: string): Promise<WorktreeInfo[]> {
+  const res = await runGit(repoPath, ['worktree', 'list', '--porcelain']);
+  const blocks = res.stdout.trim().split(/\r?\n\r?\n/).filter((b) => b.length > 0);
+  const worktrees: WorktreeInfo[] = [];
+
+  for (const block of blocks) {
+    let wtPath = '';
+    let headSha: string | null = null;
+    let branch: string | null = null;
+    let bare = false;
+    let detached = false;
+    let locked = false;
+
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) {
+        wtPath = line.slice('worktree '.length).trim();
+      } else if (line.startsWith('HEAD ')) {
+        headSha = line.slice('HEAD '.length).trim();
+      } else if (line.startsWith('branch ')) {
+        const ref = line.slice('branch '.length).trim();
+        branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+      } else if (line === 'bare') {
+        bare = true;
+      } else if (line === 'detached') {
+        detached = true;
+      } else if (line === 'locked' || line.startsWith('locked ')) {
+        locked = true;
+      }
+    }
+
+    if (wtPath) {
+      worktrees.push({ path: wtPath, headSha, branch, bare, detached, locked });
+    }
+  }
+
+  return worktrees;
+}
+
+export async function createWorktree(
+  repoPath: string,
+  input: CreateWorktreeInput,
+): Promise<WorktreeInfo> {
+  const resolvedTarget = path.resolve(repoPath, input.worktreePath);
+  const args = ['worktree', 'add', '-b', input.branchName, resolvedTarget];
+  if (input.baseRef) {
+    args.push(input.baseRef);
+  }
+  await runGit(repoPath, args);
+
+  const list = await listWorktrees(repoPath);
+  const canonicalTarget = fs.realpathSync(resolvedTarget);
+  const created = list.find((w) => {
+    try {
+      return fs.realpathSync(w.path) === canonicalTarget;
+    } catch {
+      return w.path === resolvedTarget;
+    }
+  });
+  if (!created) {
+    throw new GitOperationError('GIT_COMMAND_FAILED', `Worktree created but missing from list: ${resolvedTarget}`);
+  }
+  return created;
+}
+
+export async function removeWorktree(repoPath: string, input: RemoveWorktreeInput): Promise<void> {
+  const targetPath = path.resolve(repoPath, input.worktreePath);
+  if (!fs.existsSync(targetPath)) {
+    throw new GitOperationError('INVALID_WORKTREE_PATH', `Worktree path does not exist: ${targetPath}`);
+  }
+
+  if (!input.force) {
+    const status = await getGitStatus(targetPath);
+    if (!status.clean) {
+      throw new GitOperationError(
+        'DIRTY_WORKTREE',
+        `Refusing to remove dirty worktree (${status.files.length} changed file(s)); pass force=true after explicit confirmation.`,
+      );
+    }
+  }
+
+  const args = ['worktree', 'remove'];
+  if (input.force) args.push('--force');
+  args.push(targetPath);
+  await runGit(repoPath, args);
+}
+
+export async function commitChanges(
+  repoPath: string,
+  options: {
+    readonly message: string;
+    readonly paths?: readonly string[];
+    readonly disableHooks?: boolean;
+  },
+): Promise<string> {
+  const disableHooks = options.disableHooks ?? true;
+  if (options.paths && options.paths.length > 0) {
+    const canonicalRoot = fs.realpathSync(repoPath);
+    const relPaths = options.paths.map((p) => {
+      const abs = assertPathWithinRoot(repoPath, p, { allowGitMetadata: false });
+      return path.relative(canonicalRoot, abs);
+    });
+    await runGit(repoPath, ['add', '--', ...relPaths]);
+  } else {
+    await runGit(repoPath, ['add', '-A']);
+  }
+
+  const commitArgs: string[] = [];
+  if (disableHooks) {
+    commitArgs.push('-c', 'core.hooksPath=/dev/null');
+  }
+  commitArgs.push('commit', '-m', options.message);
+  await runGit(repoPath, commitArgs);
+
+  const rev = await runGit(repoPath, ['rev-parse', 'HEAD']);
+  return rev.stdout.trim();
+}
+
+export async function createHiddenCheckpoint(
+  repoPath: string,
+  checkpointId: string,
+): Promise<GitCheckpoint> {
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(checkpointId)) {
+    throw new GitOperationError(
+      'INVALID_CHECKPOINT_ID',
+      'Checkpoint ID must match ^[A-Za-z0-9._-]{1,80}$',
+    );
+  }
+
+  const tempIndex = path.join(os.tmpdir(), `sapcode-idx-${crypto.randomUUID()}`);
+  try {
+    await runGit(repoPath, ['add', '-A'], { env: { GIT_INDEX_FILE: tempIndex } });
+    const treeRes = await runGit(repoPath, ['write-tree'], { env: { GIT_INDEX_FILE: tempIndex } });
+    const treeSha = treeRes.stdout.trim();
+
+    const headRes = await runGit(repoPath, ['rev-parse', '--verify', 'HEAD'], { allowNonZero: true });
+    const commitTreeArgs = ['commit-tree', treeSha];
+    if (headRes.exitCode === 0 && headRes.stdout.trim().length > 0) {
+      commitTreeArgs.push('-p', headRes.stdout.trim());
+    }
+    commitTreeArgs.push('-m', `sapcode checkpoint ${checkpointId}`);
+
+    const commitRes = await runGit(repoPath, commitTreeArgs);
+    const commitSha = commitRes.stdout.trim();
+    const refName = `refs/sapcode/checkpoints/${checkpointId}`;
+    await runGit(repoPath, ['update-ref', refName, commitSha]);
+
+    return {
+      id: checkpointId,
+      refName,
+      commitSha,
+      createdAt: new Date().toISOString(),
+    };
+  } finally {
+    fs.rmSync(tempIndex, { force: true });
+  }
+}
+
+export async function listHiddenCheckpoints(repoPath: string): Promise<GitCheckpoint[]> {
+  const res = await runGit(repoPath, [
+    'for-each-ref',
+    '--format=%(refname)\t%(objectname)\t%(creatordate:iso-strict)',
+    'refs/sapcode/checkpoints/',
+  ]);
+  const lines = res.stdout.trim().split(/\r?\n/).filter((l) => l.length > 0);
+  return lines.map((line) => {
+    const [refName = '', commitSha = '', createdAt = new Date().toISOString()] = line.split('\t');
+    const id = refName.replace(/^refs\/sapcode\/checkpoints\//, '');
+    return { id, refName, commitSha, createdAt };
+  });
+}
+
+export async function mergeBranch(
+  repoPath: string,
+  branchName: string,
+): Promise<{ readonly merged: boolean; readonly conflicts: readonly string[] }> {
+  const res = await runGit(
+    repoPath,
+    ['-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', branchName, '-m', `Merge ${branchName}`],
+    { allowNonZero: true },
+  );
+  if (res.exitCode === 0) {
+    return { merged: true, conflicts: [] };
+  }
+  const status = await getGitStatus(repoPath);
+  if (status.conflicts.length > 0) {
+    return { merged: false, conflicts: status.conflicts };
+  }
+  throw new GitOperationError('GIT_COMMAND_FAILED', `git merge failed: ${res.stderr.trim()}`);
+}
+
+export async function abortMerge(repoPath: string): Promise<void> {
+  await runGit(repoPath, ['merge', '--abort']);
+}

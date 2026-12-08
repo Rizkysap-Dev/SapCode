@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "composite": true
+  },
+  "references": [
+    { "path": "../agent-core" },
+    { "path": "../contracts" },
+    { "path": "../security" }
+  ],
+  "include": ["src/**/*.ts"]
+}

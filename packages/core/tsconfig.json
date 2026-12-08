@@ -6,7 +6,10 @@
     "composite": true
   },
   "references": [
+    { "path": "../agent-adapters" },
+    { "path": "../agent-core" },
     { "path": "../contracts" },
+    { "path": "../git" },
     { "path": "../security" },
     { "path": "../storage" }
   ],

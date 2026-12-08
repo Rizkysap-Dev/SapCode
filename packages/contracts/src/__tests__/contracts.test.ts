@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AgentDescriptorSchema,
   CreateProjectInputSchema,
   CreateSessionInputSchema,
+  CreateWorktreeInputSchema,
   EventEnvelopeV1Schema,
+  GitStatusSchema,
   IsolationTierSchema,
   PermissionProfileSchema,
+  RemoveWorktreeInputSchema,
   SessionStatusSchema,
 } from '../index.js';
 
@@ -53,5 +57,43 @@ describe('@sapcode/contracts', () => {
 
     const badProject = CreateProjectInputSchema.safeParse({ name: 'Repo', rootPath: '' });
     expect(badProject.success).toBe(false);
+  });
+
+  it('validates GitStatus, Worktree inputs, and AgentDescriptor schemas', () => {
+    const status = GitStatusSchema.parse({
+      branch: 'main',
+      headSha: 'abc1234',
+      ahead: 0,
+      behind: 0,
+      clean: true,
+      files: [],
+      conflicts: [],
+    });
+    expect(status.clean).toBe(true);
+
+    const wtIn = CreateWorktreeInputSchema.parse({ branchName: 'feat/x', worktreePath: '/tmp/wt-x' });
+    expect(wtIn.branchName).toBe('feat/x');
+    expect(RemoveWorktreeInputSchema.parse({ worktreePath: '/tmp/wt-x' }).force).toBe(false);
+
+    const agent = AgentDescriptorSchema.parse({
+      runtimeId: 'codex',
+      displayName: 'OpenAI Codex',
+      protocol: 'codex-app-server',
+      capabilities: {
+        runtimeId: 'codex',
+        streaming: true,
+        structuredApprovals: true,
+        cancellation: true,
+        sessionResume: true,
+        mcpSupport: true,
+        isolationTier: 'protocol_gated',
+      },
+      health: {
+        runtimeId: 'codex',
+        status: 'ready',
+        version: '0.166.0',
+      },
+    });
+    expect(agent.health.status).toBe('ready');
   });
 });
