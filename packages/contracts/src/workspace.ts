@@ -32,6 +32,7 @@ export const SendTurnInputSchema = z.object({
   model: z.string().min(1).optional(),
   includeProjectContext: z.boolean().default(true),
   maxContextChars: z.number().int().min(200).max(32_000).default(8_000),
+  skillIds: z.array(z.string().min(1)).optional(),
 });
 export type SendTurnInput = z.infer<typeof SendTurnInputSchema>;
 

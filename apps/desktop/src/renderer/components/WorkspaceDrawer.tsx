@@ -9,12 +9,16 @@ import type {
   FileEntry,
   GitDiffResult,
   GitStatus,
+  McpHealthResult,
+  McpServer,
   MemoryEntryView,
   MemoryScope,
   OrchestrationRun,
+  OsSandboxCapabilities,
   PermissionProfile,
   Project,
   ReadFileResponse,
+  SkillEntry,
 } from '@sapcode/contracts';
 import type { CoreApiClient, ExternalIdeKind } from '../api.js';
 import { TerminalPanel } from './TerminalPanel.js';
@@ -29,7 +33,7 @@ interface WorkspaceDrawerProps {
   readonly onError: (msg: string) => void;
 }
 
-type DrawerTab = 'files' | 'git' | 'context' | 'agents' | 'terminal';
+type DrawerTab = 'files' | 'git' | 'context' | 'agents' | 'extensions' | 'terminal';
 
 export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<DrawerTab>('files');
@@ -70,6 +74,15 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [taskAPrompt, setTaskAPrompt] = useState('Inspect workspace structure');
   const [taskBPrompt, setTaskBPrompt] = useState('Review recent diffs');
   const [useWorktrees, setUseWorktrees] = useState(false);
+  const [extSubView, setExtSubView] = useState<'mcp' | 'skills'>('mcp');
+  const [sandboxCaps, setSandboxCaps] = useState<OsSandboxCapabilities | null>(null);
+  const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
+  const [mcpProbeMap, setMcpProbeMap] = useState<Record<string, McpHealthResult>>({});
+  const [mcpName, setMcpName] = useState('');
+  const [mcpCmd, setMcpCmd] = useState('');
+  const [mcpArgsText, setMcpArgsText] = useState('');
+  const [mcpAllowedText, setMcpAllowedText] = useState('');
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +98,9 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
     setContextEntries([]);
     setMemories([]);
     setExportedJson(null);
+    setMcpServers([]);
+    setSkills([]);
+    setMcpProbeMap({});
   }, [props.project?.id]);
 
   useEffect(() => {
@@ -131,6 +147,22 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       .then(([agentDefs, runList]) => {
         setCustomAgents(agentDefs);
         setRuns(runList);
+      })
+      .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
+  }, [props.api, props.project?.id, activeTab]);
+
+  useEffect(() => {
+    const api = props.api;
+    if (!api || activeTab !== 'extensions') return;
+    void Promise.all([
+      api.getSandboxCapabilities(),
+      props.project ? api.listMcpServers(props.project.id) : Promise.resolve([]),
+      props.project ? api.listSkills(props.project.id) : Promise.resolve([]),
+    ])
+      .then(([caps, srvs, skls]) => {
+        setSandboxCaps(caps);
+        setMcpServers(srvs);
+        setSkills(skls);
       })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab]);
@@ -241,6 +273,15 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
             onClick={() => setActiveTab('agents')}
           >
             Agents
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'extensions'}
+            className={`tab-btn ${activeTab === 'extensions' ? 'active' : ''}`}
+            onClick={() => setActiveTab('extensions')}
+          >
+            Extensions
           </button>
           <button
             type="button"
@@ -1094,6 +1135,280 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                           {t.worktreePath ? ` · wt: ${t.worktreePath}` : ''}
                         </div>
                       ))}
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === 'extensions' ? (
+        <div className="context-workspace">
+          <div className="editor-toolbar">
+            <div className="header-actions">
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${extSubView === 'mcp' ? 'active' : ''}`}
+                onClick={() => setExtSubView('mcp')}
+              >
+                MCP Servers ({mcpServers.length})
+              </button>
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${extSubView === 'skills' ? 'active' : ''}`}
+                onClick={() => setExtSubView('skills')}
+              >
+                Skills ({skills.length})
+              </button>
+            </div>
+            <span
+              className={`status-pill ${sandboxCaps?.supported ? 'status-running' : 'status-awaiting_approval'}`}
+              title={sandboxCaps?.diagnostic ?? ''}
+            >
+              OS Sandbox: {sandboxCaps ? sandboxCaps.engine : '...'}
+            </span>
+          </div>
+
+          {extSubView === 'mcp' ? (
+            <>
+              <form
+                className="context-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!props.api || !props.project || !mcpName.trim() || !mcpCmd.trim()) return;
+                  const args = mcpArgsText
+                    .split(/\s+/u)
+                    .map((s) => s.trim())
+                    .filter((s) => s.length > 0);
+                  const allowedTools = mcpAllowedText
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter((s) => s.length > 0);
+                  void props.api
+                    .createMcpServer(props.project.id, {
+                      name: mcpName.trim(),
+                      transport: 'stdio',
+                      command: mcpCmd.trim(),
+                      args,
+                      allowedTools,
+                    })
+                    .then((created) => {
+                      setMcpServers((prev) => [created, ...prev]);
+                      setMcpName('');
+                      setMcpCmd('');
+                      setMcpArgsText('');
+                      setMcpAllowedText('');
+                    })
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                <div className="header-actions">
+                  <input
+                    aria-label="MCP server name"
+                    placeholder="MCP Name"
+                    value={mcpName}
+                    onChange={(e) => setMcpName(e.target.value)}
+                    style={{ width: '120px' }}
+                  />
+                  <input
+                    aria-label="MCP command"
+                    placeholder="stdio command (e.g. npx)"
+                    value={mcpCmd}
+                    onChange={(e) => setMcpCmd(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api || !props.project || !mcpName.trim() || !mcpCmd.trim()}
+                  >
+                    Add MCP
+                  </button>
+                </div>
+                <div className="header-actions">
+                  <input
+                    aria-label="MCP args"
+                    placeholder="Args (space-separated)"
+                    value={mcpArgsText}
+                    onChange={(e) => setMcpArgsText(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <input
+                    aria-label="MCP allowed tools"
+                    placeholder="Allowed tools (comma-separated, empty=all)"
+                    value={mcpAllowedText}
+                    onChange={(e) => setMcpAllowedText(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                </div>
+              </form>
+
+              <div className="context-list">
+                {mcpServers.length === 0 ? (
+                  <div className="empty-state">No MCP servers configured for this project.</div>
+                ) : (
+                  mcpServers.map((srv) => {
+                    const probe = mcpProbeMap[srv.id];
+                    return (
+                      <div key={srv.id} className="context-card">
+                        <div className="item-row">
+                          <div className="header-actions">
+                            <span className={`status-pill ${srv.enabled ? 'status-running' : 'status-failed'}`}>
+                              {srv.enabled ? 'enabled' : 'disabled'}
+                            </span>
+                            <span className="status-pill">{srv.scope}</span>
+                            <strong>{srv.name}</strong>
+                          </div>
+                          <div className="header-actions">
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              onClick={() => {
+                                if (!props.api) return;
+                                void props.api
+                                  .probeMcpServer(srv.id)
+                                  .then((res) =>
+                                    setMcpProbeMap((prev) => ({ ...prev, [srv.id]: res })),
+                                  )
+                                  .catch((err: unknown) =>
+                                    props.onError(err instanceof Error ? err.message : String(err)),
+                                  );
+                              }}
+                            >
+                              Probe
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              onClick={() => {
+                                if (!props.api) return;
+                                void props.api
+                                  .updateMcpServer(srv.id, { enabled: !srv.enabled })
+                                  .then((updated) =>
+                                    setMcpServers((prev) =>
+                                      prev.map((item) => (item.id === updated.id ? updated : item)),
+                                    ),
+                                  );
+                              }}
+                            >
+                              {srv.enabled ? 'Disable' : 'Enable'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger btn-xs"
+                              onClick={() => {
+                                if (!props.api) return;
+                                void props.api
+                                  .deleteMcpServer(srv.id)
+                                  .then(() =>
+                                    setMcpServers((prev) => prev.filter((item) => item.id !== srv.id)),
+                                  );
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                        <div className="item-sub">
+                          {srv.transport}: {srv.command ?? srv.url ?? ''} {srv.args.join(' ')}
+                        </div>
+                        {srv.allowedTools.length > 0 ? (
+                          <div className="item-sub">Allowed tools: {srv.allowedTools.join(', ')}</div>
+                        ) : null}
+                        {probe ? (
+                          <div className="item-sub">
+                            Probe: {probe.status} ({probe.latencyMs}ms) · scoped tools:{' '}
+                            {probe.scopedTools.join(', ') || probe.diagnostic || 'none'}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="context-form">
+                <div className="item-row">
+                  <span className="item-sub">Discovers .sapcode/skills/*/SKILL.md &amp; .agents/skills/*/SKILL.md</span>
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api || !props.project}
+                    onClick={() => {
+                      if (!props.api || !props.project) return;
+                      void props.api
+                        .discoverSkills(props.project.id)
+                        .then(() => props.api?.listSkills(props.project!.id).then(setSkills))
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Scan Project Skills
+                  </button>
+                </div>
+              </div>
+
+              <div className="context-list">
+                {skills.length === 0 ? (
+                  <div className="empty-state">No SKILL.md entries discovered yet.</div>
+                ) : (
+                  skills.map((sk) => (
+                    <div key={sk.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className={`status-pill ${sk.enabled ? 'status-running' : 'status-failed'}`}>
+                            {sk.enabled ? 'enabled' : 'disabled'}
+                          </span>
+                          <span className="status-pill">{sk.selectionMode}</span>
+                          <strong>{sk.name}</strong>
+                        </div>
+                        <div className="header-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              const nextMode = sk.selectionMode === 'auto' ? 'manual' : 'auto';
+                              void props.api
+                                .updateSkill(sk.id, { selectionMode: nextMode })
+                                .then((updated) =>
+                                  setSkills((prev) =>
+                                    prev.map((item) => (item.id === updated.id ? updated : item)),
+                                  ),
+                                );
+                            }}
+                          >
+                            {sk.selectionMode === 'auto' ? 'Set Manual' : 'Set Auto'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .updateSkill(sk.id, { enabled: !sk.enabled })
+                                .then((updated) =>
+                                  setSkills((prev) =>
+                                    prev.map((item) => (item.id === updated.id ? updated : item)),
+                                  ),
+                                );
+                            }}
+                          >
+                            {sk.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="item-sub">
+                        {sk.sourcePath} · sha256:{sk.contentSha256.slice(0, 12)}
+                      </div>
+                      {sk.description ? <div className="event-body">{sk.description}</div> : null}
                     </div>
                   ))
                 )}

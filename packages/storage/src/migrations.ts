@@ -199,6 +199,45 @@ export const FOUNDATION_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 5,
+    name: '005_extensions',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS mcp_servers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        transport TEXT NOT NULL,
+        command TEXT,
+        args_json TEXT NOT NULL,
+        url TEXT,
+        env_refs_json TEXT NOT NULL,
+        allowed_tools_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_mcp_servers_scope_project
+        ON mcp_servers(scope, project_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS skills_registry (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        source_path TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        version TEXT,
+        compatible_runtimes_json TEXT NOT NULL,
+        selection_mode TEXT NOT NULL DEFAULT 'manual',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        UNIQUE(project_id, source_path)
+      );
+    `,
+  },
 ];
 
 export function applyMigrations(

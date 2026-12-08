@@ -156,8 +156,46 @@ try {
   const customList = await listCustomRes.json();
   assert.equal(customList.length, 1);
 
+  const sandboxRes = await fetch(`${smokeInfo.baseUrl}/v1/security/sandbox`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(sandboxRes.status, 200);
+  const sandboxCaps = await sandboxRes.json();
+  assert.equal(sandboxCaps.platform, process.platform);
+
+  const badMcpRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/mcp`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Rejected Secret MCP',
+      transport: 'stdio',
+      command: 'node',
+      envRefs: { TOKEN: 'sk-raw-secret-token-123456' },
+    }),
+  });
+  assert.equal(badMcpRes.status, 400);
+
+  const okMcpRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/mcp`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Smoke Vault MCP',
+      transport: 'stdio',
+      command: process.execPath,
+      envRefs: { TOKEN: 'vault:smoke_tok' },
+      allowedTools: ['echo'],
+    }),
+  });
+  assert.equal(okMcpRes.status, 201);
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}`,
   );
 } finally {
   if (corePid) {

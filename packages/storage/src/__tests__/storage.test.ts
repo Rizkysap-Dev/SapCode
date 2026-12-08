@@ -323,4 +323,71 @@ describe('@sapcode/storage worker & migrations', () => {
       await client.close();
     }
   });
+
+  it('persists MCP servers with project isolation and upserts SKILL.md entries preserving user activation state', async () => {
+    const { dbPath } = makeTempDb('extensions.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const p1 = await client.createProject({ name: 'Ext1', rootPath: '/tmp/ext1' });
+      const p2 = await client.createProject({ name: 'Ext2', rootPath: '/tmp/ext2' });
+
+      const globalSrv = await client.createMcpServer({
+        name: 'Global MCP',
+        scope: 'global',
+        transport: 'stdio',
+        command: 'node',
+        args: ['srv.js'],
+        envRefs: { TOKEN: 'vault:tok' },
+        allowedTools: ['echo'],
+        enabled: true,
+      });
+
+      await client.createMcpServer({
+        name: 'P1 MCP',
+        scope: 'project',
+        projectId: p1.id,
+        transport: 'stdio',
+        command: 'node',
+        args: ['p1.js'],
+        envRefs: {},
+        allowedTools: [],
+        enabled: true,
+      });
+
+      const listP1 = await client.listMcpServers(p1.id);
+      const listP2 = await client.listMcpServers(p2.id);
+      expect(listP1).toHaveLength(2);
+      expect(listP2).toHaveLength(1);
+      expect(listP2[0]?.id).toBe(globalSrv.id);
+
+      const skill = await client.upsertSkillEntry({
+        projectId: p1.id,
+        name: 'audit-skill',
+        description: 'v1 desc',
+        sourcePath: '.sapcode/skills/audit/SKILL.md',
+        contentSha256: 'a'.repeat(64),
+        version: '1.0.0',
+        compatibleRuntimes: ['codex'],
+      });
+      await client.updateSkill(skill.id, { enabled: false, selectionMode: 'auto' });
+
+      // Rescan preserves enabled=false and selectionMode='auto'
+      const rescanned = await client.upsertSkillEntry({
+        projectId: p1.id,
+        name: 'audit-skill',
+        description: 'v2 desc',
+        sourcePath: '.sapcode/skills/audit/SKILL.md',
+        contentSha256: 'b'.repeat(64),
+        version: '1.1.0',
+        compatibleRuntimes: ['codex', 'claude'],
+      });
+      expect(rescanned.id).toBe(skill.id);
+      expect(rescanned.description).toBe('v2 desc');
+      expect(rescanned.enabled).toBe(false);
+      expect(rescanned.selectionMode).toBe('auto');
+    } finally {
+      await client.close();
+    }
+  });
 });

@@ -1,11 +1,14 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertPathWithinRoot,
+  buildSandboxedSpawn,
   computeActionDigest,
   createDefaultVault,
+  detectOsSandboxCapabilities,
   enforceCeiling,
   evaluatePolicy,
   FailClosedUnavailableVault,
@@ -13,6 +16,7 @@ import {
   PathSecurityError,
   redactSecrets,
   redactUnknown,
+  SandboxUnavailableError,
   validateDelegationCeiling,
   VaultUnavailableError,
   verifyApprovalBinding,
@@ -161,5 +165,43 @@ describe('@sapcode/security redactor and fail-closed vault', () => {
     await mem.setSecret('acc_1', 'val_1');
     expect(await mem.getSecret('acc_1')).toBe('val_1');
     expect(await mem.deleteSecret('acc_1')).toBe(true);
+  });
+});
+
+describe('@sapcode/security OS-level sandbox', () => {
+  it('fails closed on unsupported platforms and confines writes via macOS Seatbelt when supported', () => {
+    const root = makeTempDir('sapcode-sb-allowed-');
+    const outside = makeTempDir('sapcode-sb-outside-');
+
+    expect(() =>
+      buildSandboxedSpawn({
+        command: 'echo',
+        args: ['hi'],
+        cwd: root,
+        platform: 'win32',
+      }),
+    ).toThrow(SandboxUnavailableError);
+
+    const caps = detectOsSandboxCapabilities();
+    if (caps.supported && caps.engine === 'macos-seatbelt') {
+      const okCmd = buildSandboxedSpawn({
+        command: '/bin/sh',
+        args: ['-c', 'echo sandboxed > allowed.txt'],
+        cwd: root,
+      });
+      const okRes = spawnSync(okCmd.command, [...okCmd.args], { cwd: okCmd.canonicalCwd });
+      expect(okRes.status).toBe(0);
+      expect(fs.existsSync(path.join(root, 'allowed.txt'))).toBe(true);
+
+      const escapedTarget = path.join(outside, 'escape.txt');
+      const denyCmd = buildSandboxedSpawn({
+        command: '/bin/sh',
+        args: ['-c', `echo nope > "${escapedTarget}"`],
+        cwd: root,
+      });
+      const denyRes = spawnSync(denyCmd.command, [...denyCmd.args], { cwd: denyCmd.canonicalCwd });
+      expect(denyRes.status).not.toBe(0);
+      expect(fs.existsSync(escapedTarget)).toBe(false);
+    }
   });
 });

@@ -7,11 +7,15 @@ import type {
   ContextEntryKind,
   CreateContextEntryInput,
   CreateCustomAgentInput,
+  CreateMcpServerInput,
   CreateProjectInput,
   CreateSessionInput,
   CustomAgent,
   EventEnvelopeV1,
   HandoffBundle,
+  McpScope,
+  McpServer,
+  McpTransport,
   MemoryEntry,
   MemoryScope,
   OrchestrationRun,
@@ -23,9 +27,13 @@ import type {
   RecoveredSession,
   Session,
   SessionStatus,
+  SkillEntry,
+  SkillSelectionMode,
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
+  UpdateMcpServerInput,
   UpdateMemoryEntryInput,
+  UpdateSkillInput,
 } from '@sapcode/contracts';
 import { SCHEMA_VERSION_V1 } from '@sapcode/contracts';
 import { redactSecrets, redactUnknown } from '@sapcode/security';
@@ -179,6 +187,38 @@ export type StorageRpcRequest =
         readonly error?: string | null;
       };
     }
+  | { readonly id: string; readonly op: 'createMcpServer'; readonly input: CreateMcpServerInput }
+  | { readonly id: string; readonly op: 'listMcpServers'; readonly projectId?: string }
+  | { readonly id: string; readonly op: 'getMcpServer'; readonly serverId: string }
+  | {
+      readonly id: string;
+      readonly op: 'updateMcpServer';
+      readonly serverId: string;
+      readonly patch: UpdateMcpServerInput;
+    }
+  | { readonly id: string; readonly op: 'deleteMcpServer'; readonly serverId: string }
+  | {
+      readonly id: string;
+      readonly op: 'upsertSkillEntry';
+      readonly input: {
+        readonly projectId: string | null;
+        readonly name: string;
+        readonly description: string;
+        readonly sourcePath: string;
+        readonly contentSha256: string;
+        readonly version: string | null;
+        readonly compatibleRuntimes: readonly string[];
+      };
+    }
+  | { readonly id: string; readonly op: 'listSkills'; readonly projectId?: string }
+  | { readonly id: string; readonly op: 'getSkill'; readonly skillId: string }
+  | {
+      readonly id: string;
+      readonly op: 'updateSkill';
+      readonly skillId: string;
+      readonly patch: UpdateSkillInput;
+    }
+  | { readonly id: string; readonly op: 'deleteSkill'; readonly skillId: string }
   | { readonly id: string; readonly op: 'close' };
 
 export type StorageRpcResponse =
@@ -276,6 +316,40 @@ function mapCustomAgent(row: Record<string, unknown>): CustomAgent {
     maxBudgetUsd: row.max_budget_usd === null || row.max_budget_usd === undefined ? null : Number(row.max_budget_usd),
     archived: Number(row.archived) === 1,
     createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapMcpServer(row: Record<string, unknown>): McpServer {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    scope: row.scope as McpScope,
+    projectId: row.project_id === null || row.project_id === undefined ? null : String(row.project_id),
+    transport: row.transport as McpTransport,
+    command: row.command === null || row.command === undefined ? null : String(row.command),
+    args: JSON.parse(String(row.args_json)) as string[],
+    url: row.url === null || row.url === undefined ? null : String(row.url),
+    envRefs: JSON.parse(String(row.env_refs_json)) as Record<string, string>,
+    allowedTools: JSON.parse(String(row.allowed_tools_json)) as string[],
+    enabled: Number(row.enabled) === 1,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapSkillEntry(row: Record<string, unknown>): SkillEntry {
+  return {
+    id: String(row.id),
+    projectId: row.project_id === null || row.project_id === undefined ? null : String(row.project_id),
+    name: String(row.name),
+    description: String(row.description),
+    sourcePath: String(row.source_path),
+    contentSha256: String(row.content_sha256),
+    version: row.version === null || row.version === undefined ? null : String(row.version),
+    compatibleRuntimes: JSON.parse(String(row.compatible_runtimes_json)) as string[],
+    selectionMode: row.selection_mode as SkillSelectionMode,
+    enabled: Number(row.enabled) === 1,
     updatedAt: String(row.updated_at),
   };
 }
@@ -1085,6 +1159,226 @@ function handleRequest(req: StorageRpcRequest): unknown {
         error: nextError,
         updatedAt: now,
       } satisfies OrchestrationTask;
+    }
+    case 'createMcpServer': {
+      const id = `mcp_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const scope = req.input.scope;
+      const projectId = scope === 'global' ? null : (req.input.projectId ?? null);
+      const command = req.input.command ?? null;
+      const url = req.input.url ?? null;
+
+      db.prepare(
+        `INSERT INTO mcp_servers (
+           id, name, scope, project_id, transport, command, args_json, url, env_refs_json, allowed_tools_json, enabled, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        redactSecrets(req.input.name),
+        scope,
+        projectId,
+        req.input.transport,
+        command,
+        JSON.stringify(req.input.args),
+        url,
+        JSON.stringify(req.input.envRefs),
+        JSON.stringify(req.input.allowedTools),
+        req.input.enabled ? 1 : 0,
+        now,
+        now,
+      );
+
+      return {
+        id,
+        name: redactSecrets(req.input.name),
+        scope,
+        projectId,
+        transport: req.input.transport,
+        command,
+        args: [...req.input.args],
+        url,
+        envRefs: { ...req.input.envRefs },
+        allowedTools: [...req.input.allowedTools],
+        enabled: req.input.enabled,
+        createdAt: now,
+        updatedAt: now,
+      } satisfies McpServer;
+    }
+    case 'listMcpServers': {
+      if (req.projectId) {
+        const rows = db
+          .prepare(
+            `SELECT * FROM mcp_servers
+             WHERE scope = 'global' OR project_id = ?
+             ORDER BY updated_at DESC`,
+          )
+          .all(req.projectId) as Record<string, unknown>[];
+        return rows.map(mapMcpServer);
+      }
+      const rows = db
+        .prepare(`SELECT * FROM mcp_servers WHERE scope = 'global' ORDER BY updated_at DESC`)
+        .all() as Record<string, unknown>[];
+      return rows.map(mapMcpServer);
+    }
+    case 'getMcpServer': {
+      const row = db
+        .prepare('SELECT * FROM mcp_servers WHERE id = ?')
+        .get(req.serverId) as Record<string, unknown> | undefined;
+      return row ? mapMcpServer(row) : null;
+    }
+    case 'updateMcpServer': {
+      const row = db
+        .prepare('SELECT * FROM mcp_servers WHERE id = ?')
+        .get(req.serverId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapMcpServer(row);
+      const next: McpServer = {
+        ...cur,
+        name: req.patch.name !== undefined ? redactSecrets(req.patch.name) : cur.name,
+        command: req.patch.command !== undefined ? req.patch.command : cur.command,
+        args: req.patch.args ?? cur.args,
+        url: req.patch.url !== undefined ? req.patch.url : cur.url,
+        envRefs: req.patch.envRefs ?? cur.envRefs,
+        allowedTools: req.patch.allowedTools ?? cur.allowedTools,
+        enabled: req.patch.enabled ?? cur.enabled,
+        updatedAt: new Date().toISOString(),
+      };
+
+      db.prepare(
+        `UPDATE mcp_servers
+         SET name = ?, command = ?, args_json = ?, url = ?, env_refs_json = ?, allowed_tools_json = ?, enabled = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        next.name,
+        next.command,
+        JSON.stringify(next.args),
+        next.url,
+        JSON.stringify(next.envRefs),
+        JSON.stringify(next.allowedTools),
+        next.enabled ? 1 : 0,
+        next.updatedAt,
+        next.id,
+      );
+      return next;
+    }
+    case 'deleteMcpServer': {
+      const info = db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(req.serverId);
+      return Number(info.changes) > 0;
+    }
+    case 'upsertSkillEntry': {
+      const now = new Date().toISOString();
+      const safeName = redactSecrets(req.input.name);
+      const safeDesc = redactSecrets(req.input.description);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = db
+          .prepare('SELECT * FROM skills_registry WHERE project_id IS ? AND source_path = ?')
+          .get(req.input.projectId, req.input.sourcePath) as Record<string, unknown> | undefined;
+
+        if (existing) {
+          const cur = mapSkillEntry(existing);
+          db.prepare(
+            `UPDATE skills_registry
+             SET name = ?, description = ?, content_sha256 = ?, version = ?, compatible_runtimes_json = ?, updated_at = ?
+             WHERE id = ?`,
+          ).run(
+            safeName,
+            safeDesc,
+            req.input.contentSha256,
+            req.input.version,
+            JSON.stringify(req.input.compatibleRuntimes),
+            now,
+            cur.id,
+          );
+          db.exec('COMMIT');
+          return {
+            ...cur,
+            name: safeName,
+            description: safeDesc,
+            contentSha256: req.input.contentSha256,
+            version: req.input.version,
+            compatibleRuntimes: [...req.input.compatibleRuntimes],
+            updatedAt: now,
+          } satisfies SkillEntry;
+        }
+
+        const id = `skl_${crypto.randomUUID()}`;
+        db.prepare(
+          `INSERT INTO skills_registry (
+             id, project_id, name, description, source_path, content_sha256, version, compatible_runtimes_json, selection_mode, enabled, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual', 1, ?)`,
+        ).run(
+          id,
+          req.input.projectId,
+          safeName,
+          safeDesc,
+          req.input.sourcePath,
+          req.input.contentSha256,
+          req.input.version,
+          JSON.stringify(req.input.compatibleRuntimes),
+          now,
+        );
+        db.exec('COMMIT');
+        return {
+          id,
+          projectId: req.input.projectId,
+          name: safeName,
+          description: safeDesc,
+          sourcePath: req.input.sourcePath,
+          contentSha256: req.input.contentSha256,
+          version: req.input.version,
+          compatibleRuntimes: [...req.input.compatibleRuntimes],
+          selectionMode: 'manual',
+          enabled: true,
+          updatedAt: now,
+        } satisfies SkillEntry;
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+    case 'listSkills': {
+      if (req.projectId) {
+        const rows = db
+          .prepare('SELECT * FROM skills_registry WHERE project_id = ? OR project_id IS NULL ORDER BY name ASC')
+          .all(req.projectId) as Record<string, unknown>[];
+        return rows.map(mapSkillEntry);
+      }
+      const rows = db
+        .prepare('SELECT * FROM skills_registry ORDER BY name ASC')
+        .all() as Record<string, unknown>[];
+      return rows.map(mapSkillEntry);
+    }
+    case 'getSkill': {
+      const row = db
+        .prepare('SELECT * FROM skills_registry WHERE id = ?')
+        .get(req.skillId) as Record<string, unknown> | undefined;
+      return row ? mapSkillEntry(row) : null;
+    }
+    case 'updateSkill': {
+      const row = db
+        .prepare('SELECT * FROM skills_registry WHERE id = ?')
+        .get(req.skillId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapSkillEntry(row);
+      const nextEnabled = req.patch.enabled ?? cur.enabled;
+      const nextMode = req.patch.selectionMode ?? cur.selectionMode;
+      const now = new Date().toISOString();
+
+      db.prepare(
+        'UPDATE skills_registry SET enabled = ?, selection_mode = ?, updated_at = ? WHERE id = ?',
+      ).run(nextEnabled ? 1 : 0, nextMode, now, cur.id);
+
+      return {
+        ...cur,
+        enabled: nextEnabled,
+        selectionMode: nextMode,
+        updatedAt: now,
+      } satisfies SkillEntry;
+    }
+    case 'deleteSkill': {
+      const info = db.prepare('DELETE FROM skills_registry WHERE id = ?').run(req.skillId);
+      return Number(info.changes) > 0;
     }
     case 'close': {
       db.close();

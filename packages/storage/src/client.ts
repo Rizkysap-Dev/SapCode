@@ -8,11 +8,13 @@ import type {
   ContextEntryKind,
   CreateContextEntryInput,
   CreateCustomAgentInput,
+  CreateMcpServerInput,
   CreateProjectInput,
   CreateSessionInput,
   CustomAgent,
   EventEnvelopeV1,
   HandoffBundle,
+  McpServer,
   MemoryEntry,
   MemoryScope,
   OrchestrationRun,
@@ -24,9 +26,12 @@ import type {
   RecoveredSession,
   Session,
   SessionStatus,
+  SkillEntry,
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
+  UpdateMcpServerInput,
   UpdateMemoryEntryInput,
+  UpdateSkillInput,
 } from '@sapcode/contracts';
 import type { StorageRpcRequest, StorageRpcResponse } from './worker.js';
 
@@ -320,6 +325,62 @@ export class StorageClient {
     },
   ): Promise<OrchestrationTask | null> {
     return this.#call((id) => ({ id, op: 'updateOrchestrationTask', taskId, patch }));
+  }
+
+  createMcpServer(input: CreateMcpServerInput): Promise<McpServer> {
+    return this.#call((id) => ({ id, op: 'createMcpServer', input }));
+  }
+
+  listMcpServers(projectId?: string): Promise<McpServer[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listMcpServers',
+      ...(projectId !== undefined ? { projectId } : {}),
+    }));
+  }
+
+  getMcpServer(serverId: string): Promise<McpServer | null> {
+    return this.#call((id) => ({ id, op: 'getMcpServer', serverId }));
+  }
+
+  updateMcpServer(serverId: string, patch: UpdateMcpServerInput): Promise<McpServer | null> {
+    return this.#call((id) => ({ id, op: 'updateMcpServer', serverId, patch }));
+  }
+
+  deleteMcpServer(serverId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteMcpServer', serverId }));
+  }
+
+  upsertSkillEntry(input: {
+    readonly projectId: string | null;
+    readonly name: string;
+    readonly description: string;
+    readonly sourcePath: string;
+    readonly contentSha256: string;
+    readonly version: string | null;
+    readonly compatibleRuntimes: readonly string[];
+  }): Promise<SkillEntry> {
+    return this.#call((id) => ({ id, op: 'upsertSkillEntry', input }));
+  }
+
+  listSkills(projectId?: string): Promise<SkillEntry[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listSkills',
+      ...(projectId !== undefined ? { projectId } : {}),
+    }));
+  }
+
+  getSkill(skillId: string): Promise<SkillEntry | null> {
+    return this.#call((id) => ({ id, op: 'getSkill', skillId }));
+  }
+
+  updateSkill(skillId: string, patch: UpdateSkillInput): Promise<SkillEntry | null> {
+    return this.#call((id) => ({ id, op: 'updateSkill', skillId, patch }));
+  }
+
+  deleteSkill(skillId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteSkill', skillId }));
   }
 
   async close(): Promise<void> {

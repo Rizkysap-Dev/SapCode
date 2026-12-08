@@ -10,6 +10,7 @@ import {
   CreateContextEntryInputSchema,
   CreateCustomAgentInputSchema,
   CreateHandoffInputSchema,
+  CreateMcpServerInputSchema,
   CreateMemoryEntryInputSchema,
   CreateOrchestrationRunInputSchema,
   CreateProjectInputSchema,
@@ -19,6 +20,7 @@ import {
   CustomAgentExportBundleSchema,
   type EventEnvelopeV1,
   HealthResponseSchema,
+  McpToolCallInputSchema,
   MemoryExportBundleSchema,
   MemoryScopeSchema,
   PtyResizeInputSchema,
@@ -31,7 +33,9 @@ import {
   SessionStatusSchema,
   UpdateContextEntryInputSchema,
   UpdateCustomAgentInputSchema,
+  UpdateMcpServerInputSchema,
   UpdateMemoryEntryInputSchema,
+  UpdateSkillInputSchema,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
@@ -50,10 +54,20 @@ import {
   listWorktrees,
   removeWorktree,
 } from '@sapcode/git';
-import { assertPathWithinRoot, PathSecurityError } from '@sapcode/security';
+import {
+  assertPathWithinRoot,
+  detectOsSandboxCapabilities,
+  PathSecurityError,
+} from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
 import { isAllowedOrigin, verifyBearerToken, WsTicketManager } from './auth.js';
 import { CommandOutputHub } from './command-output-hub.js';
+import {
+  callMcpServerTool,
+  McpManagerError,
+  probeMcpServer,
+  validateMcpServerConfig,
+} from './mcp-manager.js';
 import {
   createCrossAgentHandoff,
   createScopedMemoryEntry,
@@ -65,6 +79,7 @@ import {
 import { Orchestrator, OrchestratorError } from './orchestrator.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
+import { discoverProjectSkills } from './skills-manager.js';
 import {
   listWorkspaceEntries,
   readWorkspaceFile,
@@ -925,6 +940,154 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         }
         throw err;
       }
+    },
+  );
+
+  app.get('/v1/security/sandbox', async () => {
+    return detectOsSandboxCapabilities();
+  });
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/mcp',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return storage.listMcpServers(project.id);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/mcp',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateMcpServerInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        validateMcpServerConfig(parsed.data);
+        const created = await storage.createMcpServer({
+          ...parsed.data,
+          projectId: parsed.data.scope === 'global' ? null : project.id,
+        });
+        return reply.code(201).send(created);
+      } catch (err) {
+        if (err instanceof McpManagerError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.patch<{ Params: { serverId: string } }>(
+    '/v1/mcp/:serverId',
+    async (request, reply) => {
+      const parsed = UpdateMcpServerInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const existing = await storage.getMcpServer(request.params.serverId);
+      if (!existing) return reply.code(404).send({ error: 'MCP_SERVER_NOT_FOUND' });
+
+      try {
+        validateMcpServerConfig({
+          transport: existing.transport,
+          command: parsed.data.command !== undefined ? parsed.data.command : existing.command,
+          url: parsed.data.url !== undefined ? parsed.data.url : existing.url,
+        });
+        const updated = await storage.updateMcpServer(existing.id, parsed.data);
+        return updated ?? reply.code(404).send({ error: 'MCP_SERVER_NOT_FOUND' });
+      } catch (err) {
+        if (err instanceof McpManagerError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete<{ Params: { serverId: string } }>(
+    '/v1/mcp/:serverId',
+    async (request, reply) => {
+      const deleted = await storage.deleteMcpServer(request.params.serverId);
+      if (!deleted) return reply.code(404).send({ error: 'MCP_SERVER_NOT_FOUND' });
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { serverId: string } }>(
+    '/v1/mcp/:serverId/probe',
+    async (request, reply) => {
+      const server = await storage.getMcpServer(request.params.serverId);
+      if (!server) return reply.code(404).send({ error: 'MCP_SERVER_NOT_FOUND' });
+      return probeMcpServer(server);
+    },
+  );
+
+  app.post<{ Params: { serverId: string } }>(
+    '/v1/mcp/:serverId/tools/call',
+    async (request, reply) => {
+      const server = await storage.getMcpServer(request.params.serverId);
+      if (!server) return reply.code(404).send({ error: 'MCP_SERVER_NOT_FOUND' });
+      const parsed = McpToolCallInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const res = await callMcpServerTool(server, parsed.data);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'mcp.tools.call',
+          target: `${server.id}:${parsed.data.toolName}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return res;
+      } catch (err) {
+        if (err instanceof McpManagerError) {
+          const status =
+            err.code === 'MCP_TOOL_NOT_ALLOWED'
+              ? 403
+              : err.code === 'MCP_SERVER_DISABLED'
+                ? 409
+                : 502;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/skills',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return storage.listSkills(project.id);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/skills/discover',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return discoverProjectSkills(storage, project);
+    },
+  );
+
+  app.patch<{ Params: { skillId: string } }>(
+    '/v1/skills/:skillId',
+    async (request, reply) => {
+      const parsed = UpdateSkillInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const updated = await storage.updateSkill(request.params.skillId, parsed.data);
+      if (!updated) return reply.code(404).send({ error: 'SKILL_NOT_FOUND' });
+      return updated;
     },
   );
 

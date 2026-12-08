@@ -1,6 +1,7 @@
 export * from './agents.js';
 export * from './context.js';
 export * from './events.js';
+export * from './extensions.js';
 export * from './git.js';
 export * from './memory.js';
 export * from './orchestration.js';

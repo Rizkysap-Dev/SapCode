@@ -11,6 +11,7 @@ import { verifyApprovalBinding } from '@sapcode/security';
 import type { StorageClient } from '@sapcode/storage';
 import { buildProjectContextBlock } from './context-builder.js';
 import { memoryHitsToContextEntries, searchScopedMemory } from './memory-service.js';
+import { loadActiveSkillInstructions } from './skills-manager.js';
 
 export type SessionRunnerErrorCode =
   | 'SESSION_NOT_FOUND'
@@ -129,10 +130,16 @@ export class SessionRunner {
       const memEntries = memoryHitsToContextEntries(project.id, memHits);
       builtCtx = buildProjectContextBlock([...ctxEntries, ...memEntries], maxCtxChars);
     }
+    const activeSkills = await loadActiveSkillInstructions(this.#storage, project, {
+      runtimeId: adapter.runtimeId,
+      ...(input.skillIds !== undefined ? { skillIds: input.skillIds } : {}),
+    });
+
     const promptParts = [
       overrides.systemInstructions
         ? `<sapcode_agent_instructions>\n${overrides.systemInstructions}\n</sapcode_agent_instructions>`
         : '',
+      activeSkills.text,
       builtCtx.text,
       input.prompt,
     ].filter((part) => part.length > 0);
@@ -149,6 +156,7 @@ export class SessionRunner {
           text: input.prompt,
           runtimeId: adapter.runtimeId,
           contextEntriesIncluded: builtCtx.includedCount,
+          skillsApplied: activeSkills.skillNames,
         },
       },
       { nextStatus: 'running' },

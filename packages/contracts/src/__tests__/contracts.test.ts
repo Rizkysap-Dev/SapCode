@@ -16,6 +16,7 @@ import {
   CreateContextEntryInputSchema,
   CreateCustomAgentInputSchema,
   CreateHandoffInputSchema,
+  CreateMcpServerInputSchema,
   CreateMemoryEntryInputSchema,
   CreateOrchestrationRunInputSchema,
   CreatePtyInputSchema,
@@ -23,8 +24,10 @@ import {
   FileEntrySchema,
   HandoffBundleSchema,
   MemoryExportBundleSchema,
+  OsSandboxCapabilitiesSchema,
   RecoveredSessionSchema,
   SearchMemoryInputSchema,
+  VaultCredentialRefSchema,
   WriteFileInputSchema,
 } from '../index.js';
 
@@ -234,5 +237,27 @@ describe('@sapcode/contracts', () => {
     });
     expect(orchRun.maxConcurrency).toBe(2);
     expect(orchRun.parentPolicyProfile).toBe('balanced');
+
+    expect(VaultCredentialRefSchema.safeParse('vault:github_token').success).toBe(true);
+    expect(VaultCredentialRefSchema.safeParse('sk-1234567890abcdef123456').success).toBe(false);
+
+    const mcp = CreateMcpServerInputSchema.parse({
+      name: 'GitHub MCP',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-github'],
+      envRefs: { GITHUB_TOKEN: 'vault:github_token' },
+      allowedTools: ['search_repositories'],
+    });
+    expect(mcp.enabled).toBe(true);
+    expect(mcp.envRefs.GITHUB_TOKEN).toBe('vault:github_token');
+
+    const sb = OsSandboxCapabilitiesSchema.parse({
+      platform: 'darwin',
+      supported: true,
+      engine: 'macos-seatbelt',
+      diagnostic: 'Available',
+    });
+    expect(sb.supported).toBe(true);
   });
 });

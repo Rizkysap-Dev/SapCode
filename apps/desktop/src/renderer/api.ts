@@ -4,6 +4,7 @@ import type {
   ContextEntry,
   ContextEntryKind,
   CreateCustomAgentInput,
+  CreateMcpServerInput,
   CreateOrchestrationRunInput,
   CreatePtyInput,
   CreateSessionInput,
@@ -16,19 +17,25 @@ import type {
   GitStatus,
   HandoffBundle,
   HealthResponse,
+  McpHealthResult,
+  McpServer,
   MemoryEntryView,
   MemoryExportBundle,
   MemoryScope,
   MemorySearchHit,
   OrchestrationRun,
+  OsSandboxCapabilities,
   PermissionProfile,
   Project,
   PtyInfo,
   ReadFileResponse,
   Session,
+  SkillEntry,
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
+  UpdateMcpServerInput,
   UpdateMemoryEntryInput,
+  UpdateSkillInput,
   WorktreeInfo,
 } from '@sapcode/contracts';
 
@@ -38,6 +45,7 @@ export interface SendTurnRequestInput {
   readonly model?: string;
   readonly includeProjectContext?: boolean;
   readonly maxContextChars?: number;
+  readonly skillIds?: readonly string[];
 }
 
 export type ExternalIdeKind = 'code' | 'cursor' | 'zed' | 'default';
@@ -340,6 +348,55 @@ export class CoreApiClient {
       'POST',
       `/v1/orchestrations/${encodeURIComponent(runId)}/cancel`,
     );
+  }
+
+  async getSandboxCapabilities(): Promise<OsSandboxCapabilities> {
+    return this.#request<OsSandboxCapabilities>('GET', '/v1/security/sandbox');
+  }
+
+  async listMcpServers(projectId: string): Promise<McpServer[]> {
+    return this.#request<McpServer[]>('GET', `/v1/projects/${encodeURIComponent(projectId)}/mcp`);
+  }
+
+  async createMcpServer(
+    projectId: string,
+    input: Partial<CreateMcpServerInput> & {
+      readonly name: string;
+      readonly transport: 'stdio' | 'http';
+    },
+  ): Promise<McpServer> {
+    return this.#request<McpServer>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/mcp`,
+      input,
+    );
+  }
+
+  async updateMcpServer(serverId: string, patch: UpdateMcpServerInput): Promise<McpServer> {
+    return this.#request<McpServer>('PATCH', `/v1/mcp/${encodeURIComponent(serverId)}`, patch);
+  }
+
+  async deleteMcpServer(serverId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>('DELETE', `/v1/mcp/${encodeURIComponent(serverId)}`);
+  }
+
+  async probeMcpServer(serverId: string): Promise<McpHealthResult> {
+    return this.#request<McpHealthResult>('POST', `/v1/mcp/${encodeURIComponent(serverId)}/probe`);
+  }
+
+  async listSkills(projectId: string): Promise<SkillEntry[]> {
+    return this.#request<SkillEntry[]>('GET', `/v1/projects/${encodeURIComponent(projectId)}/skills`);
+  }
+
+  async discoverSkills(projectId: string): Promise<SkillEntry[]> {
+    return this.#request<SkillEntry[]>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/skills/discover`,
+    );
+  }
+
+  async updateSkill(skillId: string, patch: UpdateSkillInput): Promise<SkillEntry> {
+    return this.#request<SkillEntry>('PATCH', `/v1/skills/${encodeURIComponent(skillId)}`, patch);
   }
 
   async emergencyStop(): Promise<{ readonly stopped: boolean; readonly cancelledSessions: number }> {
