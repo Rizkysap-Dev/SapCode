@@ -4,12 +4,17 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type {
   AppendEventInput,
+  ContextEntry,
+  ContextEntryKind,
+  CreateContextEntryInput,
   CreateProjectInput,
   CreateSessionInput,
   EventEnvelopeV1,
   Project,
+  RecoveredSession,
   Session,
   SessionStatus,
+  UpdateContextEntryInput,
 } from '@sapcode/contracts';
 import type { StorageRpcRequest, StorageRpcResponse } from './worker.js';
 
@@ -138,6 +143,36 @@ export class StorageClient {
     readonly correlationId: string;
   }): Promise<{ readonly auditId: string; readonly timestamp: string }> {
     return this.#call((id) => ({ id, op: 'recordAudit', ...entry }));
+  }
+
+  createContextEntry(projectId: string, input: CreateContextEntryInput): Promise<ContextEntry> {
+    return this.#call((id) => ({ id, op: 'createContextEntry', projectId, input }));
+  }
+
+  listContextEntries(
+    projectId: string,
+    options: { readonly kind?: ContextEntryKind; readonly pinnedOnly?: boolean; readonly limit?: number } = {},
+  ): Promise<ContextEntry[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listContextEntries',
+      projectId,
+      ...(options.kind !== undefined ? { kind: options.kind } : {}),
+      ...(options.pinnedOnly !== undefined ? { pinnedOnly: options.pinnedOnly } : {}),
+      ...(options.limit !== undefined ? { limit: options.limit } : {}),
+    }));
+  }
+
+  updateContextEntry(entryId: string, patch: UpdateContextEntryInput): Promise<ContextEntry | null> {
+    return this.#call((id) => ({ id, op: 'updateContextEntry', entryId, patch }));
+  }
+
+  deleteContextEntry(entryId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteContextEntry', entryId }));
+  }
+
+  recoverInterruptedSessions(): Promise<RecoveredSession[]> {
+    return this.#call((id) => ({ id, op: 'recoverInterruptedSessions' }));
   }
 
   async close(): Promise<void> {

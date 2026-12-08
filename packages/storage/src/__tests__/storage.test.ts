@@ -77,14 +77,14 @@ describe('@sapcode/storage worker & migrations', () => {
     );
     db1.close();
 
-    // Simulate failed v2 migration -> must restore v1 snapshot cleanly
+    // Simulate failed next migration -> must restore current snapshot cleanly
     const db2 = new DatabaseSync(dbPath);
     expect(() =>
       applyMigrations(db2, dbPath, [
         ...FOUNDATION_MIGRATIONS,
         {
-          version: 2,
-          name: '002_broken',
+          version: FOUNDATION_MIGRATIONS.length + 1,
+          name: '003_broken',
           upSql: 'ALTER TABLE projects ADD COLUMN extra TEXT; INVALID SQL SYNTAX HERE;',
         },
       ]),
@@ -104,5 +104,98 @@ describe('@sapcode/storage worker & migrations', () => {
     );
     expect(() => applyMigrations(dbVerify, dbPath, FOUNDATION_MIGRATIONS)).toThrow(SchemaVersionTooNewError);
     dbVerify.close();
+  });
+
+  it('persists CTX-01 project context with secret redaction, pinned ordering, and recovers interrupted sessions', async () => {
+    const { dbPath } = makeTempDb('context-recovery.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const project = await client.createProject({ name: 'CtxRepo', rootPath: '/tmp/ctx-repo' });
+
+      const unpinned = await client.createContextEntry(project.id, {
+        kind: 'fact',
+        title: 'Repo Token Leak Test',
+        content: 'Do not store sk-secret1234567890abcdef',
+        pinned: false,
+      });
+      expect(unpinned.content).toBe('Do not store [REDACTED]');
+
+      const pinned = await client.createContextEntry(project.id, {
+        kind: 'decision',
+        title: 'Strict TS',
+        content: 'All packages enforce exactOptionalPropertyTypes.',
+        pinned: true,
+      });
+
+      const list = await client.listContextEntries(project.id);
+      expect(list).toHaveLength(2);
+      expect(list[0]?.id).toBe(pinned.id);
+
+      const updated = await client.updateContextEntry(unpinned.id, {
+        pinned: true,
+        content: 'Updated gh_token_placeholder AKIAIOSFODNN7EXAMPLE',
+      });
+      expect(updated?.pinned).toBe(true);
+      expect(updated?.content).toContain('[REDACTED]');
+
+      expect(await client.deleteContextEntry(unpinned.id)).toBe(true);
+      expect(await client.listContextEntries(project.id)).toHaveLength(1);
+
+      // Simulate active/awaiting vs terminal/queued sessions prior to crash
+      const runningSess = await client.createSession(project.id, {
+        title: 'Running',
+        runtimeId: 'codex',
+        policyProfile: 'balanced',
+        isolationTier: 'protocol_gated',
+      });
+      await client.appendEventWithOutbox(
+        runningSess.id,
+        { correlationId: 'c1', runId: 'r1', type: 'session.status', payload: { status: 'running' } },
+        { nextStatus: 'running' },
+      );
+
+      const awaitingSess = await client.createSession(project.id, {
+        title: 'Awaiting',
+        runtimeId: 'claude',
+        policyProfile: 'balanced',
+        isolationTier: 'protocol_gated',
+      });
+      await client.appendEventWithOutbox(
+        awaitingSess.id,
+        { correlationId: 'c2', runId: 'r2', type: 'approval.requested', payload: { approvalId: 'a1' } },
+        { nextStatus: 'awaiting_approval' },
+      );
+
+      const succeededSess = await client.createSession(project.id, {
+        title: 'Done',
+        runtimeId: 'codex',
+        policyProfile: 'balanced',
+        isolationTier: 'protocol_gated',
+      });
+      await client.appendEventWithOutbox(
+        succeededSess.id,
+        { correlationId: 'c3', runId: 'r3', type: 'session.status', payload: { status: 'succeeded' } },
+        { nextStatus: 'succeeded' },
+      );
+
+      const recovered = await client.recoverInterruptedSessions();
+      expect(recovered).toHaveLength(2);
+      expect(recovered.map((r) => r.sessionId).sort()).toEqual([awaitingSess.id, runningSess.id].sort());
+
+      const r1 = await client.getSession(runningSess.id);
+      const r2 = await client.getSession(awaitingSess.id);
+      const r3 = await client.getSession(succeededSess.id);
+      expect(r1?.status).toBe('interrupted_unknown');
+      expect(r2?.status).toBe('interrupted_unknown');
+      expect(r3?.status).toBe('succeeded');
+
+      const recoveryEvents = await client.listEventsAfter(runningSess.id, 1);
+      expect(recoveryEvents).toHaveLength(1);
+      expect(recoveryEvents[0]?.type).toBe('session.status');
+      expect(recoveryEvents[0]?.payload.status).toBe('interrupted_unknown');
+    } finally {
+      await client.close();
+    }
   });
 });

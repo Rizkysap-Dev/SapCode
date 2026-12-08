@@ -16,7 +16,7 @@
     "test": "pnpm --filter @sapcode/contracts test && pnpm --filter @sapcode/security test && pnpm --filter @sapcode/storage test && pnpm --filter @sapcode/git test && pnpm --filter @sapcode/agent-core test && pnpm --filter @sapcode/agent-adapters test && pnpm --filter @sapcode/core test",
     "test:rust": "cargo test --manifest-path native/pty-host/Cargo.toml",
     "build:rust": "cargo build --release --manifest-path native/pty-host/Cargo.toml",
-    "check": "pnpm check:boundaries && pnpm lint && pnpm build && pnpm typecheck && pnpm test && pnpm test:rust && pnpm build:rust"
+    "check": "pnpm check:boundaries && pnpm lint && pnpm build && pnpm typecheck && pnpm test:rust && pnpm build:rust && pnpm test"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

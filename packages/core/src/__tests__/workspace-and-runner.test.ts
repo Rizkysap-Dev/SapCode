@@ -237,10 +237,11 @@ describe('@sapcode/core Slice 2.3 Workspace Files, Live Runner & PTY Host', () =
       })
     ).json()) as { id: string };
 
+    const shellCmd = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
     const ptyRes = await fetch(`${srv.baseUrl}/v1/pty`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ projectId: project.id, cmd: '/bin/sh', cols: 80, rows: 24 }),
+      body: JSON.stringify({ projectId: project.id, cmd: shellCmd, cols: 80, rows: 24 }),
     });
     expect(ptyRes.status).toBe(201);
     const pty = (await ptyRes.json()) as { ptyId: string; running: boolean };

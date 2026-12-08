@@ -12,8 +12,11 @@ import {
   SendTurnInputSchema,
   SessionStatusSchema,
   ApprovalDecisionInputSchema,
+  ContextEntrySchema,
+  CreateContextEntryInputSchema,
   CreatePtyInputSchema,
   FileEntrySchema,
+  RecoveredSessionSchema,
   WriteFileInputSchema,
 } from '../index.js';
 
@@ -119,6 +122,36 @@ describe('@sapcode/contracts', () => {
 
     const turn = SendTurnInputSchema.parse({ prompt: 'Hello agent' });
     expect(turn.prompt).toBe('Hello agent');
+    expect(turn.includeProjectContext).toBe(true);
+    expect(turn.maxContextChars).toBe(8_000);
+
+    const ctxIn = CreateContextEntryInputSchema.parse({
+      kind: 'decision',
+      title: 'Use Electron + Detached Core',
+      content: 'Keep core decoupled over HTTP/WS.',
+    });
+    expect(ctxIn.pinned).toBe(false);
+
+    const ctxEntry = ContextEntrySchema.parse({
+      id: 'ctx_1',
+      projectId: 'prj_1',
+      sessionId: null,
+      kind: 'fact',
+      title: 'Node version',
+      content: '22.23.4',
+      pinned: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    expect(ctxEntry.pinned).toBe(true);
+
+    const recovered = RecoveredSessionSchema.parse({
+      sessionId: 'ses_1',
+      previousStatus: 'running',
+      newStatus: 'interrupted_unknown',
+      seq: 3,
+    });
+    expect(recovered.newStatus).toBe('interrupted_unknown');
 
     const approval = ApprovalDecisionInputSchema.parse({
       approvalId: 'apr_1',

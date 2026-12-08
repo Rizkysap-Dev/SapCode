@@ -3,15 +3,20 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import type {
   AppendEventInput,
+  ContextEntry,
+  ContextEntryKind,
+  CreateContextEntryInput,
   CreateProjectInput,
   CreateSessionInput,
   EventEnvelopeV1,
   Project,
+  RecoveredSession,
   Session,
   SessionStatus,
+  UpdateContextEntryInput,
 } from '@sapcode/contracts';
 import { SCHEMA_VERSION_V1 } from '@sapcode/contracts';
-import { redactUnknown } from '@sapcode/security';
+import { redactSecrets, redactUnknown } from '@sapcode/security';
 import { applyMigrations } from './migrations.js';
 
 export type StorageRpcRequest =
@@ -50,6 +55,28 @@ export type StorageRpcRequest =
       readonly decision: string;
       readonly correlationId: string;
     }
+  | {
+      readonly id: string;
+      readonly op: 'createContextEntry';
+      readonly projectId: string;
+      readonly input: CreateContextEntryInput;
+    }
+  | {
+      readonly id: string;
+      readonly op: 'listContextEntries';
+      readonly projectId: string;
+      readonly kind?: ContextEntryKind;
+      readonly pinnedOnly?: boolean;
+      readonly limit?: number;
+    }
+  | {
+      readonly id: string;
+      readonly op: 'updateContextEntry';
+      readonly entryId: string;
+      readonly patch: UpdateContextEntryInput;
+    }
+  | { readonly id: string; readonly op: 'deleteContextEntry'; readonly entryId: string }
+  | { readonly id: string; readonly op: 'recoverInterruptedSessions' }
   | { readonly id: string; readonly op: 'close' };
 
 export type StorageRpcResponse =
@@ -96,6 +123,20 @@ function mapEvent(row: Record<string, unknown>): EventEnvelopeV1 {
     timestamp: String(row.timestamp),
     type: row.type as EventEnvelopeV1['type'],
     payload: JSON.parse(String(row.payload_json)) as Record<string, unknown>,
+  };
+}
+
+function mapContextEntry(row: Record<string, unknown>): ContextEntry {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    sessionId: row.session_id === null || row.session_id === undefined ? null : String(row.session_id),
+    kind: row.kind as ContextEntryKind,
+    title: String(row.title),
+    content: String(row.content),
+    pinned: Number(row.pinned) === 1,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
   };
 }
 
@@ -242,6 +283,147 @@ function handleRequest(req: StorageRpcRequest): unknown {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       ).run(auditId, req.actor, req.action, req.target, req.decision, req.correlationId, ts);
       return { auditId, timestamp: ts };
+    }
+    case 'createContextEntry': {
+      const now = new Date().toISOString();
+      const id = `ctx_${crypto.randomUUID()}`;
+      const sessionId = req.input.sessionId ?? null;
+      const safeTitle = redactSecrets(req.input.title);
+      const safeContent = redactSecrets(req.input.content);
+      const pinnedInt = req.input.pinned ? 1 : 0;
+
+      db.prepare(
+        `INSERT INTO project_context_entries (id, project_id, session_id, kind, title, content, pinned, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        req.projectId,
+        sessionId,
+        req.input.kind,
+        safeTitle,
+        safeContent,
+        pinnedInt,
+        now,
+        now,
+      );
+
+      return {
+        id,
+        projectId: req.projectId,
+        sessionId,
+        kind: req.input.kind,
+        title: safeTitle,
+        content: safeContent,
+        pinned: req.input.pinned,
+        createdAt: now,
+        updatedAt: now,
+      } satisfies ContextEntry;
+    }
+    case 'listContextEntries': {
+      const clauses = ['project_id = ?'];
+      const params: (string | number)[] = [req.projectId];
+      if (req.kind !== undefined) {
+        clauses.push('kind = ?');
+        params.push(req.kind);
+      }
+      if (req.pinnedOnly) {
+        clauses.push('pinned = 1');
+      }
+      const limit = req.limit ?? 100;
+      params.push(limit);
+
+      const sql = `SELECT * FROM project_context_entries WHERE ${clauses.join(' AND ')} ORDER BY pinned DESC, updated_at DESC LIMIT ?`;
+      const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+      return rows.map(mapContextEntry);
+    }
+    case 'updateContextEntry': {
+      const existingRow = db
+        .prepare('SELECT * FROM project_context_entries WHERE id = ?')
+        .get(req.entryId) as Record<string, unknown> | undefined;
+      if (!existingRow) {
+        return null;
+      }
+      const existing = mapContextEntry(existingRow);
+      const nextKind = req.patch.kind ?? existing.kind;
+      const nextTitle = req.patch.title !== undefined ? redactSecrets(req.patch.title) : existing.title;
+      const nextContent =
+        req.patch.content !== undefined ? redactSecrets(req.patch.content) : existing.content;
+      const nextPinned = req.patch.pinned ?? existing.pinned;
+      const now = new Date().toISOString();
+
+      db.prepare(
+        `UPDATE project_context_entries
+         SET kind = ?, title = ?, content = ?, pinned = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(nextKind, nextTitle, nextContent, nextPinned ? 1 : 0, now, req.entryId);
+
+      return {
+        ...existing,
+        kind: nextKind,
+        title: nextTitle,
+        content: nextContent,
+        pinned: nextPinned,
+        updatedAt: now,
+      } satisfies ContextEntry;
+    }
+    case 'deleteContextEntry': {
+      const info = db.prepare('DELETE FROM project_context_entries WHERE id = ?').run(req.entryId);
+      return Number(info.changes) > 0;
+    }
+    case 'recoverInterruptedSessions': {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const rows = db
+          .prepare(
+            `SELECT id, status, last_seq FROM sessions WHERE status IN ('running', 'awaiting_approval')`,
+          )
+          .all() as Array<{ id: string; status: SessionStatus; last_seq: number }>;
+
+        const recovered: RecoveredSession[] = [];
+        const now = new Date().toISOString();
+
+        for (const row of rows) {
+          const nextSeq = Number(row.last_seq) + 1;
+          const eventId = `evt_${crypto.randomUUID()}`;
+          const correlationId = `cor_recovery_${crypto.randomUUID()}`;
+          const runId = `run_recovery_${crypto.randomUUID()}`;
+          const payloadJson = JSON.stringify({
+            status: 'interrupted_unknown',
+            previousStatus: row.status,
+            reason: 'daemon_restarted',
+          });
+
+          db.prepare(
+            `INSERT INTO events (event_id, session_id, seq, schema_version, correlation_id, run_id, timestamp, type, payload_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'session.status', ?)`,
+          ).run(eventId, row.id, nextSeq, SCHEMA_VERSION_V1, correlationId, runId, now, payloadJson);
+
+          db.prepare('UPDATE sessions SET last_seq = ?, status = ?, updated_at = ? WHERE id = ?').run(
+            nextSeq,
+            'interrupted_unknown',
+            now,
+            row.id,
+          );
+
+          db.prepare(
+            `INSERT INTO audit_events (audit_id, actor, action, target, decision, correlation_id, timestamp)
+             VALUES (?, 'system', 'session.recover_interrupted', ?, 'allow', ?, ?)`,
+          ).run(`aud_${crypto.randomUUID()}`, row.id, correlationId, now);
+
+          recovered.push({
+            sessionId: row.id,
+            previousStatus: row.status,
+            newStatus: 'interrupted_unknown',
+            seq: nextSeq,
+          });
+        }
+
+        db.exec('COMMIT');
+        return recovered;
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
     }
     case 'close': {
       db.close();

@@ -84,8 +84,29 @@ try {
   const files = await filesRes.json();
   assert.ok(files.some((f) => f.name === 'README.md'), 'Expected workspace file listing');
 
+  const createCtxRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/context`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      kind: 'fact',
+      title: 'Smoke Rule',
+      content: 'Strict TS enabled across monorepo.',
+      pinned: true,
+    }),
+  });
+  assert.equal(createCtxRes.status, 201);
+  const listCtxRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/context`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(listCtxRes.status, 200);
+  const ctxList = await listCtxRes.json();
+  assert.equal(ctxList.length, 1);
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}`,
   );
 } finally {
   if (corePid) {

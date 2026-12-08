@@ -85,6 +85,26 @@ export const FOUNDATION_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: '002_project_context',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS project_context_entries (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_project_context_project_pinned
+        ON project_context_entries(project_id, pinned DESC, updated_at DESC);
+    `,
+  },
 ];
 
 export function applyMigrations(

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import type {
+  ContextEntry,
+  ContextEntryKind,
   FileEntry,
   GitDiffResult,
   GitStatus,
@@ -20,7 +22,7 @@ interface WorkspaceDrawerProps {
   readonly onError: (msg: string) => void;
 }
 
-type DrawerTab = 'files' | 'git' | 'terminal';
+type DrawerTab = 'files' | 'git' | 'context' | 'terminal';
 
 export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<DrawerTab>('files');
@@ -32,6 +34,11 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState<GitDiffResult | null>(null);
   const [stagedDiff, setStagedDiff] = useState(false);
+  const [contextEntries, setContextEntries] = useState<ContextEntry[]>([]);
+  const [ctxKind, setCtxKind] = useState<ContextEntryKind>('fact');
+  const [ctxTitle, setCtxTitle] = useState('');
+  const [ctxContent, setCtxContent] = useState('');
+  const [ctxPinned, setCtxPinned] = useState(true);
   const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -44,6 +51,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
     setDirty(false);
     setGitStatus(null);
     setGitDiff(null);
+    setContextEntries([]);
   }, [props.project?.id]);
 
   useEffect(() => {
@@ -67,6 +75,16 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab, stagedDiff]);
+
+  useEffect(() => {
+    const api = props.api;
+    const project = props.project;
+    if (!api || !project || activeTab !== 'context') return;
+    void api
+      .listContextEntries(project.id)
+      .then(setContextEntries)
+      .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
+  }, [props.api, props.project?.id, activeTab]);
 
   useEffect(() => {
     if (activeTab !== 'files' || !editorHostRef.current) return;
@@ -156,6 +174,15 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
             onClick={() => setActiveTab('git')}
           >
             Git &amp; Diff
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'context'}
+            className={`tab-btn ${activeTab === 'context' ? 'active' : ''}`}
+            onClick={() => setActiveTab('context')}
+          >
+            Context
           </button>
           <button
             type="button"
@@ -308,6 +335,128 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
               })
             ) : (
               <div className="empty-state">Working tree has no diff.</div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {activeTab === 'context' ? (
+        <div className="context-workspace">
+          <form
+            className="context-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!props.api || !props.project || !ctxTitle.trim() || !ctxContent.trim()) return;
+              void props.api
+                .createContextEntry(props.project.id, {
+                  kind: ctxKind,
+                  title: ctxTitle.trim(),
+                  content: ctxContent.trim(),
+                  pinned: ctxPinned,
+                })
+                .then((created) => {
+                  setContextEntries((prev) => [created, ...prev]);
+                  setCtxTitle('');
+                  setCtxContent('');
+                })
+                .catch((err: unknown) =>
+                  props.onError(err instanceof Error ? err.message : String(err)),
+                );
+            }}
+          >
+            <div className="header-actions">
+              <select
+                aria-label="Context kind"
+                value={ctxKind}
+                onChange={(e) => setCtxKind(e.target.value as ContextEntryKind)}
+              >
+                <option value="fact">fact</option>
+                <option value="decision">decision</option>
+                <option value="convention">convention</option>
+                <option value="summary">summary</option>
+              </select>
+              <input
+                aria-label="Context title"
+                placeholder="Rule / fact title"
+                value={ctxTitle}
+                onChange={(e) => setCtxTitle(e.target.value)}
+                style={{ flex: 1 }}
+              />
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={ctxPinned}
+                  onChange={(e) => setCtxPinned(e.target.checked)}
+                />
+                Pin
+              </label>
+              <button
+                type="submit"
+                className="btn-primary btn-xs"
+                disabled={!props.project || !ctxTitle.trim() || !ctxContent.trim()}
+              >
+                Save Context
+              </button>
+            </div>
+            <textarea
+              aria-label="Context content"
+              rows={2}
+              placeholder="Durable architectural rule, decision, or project convention..."
+              value={ctxContent}
+              onChange={(e) => setCtxContent(e.target.value)}
+            />
+          </form>
+
+          <div className="context-list">
+            {contextEntries.length === 0 ? (
+              <div className="empty-state">No project context entries yet.</div>
+            ) : (
+              contextEntries.map((entry) => (
+                <div key={entry.id} className="context-card">
+                  <div className="item-row">
+                    <div className="header-actions">
+                      <span className="status-pill">{entry.kind}</span>
+                      {entry.pinned ? <span className="status-pill status-running">pinned</span> : null}
+                      <strong>{entry.title}</strong>
+                    </div>
+                    <div className="header-actions">
+                      <button
+                        type="button"
+                        className="btn-secondary btn-xs"
+                        onClick={() => {
+                          if (!props.api || !props.project) return;
+                          void props.api
+                            .updateContextEntry(entry.id, { pinned: !entry.pinned })
+                            .then(() => props.api?.listContextEntries(props.project!.id).then(setContextEntries))
+                            .catch((err: unknown) =>
+                              props.onError(err instanceof Error ? err.message : String(err)),
+                            );
+                        }}
+                      >
+                        {entry.pinned ? 'Unpin' : 'Pin'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        onClick={() => {
+                          if (!props.api) return;
+                          void props.api
+                            .deleteContextEntry(entry.id)
+                            .then(() =>
+                              setContextEntries((prev) => prev.filter((item) => item.id !== entry.id)),
+                            )
+                            .catch((err: unknown) =>
+                              props.onError(err instanceof Error ? err.message : String(err)),
+                            );
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                  <div className="event-body">{entry.content}</div>
+                </div>
+              ))
             )}
           </div>
         </div>

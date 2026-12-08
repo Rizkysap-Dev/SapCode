@@ -462,11 +462,40 @@ button:disabled {
 
 .editor-pane,
 .git-workspace,
+.context-workspace,
 .terminal-panel {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.context-form {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.context-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.context-card {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .editor-toolbar,

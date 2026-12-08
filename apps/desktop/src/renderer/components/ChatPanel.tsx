@@ -7,6 +7,7 @@ interface ChatPanelProps {
   readonly onSendTurn: (prompt: string) => Promise<void>;
   readonly onRespondApproval: (approvalId: string, actionDigest: string, decision: 'allow' | 'deny') => Promise<void>;
   readonly onCancelSession: () => Promise<void>;
+  readonly onRecoverSession: () => Promise<void>;
 }
 
 interface PendingApprovalView {
@@ -120,6 +121,24 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             </div>
           );
         })}
+
+        {props.session?.status === 'interrupted_unknown' ? (
+          <div className="approval-card" role="alert">
+            <div className="approval-title">Session Interrupted by Daemon Restart</div>
+            <div className="item-sub">
+              This session was active when the Core daemon stopped unexpectedly. Review recent events, mark it paused, or send a new prompt to continue.
+            </div>
+            <div className="approval-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void props.onRecoverSession()}
+              >
+                Mark Paused
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {pendingApprovals.map((apr) => (
           <div key={apr.approvalId} className="approval-card" role="alert">

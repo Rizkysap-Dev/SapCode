@@ -6,6 +6,8 @@ import type { WebSocket } from 'ws';
 import {
   AppendEventInputSchema,
   ApprovalDecisionInputSchema,
+  ContextEntryKindSchema,
+  CreateContextEntryInputSchema,
   CreateProjectInputSchema,
   CreatePtyInputSchema,
   CreateSessionInputSchema,
@@ -14,9 +16,11 @@ import {
   HealthResponseSchema,
   PtyResizeInputSchema,
   PtyWriteInputSchema,
+  type RecoveredSession,
   RemoveWorktreeInputSchema,
   SendTurnInputSchema,
   SessionStatusSchema,
+  UpdateContextEntryInputSchema,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
@@ -67,6 +71,7 @@ export interface CoreServerHandle {
   readonly agentRegistry: AgentRegistry;
   readonly ptyManager: PtyManager;
   readonly sessionRunner: SessionRunner;
+  readonly recoveredSessions: readonly RecoveredSession[];
   readonly token: string;
   readonly baseUrl: string;
   readonly wsBaseUrl: string;
@@ -107,6 +112,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   );
 
   const storage = new StorageClient(options.dbPath);
+  const recoveredSessions = await storage.recoverInterruptedSessions();
   const outputHub = new CommandOutputHub();
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
   const ticketManager = new WsTicketManager();
@@ -492,6 +498,86 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/recover',
+    async (request, reply) => {
+      try {
+        return await sessionRunner.recoverSessionToPaused(request.params.sessionId);
+      } catch (err) {
+        if (err instanceof SessionRunnerError) {
+          const status = err.code === 'SESSION_NOT_FOUND' ? 404 : 409;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{
+    Params: { projectId: string };
+    Querystring: { kind?: string; pinnedOnly?: string; limit?: string };
+  }>('/v1/projects/:projectId/context', async (request, reply) => {
+    const project = await storage.getProject(request.params.projectId);
+    if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+
+    const kindParsed =
+      request.query.kind !== undefined ? ContextEntryKindSchema.safeParse(request.query.kind) : null;
+    if (kindParsed && !kindParsed.success) {
+      return reply.code(400).send({ error: 'INVALID_CONTEXT_KIND' });
+    }
+    const limitRaw = request.query.limit !== undefined ? Number(request.query.limit) : undefined;
+    const limit =
+      limitRaw !== undefined && Number.isFinite(limitRaw) && limitRaw > 0
+        ? Math.min(200, Math.floor(limitRaw))
+        : undefined;
+
+    return storage.listContextEntries(project.id, {
+      ...(kindParsed ? { kind: kindParsed.data } : {}),
+      ...(request.query.pinnedOnly === 'true' ? { pinnedOnly: true } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+  });
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/context',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateContextEntryInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const created = await storage.createContextEntry(project.id, parsed.data);
+      return reply.code(201).send(created);
+    },
+  );
+
+  app.patch<{ Params: { entryId: string } }>(
+    '/v1/context/:entryId',
+    async (request, reply) => {
+      const parsed = UpdateContextEntryInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const updated = await storage.updateContextEntry(request.params.entryId, parsed.data);
+      if (!updated) {
+        return reply.code(404).send({ error: 'CONTEXT_ENTRY_NOT_FOUND' });
+      }
+      return updated;
+    },
+  );
+
+  app.delete<{ Params: { entryId: string } }>(
+    '/v1/context/:entryId',
+    async (request, reply) => {
+      const deleted = await storage.deleteContextEntry(request.params.entryId);
+      if (!deleted) {
+        return reply.code(404).send({ error: 'CONTEXT_ENTRY_NOT_FOUND' });
+      }
+      return { ok: true };
+    },
+  );
+
   app.post('/v1/emergency-stop', async (request) => {
     const runnerResult = await sessionRunner.emergencyStopAll();
     await ptyManager.killAll();
@@ -749,6 +835,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     agentRegistry,
     ptyManager,
     sessionRunner,
+    recoveredSessions,
     token,
     baseUrl,
     wsBaseUrl,

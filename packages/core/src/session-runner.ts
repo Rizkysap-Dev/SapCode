@@ -8,9 +8,11 @@ import type {
 } from '@sapcode/contracts';
 import { verifyApprovalBinding } from '@sapcode/security';
 import type { StorageClient } from '@sapcode/storage';
+import { buildProjectContextBlock } from './context-builder.js';
 
 export type SessionRunnerErrorCode =
   | 'SESSION_NOT_FOUND'
+  | 'SESSION_NOT_INTERRUPTED'
   | 'PROJECT_NOT_FOUND'
   | 'TURN_ALREADY_ACTIVE'
   | 'AGENT_NOT_FOUND'
@@ -109,6 +111,16 @@ export class SessionRunner {
       this.#ensuredSessions.add(ensureKey);
     }
 
+    const includeCtx = input.includeProjectContext ?? true;
+    const maxCtxChars = input.maxContextChars ?? 8_000;
+    const builtCtx = includeCtx
+      ? buildProjectContextBlock(
+          await this.#storage.listContextEntries(project.id, { limit: 50 }),
+          maxCtxChars,
+        )
+      : { text: '', includedCount: 0 };
+    const effectivePrompt = builtCtx.text ? `${builtCtx.text}\n\n${input.prompt}` : input.prompt;
+
     await this.#appendAndBroadcast(
       sessionId,
       {
@@ -119,6 +131,7 @@ export class SessionRunner {
           role: 'user',
           text: input.prompt,
           runtimeId: adapter.runtimeId,
+          contextEntriesIncluded: builtCtx.includedCount,
         },
       },
       { nextStatus: 'running' },
@@ -143,7 +156,7 @@ export class SessionRunner {
       promise: Promise.resolve(),
     };
     this.#activeTurns.set(sessionId, turnState);
-    turnState.promise = this.#executeTurn(sessionId, input.prompt, adapter, turnState);
+    turnState.promise = this.#executeTurn(sessionId, effectivePrompt, adapter, turnState);
 
     return {
       accepted: true,
@@ -278,6 +291,43 @@ export class SessionRunner {
     }
     await Promise.allSettled(Array.from(this.#activeTurns.values(), (t) => t.promise));
     return { cancelledSessions: count };
+  }
+
+  async recoverSessionToPaused(
+    sessionId: string,
+  ): Promise<{ readonly sessionId: string; readonly status: 'paused' }> {
+    const session = await this.#storage.getSession(sessionId);
+    if (!session) {
+      throw new SessionRunnerError('SESSION_NOT_FOUND', `Session not found: ${sessionId}`);
+    }
+    if (session.status !== 'interrupted_unknown') {
+      throw new SessionRunnerError(
+        'SESSION_NOT_INTERRUPTED',
+        `Session ${sessionId} has status ${session.status}, expected interrupted_unknown`,
+      );
+    }
+
+    const correlationId = `cor_recover_${crypto.randomUUID()}`;
+    await this.#appendAndBroadcast(
+      sessionId,
+      {
+        correlationId,
+        runId: `run_recover_${crypto.randomUUID()}`,
+        type: 'session.status',
+        payload: { status: 'paused', recoveredFrom: 'interrupted_unknown' },
+      },
+      { nextStatus: 'paused' },
+    );
+
+    await this.#storage.recordAudit({
+      actor: 'local-owner',
+      action: 'session.recover',
+      target: sessionId,
+      decision: 'allow',
+      correlationId,
+    });
+
+    return { sessionId, status: 'paused' };
   }
 
   async #executeTurn(

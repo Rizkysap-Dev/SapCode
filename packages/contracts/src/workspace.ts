@@ -30,6 +30,8 @@ export const SendTurnInputSchema = z.object({
   prompt: z.string().min(1).max(200_000),
   runtimeId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
+  includeProjectContext: z.boolean().default(true),
+  maxContextChars: z.number().int().min(200).max(32_000).default(8_000),
 });
 export type SendTurnInput = z.infer<typeof SendTurnInputSchema>;
 

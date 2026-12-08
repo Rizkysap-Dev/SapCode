@@ -1,6 +1,8 @@
 import type {
   AgentDescriptor,
   ApprovalDecisionInput,
+  ContextEntry,
+  ContextEntryKind,
   CreatePtyInput,
   CreateSessionInput,
   EventEnvelopeV1,
@@ -12,10 +14,18 @@ import type {
   Project,
   PtyInfo,
   ReadFileResponse,
-  SendTurnInput,
   Session,
+  UpdateContextEntryInput,
   WorktreeInfo,
 } from '@sapcode/contracts';
+
+export interface SendTurnRequestInput {
+  readonly prompt: string;
+  readonly runtimeId?: string;
+  readonly model?: string;
+  readonly includeProjectContext?: boolean;
+  readonly maxContextChars?: number;
+}
 
 export type ExternalIdeKind = 'code' | 'cursor' | 'zed' | 'default';
 
@@ -97,7 +107,7 @@ export class CoreApiClient {
     return this.#request<{ readonly ticket: string; readonly expiresAt: string }>('POST', '/v1/auth/ws-ticket');
   }
 
-  async sendTurn(sessionId: string, input: SendTurnInput): Promise<{ readonly accepted: true; readonly runId: string; readonly runtimeId: string }> {
+  async sendTurn(sessionId: string, input: SendTurnRequestInput): Promise<{ readonly accepted: true; readonly runId: string; readonly runtimeId: string }> {
     return this.#request<{ readonly accepted: true; readonly runId: string; readonly runtimeId: string }>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sessionId)}/turns`,
@@ -117,6 +127,52 @@ export class CoreApiClient {
     return this.#request<{ readonly cancelled: boolean }>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    );
+  }
+
+  async recoverSession(sessionId: string): Promise<{ readonly sessionId: string; readonly status: 'paused' }> {
+    return this.#request<{ readonly sessionId: string; readonly status: 'paused' }>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/recover`,
+    );
+  }
+
+  async listContextEntries(projectId: string): Promise<ContextEntry[]> {
+    return this.#request<ContextEntry[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/context`,
+    );
+  }
+
+  async createContextEntry(
+    projectId: string,
+    input: {
+      readonly kind: ContextEntryKind;
+      readonly title: string;
+      readonly content: string;
+      readonly pinned?: boolean;
+      readonly sessionId?: string | null;
+    },
+  ): Promise<ContextEntry> {
+    return this.#request<ContextEntry>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/context`,
+      input,
+    );
+  }
+
+  async updateContextEntry(entryId: string, patch: UpdateContextEntryInput): Promise<ContextEntry> {
+    return this.#request<ContextEntry>(
+      'PATCH',
+      `/v1/context/${encodeURIComponent(entryId)}`,
+      patch,
+    );
+  }
+
+  async deleteContextEntry(entryId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'DELETE',
+      `/v1/context/${encodeURIComponent(entryId)}`,
     );
   }
 

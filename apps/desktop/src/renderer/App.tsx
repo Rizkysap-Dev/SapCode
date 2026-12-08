@@ -258,6 +258,15 @@ export function App(): React.ReactElement {
             setErrorMsg(err instanceof Error ? err.message : String(err));
           }
         }}
+        onRecoverSession={async () => {
+          if (!api || !activeSession) return;
+          setErrorMsg(null);
+          try {
+            await api.recoverSession(activeSession.id);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
       />
 
       <WorkspaceDrawer
