@@ -1,0 +1,249 @@
+import type {
+  AgentDescriptor,
+  ApprovalDecisionInput,
+  CreatePtyInput,
+  CreateSessionInput,
+  EventEnvelopeV1,
+  FileEntry,
+  GitCheckpoint,
+  GitDiffResult,
+  GitStatus,
+  HealthResponse,
+  Project,
+  PtyInfo,
+  ReadFileResponse,
+  SendTurnInput,
+  Session,
+  WorktreeInfo,
+} from '@sapcode/contracts';
+
+export type ExternalIdeKind = 'code' | 'cursor' | 'zed' | 'default';
+
+export interface DesktopCoreConnection {
+  readonly baseUrl: string;
+  readonly wsBaseUrl: string;
+  readonly token: string;
+  readonly corePid: number;
+}
+
+declare global {
+  interface Window {
+    sapcodeDesktop?: {
+      getCoreConnection(): Promise<DesktopCoreConnection>;
+      notifyReady(payload: { readonly healthOk: boolean }): void;
+      openExternalIde(payload: {
+        readonly targetPath: string;
+        readonly ide: ExternalIdeKind;
+      }): Promise<{ readonly ok: boolean; readonly error?: string }>;
+    };
+  }
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export class CoreApiClient {
+  readonly #conn: DesktopCoreConnection;
+
+  constructor(conn: DesktopCoreConnection) {
+    this.#conn = conn;
+  }
+
+  get wsBaseUrl(): string {
+    return this.#conn.wsBaseUrl;
+  }
+
+  async getHealth(): Promise<HealthResponse> {
+    return this.#request<HealthResponse>('GET', '/v1/health');
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return this.#request<AgentDescriptor[]>('GET', '/v1/agents');
+  }
+
+  async listProjects(): Promise<Project[]> {
+    return this.#request<Project[]>('GET', '/v1/projects');
+  }
+
+  async createProject(name: string, rootPath: string): Promise<Project> {
+    return this.#request<Project>('POST', '/v1/projects', { name, rootPath });
+  }
+
+  async listSessions(projectId: string): Promise<Session[]> {
+    return this.#request<Session[]>('GET', `/v1/projects/${encodeURIComponent(projectId)}/sessions`);
+  }
+
+  async createSession(projectId: string, input: Partial<CreateSessionInput> & { readonly title: string }): Promise<Session> {
+    return this.#request<Session>('POST', `/v1/projects/${encodeURIComponent(projectId)}/sessions`, input);
+  }
+
+  async listEvents(sessionId: string, afterSeq = 0): Promise<EventEnvelopeV1[]> {
+    return this.#request<EventEnvelopeV1[]>(
+      'GET',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/events?afterSeq=${afterSeq}`,
+    );
+  }
+
+  async issueWsTicket(): Promise<{ readonly ticket: string; readonly expiresAt: string }> {
+    return this.#request<{ readonly ticket: string; readonly expiresAt: string }>('POST', '/v1/auth/ws-ticket');
+  }
+
+  async sendTurn(sessionId: string, input: SendTurnInput): Promise<{ readonly accepted: true; readonly runId: string; readonly runtimeId: string }> {
+    return this.#request<{ readonly accepted: true; readonly runId: string; readonly runtimeId: string }>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/turns`,
+      input,
+    );
+  }
+
+  async respondApproval(sessionId: string, input: ApprovalDecisionInput): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/approvals`,
+      input,
+    );
+  }
+
+  async cancelSession(sessionId: string): Promise<{ readonly cancelled: boolean }> {
+    return this.#request<{ readonly cancelled: boolean }>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    );
+  }
+
+  async emergencyStop(): Promise<{ readonly stopped: boolean; readonly cancelledSessions: number }> {
+    return this.#request<{ readonly stopped: boolean; readonly cancelledSessions: number }>(
+      'POST',
+      '/v1/emergency-stop',
+    );
+  }
+
+  async listFiles(projectId: string, dir = '.'): Promise<FileEntry[]> {
+    return this.#request<FileEntry[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/files?dir=${encodeURIComponent(dir)}`,
+    );
+  }
+
+  async readFile(projectId: string, filePath: string): Promise<ReadFileResponse> {
+    return this.#request<ReadFileResponse>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/file?path=${encodeURIComponent(filePath)}`,
+    );
+  }
+
+  async writeFile(projectId: string, relativePath: string, content: string): Promise<{ readonly relativePath: string; readonly bytes: number }> {
+    return this.#request<{ readonly relativePath: string; readonly bytes: number }>(
+      'PUT',
+      `/v1/projects/${encodeURIComponent(projectId)}/file`,
+      { relativePath, content },
+    );
+  }
+
+  async getGitStatus(projectId: string): Promise<GitStatus> {
+    return this.#request<GitStatus>('GET', `/v1/projects/${encodeURIComponent(projectId)}/git/status`);
+  }
+
+  async getGitDiff(projectId: string, staged = false): Promise<GitDiffResult> {
+    return this.#request<GitDiffResult>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/diff?staged=${staged ? 'true' : 'false'}`,
+    );
+  }
+
+  async listWorktrees(projectId: string): Promise<WorktreeInfo[]> {
+    return this.#request<WorktreeInfo[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/worktrees`,
+    );
+  }
+
+  async createWorktree(projectId: string, branchName: string, worktreePath: string): Promise<WorktreeInfo> {
+    return this.#request<WorktreeInfo>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/worktrees`,
+      { branchName, worktreePath },
+    );
+  }
+
+  async removeWorktree(projectId: string, worktreePath: string, force: boolean): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'DELETE',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/worktrees`,
+      { worktreePath, force },
+    );
+  }
+
+  async listCheckpoints(projectId: string): Promise<GitCheckpoint[]> {
+    return this.#request<GitCheckpoint[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/checkpoints`,
+    );
+  }
+
+  async createCheckpoint(projectId: string, id: string): Promise<GitCheckpoint> {
+    return this.#request<GitCheckpoint>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/checkpoints`,
+      { id },
+    );
+  }
+
+  async listPtys(): Promise<PtyInfo[]> {
+    return this.#request<PtyInfo[]>('GET', '/v1/pty');
+  }
+
+  async spawnPty(input: Partial<CreatePtyInput>): Promise<PtyInfo> {
+    return this.#request<PtyInfo>('POST', '/v1/pty', input);
+  }
+
+  async getPtySnapshot(ptyId: string): Promise<{ readonly ptyId: string; readonly data: string }> {
+    return this.#request<{ readonly ptyId: string; readonly data: string }>(
+      'GET',
+      `/v1/pty/${encodeURIComponent(ptyId)}/snapshot`,
+    );
+  }
+
+  async killPty(ptyId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>('DELETE', `/v1/pty/${encodeURIComponent(ptyId)}`);
+  }
+
+  async #request<T>(method: string, reqPath: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.#conn.token}`,
+    };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
+
+    const res = await fetch(`${this.#conn.baseUrl}${reqPath}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+    if (!res.ok) {
+      let errCode = `HTTP_${res.status}`;
+      let errMsg = res.statusText;
+      try {
+        const errBody = (await res.json()) as { error?: unknown; message?: unknown };
+        if (typeof errBody.error === 'string') errCode = errBody.error;
+        if (typeof errBody.message === 'string') errMsg = errBody.message;
+      } catch {
+        // Non-JSON error body
+      }
+      throw new ApiError(res.status, errCode, errMsg);
+    }
+
+    return (await res.json()) as T;
+  }
+}

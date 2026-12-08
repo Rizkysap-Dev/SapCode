@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 
 interface CoreConnectionInfo {
   readonly ready: true;
@@ -82,6 +82,37 @@ async function boot(): Promise<void> {
     token: core.token,
     corePid: core.pid,
   }));
+
+  ipcMain.handle(
+    'sapcode:open-external-ide',
+    async (
+      _event,
+      payload: { readonly targetPath: string; readonly ide: 'code' | 'cursor' | 'zed' | 'default' },
+    ): Promise<{ readonly ok: boolean; readonly error?: string }> => {
+      if (!payload || typeof payload.targetPath !== 'string' || !fs.existsSync(payload.targetPath)) {
+        return { ok: false, error: 'PATH_NOT_FOUND' };
+      }
+      if (payload.ide === 'default') {
+        const result = await shell.openPath(payload.targetPath);
+        return result === '' ? { ok: true } : { ok: false, error: result };
+      }
+      const allowedBinaries: Record<'code' | 'cursor' | 'zed', string> = {
+        code: 'code',
+        cursor: 'cursor',
+        zed: 'zed',
+      };
+      const bin = allowedBinaries[payload.ide];
+      return new Promise((resolve) => {
+        execFile(bin, [payload.targetPath], (err) => {
+          if (err) {
+            resolve({ ok: false, error: err.message });
+          } else {
+            resolve({ ok: true });
+          }
+        });
+      });
+    },
+  );
 
   const win = new BrowserWindow({
     width: 1240,

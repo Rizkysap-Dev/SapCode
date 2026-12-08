@@ -9,7 +9,12 @@ import {
   IsolationTierSchema,
   PermissionProfileSchema,
   RemoveWorktreeInputSchema,
+  SendTurnInputSchema,
   SessionStatusSchema,
+  ApprovalDecisionInputSchema,
+  CreatePtyInputSchema,
+  FileEntrySchema,
+  WriteFileInputSchema,
 } from '../index.js';
 
 describe('@sapcode/contracts', () => {
@@ -95,5 +100,35 @@ describe('@sapcode/contracts', () => {
       },
     });
     expect(agent.health.status).toBe('ready');
+  });
+
+  it('validates workspace file, turn, approval, and PTY schemas', () => {
+    const entry = FileEntrySchema.parse({
+      name: 'index.ts',
+      relativePath: 'src/index.ts',
+      kind: 'file',
+      size: 128,
+    });
+    expect(entry.kind).toBe('file');
+
+    const write = WriteFileInputSchema.parse({
+      relativePath: 'src/index.ts',
+      content: 'export const x = 1;\n',
+    });
+    expect(write.relativePath).toBe('src/index.ts');
+
+    const turn = SendTurnInputSchema.parse({ prompt: 'Hello agent' });
+    expect(turn.prompt).toBe('Hello agent');
+
+    const approval = ApprovalDecisionInputSchema.parse({
+      approvalId: 'apr_1',
+      actionDigest: 'sha256:abc',
+      decision: 'allow',
+    });
+    expect(approval.decidedBy).toBe('user');
+
+    const pty = CreatePtyInputSchema.parse({});
+    expect(pty.cols).toBe(100);
+    expect(pty.rows).toBe(28);
   });
 });

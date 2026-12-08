@@ -7,9 +7,15 @@ export interface DesktopCoreConnection {
   readonly corePid: number;
 }
 
+export type ExternalIdeKind = 'code' | 'cursor' | 'zed' | 'default';
+
 export interface SapCodeDesktopBridge {
   getCoreConnection(): Promise<DesktopCoreConnection>;
   notifyReady(payload: { readonly healthOk: boolean }): void;
+  openExternalIde(payload: {
+    readonly targetPath: string;
+    readonly ide: ExternalIdeKind;
+  }): Promise<{ readonly ok: boolean; readonly error?: string }>;
 }
 
 const bridge: SapCodeDesktopBridge = {
@@ -17,6 +23,11 @@ const bridge: SapCodeDesktopBridge = {
   notifyReady: (payload) => {
     ipcRenderer.send('sapcode:ready', payload);
   },
+  openExternalIde: (payload) =>
+    ipcRenderer.invoke('sapcode:open-external-ide', payload) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>,
 };
 
 contextBridge.exposeInMainWorld('sapcodeDesktop', bridge);

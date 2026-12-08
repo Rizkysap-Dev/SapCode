@@ -69,8 +69,23 @@ try {
   const projJson = await projRes.json();
   assert.equal(projJson.name, 'Smoke Project');
 
+  const agentsRes = await fetch(`${smokeInfo.baseUrl}/v1/agents`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(agentsRes.status, 200);
+  const agents = await agentsRes.json();
+  assert.ok(Array.isArray(agents) && agents.length >= 1, 'Expected registered agents list');
+
+  fs.writeFileSync(path.join(tempRepo, 'README.md'), '# Smoke\n', 'utf8');
+  const filesRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/files`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(filesRes.status, 200);
+  const files = await filesRes.json();
+  assert.ok(files.some((f) => f.name === 'README.md'), 'Expected workspace file listing');
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}`,
   );
 } finally {
   if (corePid) {

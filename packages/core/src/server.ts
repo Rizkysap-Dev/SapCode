@@ -5,13 +5,19 @@ import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import {
   AppendEventInputSchema,
+  ApprovalDecisionInputSchema,
   CreateProjectInputSchema,
+  CreatePtyInputSchema,
   CreateSessionInputSchema,
   CreateWorktreeInputSchema,
   type EventEnvelopeV1,
   HealthResponseSchema,
+  PtyResizeInputSchema,
+  PtyWriteInputSchema,
   RemoveWorktreeInputSchema,
+  SendTurnInputSchema,
   SessionStatusSchema,
+  WriteFileInputSchema,
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
 import {
@@ -33,6 +39,14 @@ import { assertPathWithinRoot, PathSecurityError } from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
 import { isAllowedOrigin, verifyBearerToken, WsTicketManager } from './auth.js';
 import { CommandOutputHub } from './command-output-hub.js';
+import { PtyManager, PtyManagerError } from './pty-manager.js';
+import { SessionRunner, SessionRunnerError } from './session-runner.js';
+import {
+  listWorkspaceEntries,
+  readWorkspaceFile,
+  WorkspaceFileError,
+  writeWorkspaceFile,
+} from './workspace-files.js';
 
 export interface CoreServerOptions {
   readonly dbPath: string;
@@ -43,6 +57,7 @@ export interface CoreServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly version?: string;
   readonly agentRegistry?: AgentRegistry;
+  readonly ptyHostBinaryPath?: string;
 }
 
 export interface CoreServerHandle {
@@ -50,6 +65,8 @@ export interface CoreServerHandle {
   readonly storage: StorageClient;
   readonly outputHub: CommandOutputHub;
   readonly agentRegistry: AgentRegistry;
+  readonly ptyManager: PtyManager;
+  readonly sessionRunner: SessionRunner;
   readonly token: string;
   readonly baseUrl: string;
   readonly wsBaseUrl: string;
@@ -94,6 +111,17 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
   const ticketManager = new WsTicketManager();
   const sessionSubscribers = new Map<string, Set<WebSocket>>();
+  const ptyManager = new PtyManager({
+    outputHub,
+    ...(options.ptyHostBinaryPath !== undefined ? { binaryPath: options.ptyHostBinaryPath } : {}),
+  });
+  const sessionRunner = new SessionRunner({
+    storage,
+    agentRegistry,
+    onEvent: (sessionId, event) => {
+      broadcastSessionEvent(sessionSubscribers, sessionId, event);
+    },
+  });
 
   const app = Fastify({ logger: false });
   await app.register(websocket);
@@ -103,8 +131,11 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       return reply.code(403).send({ error: 'ORIGIN_FORBIDDEN' });
     }
     const urlPath = request.url.split('?')[0];
-    if (urlPath === '/v1/events/ws') {
-      // WebSocket route authenticates via single-use ticket during handler check
+    if (
+      urlPath === '/v1/events/ws' ||
+      (urlPath !== undefined && /^\/v1\/pty\/[^/]+\/ws$/u.test(urlPath))
+    ) {
+      // WebSocket routes authenticate via single-use ticket during handler check
       return;
     }
     if (!verifyBearerToken(request.headers.authorization, token)) {
@@ -279,6 +310,76 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.get<{ Params: { projectId: string }; Querystring: { dir?: string } }>(
+    '/v1/projects/:projectId/files',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      try {
+        return await listWorkspaceEntries(project.rootPath, request.query.dir ?? '.');
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        if (err instanceof WorkspaceFileError) {
+          return reply.code(err.code === 'NOT_FOUND' ? 404 : 400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string }; Querystring: { path?: string } }>(
+    '/v1/projects/:projectId/file',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const filePath = request.query.path;
+      if (!filePath) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', message: 'Query parameter "path" is required' });
+      }
+      try {
+        return await readWorkspaceFile(project.rootPath, filePath);
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        if (err instanceof WorkspaceFileError) {
+          return reply.code(err.code === 'NOT_FOUND' ? 404 : 400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.put<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/file',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = WriteFileInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const result = await writeWorkspaceFile(project.rootPath, parsed.data.relativePath, parsed.data.content);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'file.write',
+          target: `${project.id}:${result.relativePath}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return result;
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
   app.post<{ Params: { projectId: string } }>(
     '/v1/projects/:projectId/sessions',
     async (request, reply) => {
@@ -332,6 +433,218 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       });
       broadcastSessionEvent(sessionSubscribers, session.id, event);
       return reply.code(201).send(event);
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/turns',
+    async (request, reply) => {
+      const parsed = SendTurnInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const result = await sessionRunner.startTurn(request.params.sessionId, parsed.data);
+        return reply.code(202).send(result);
+      } catch (err) {
+        if (err instanceof SessionRunnerError) {
+          const status =
+            err.code === 'SESSION_NOT_FOUND' || err.code === 'PROJECT_NOT_FOUND'
+              ? 404
+              : err.code === 'TURN_ALREADY_ACTIVE'
+                ? 409
+                : 400;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/approvals',
+    async (request, reply) => {
+      const parsed = ApprovalDecisionInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        return await sessionRunner.respondToApproval(request.params.sessionId, parsed.data);
+      } catch (err) {
+        if (err instanceof SessionRunnerError) {
+          const status =
+            err.code === 'APPROVAL_NOT_FOUND'
+              ? 404
+              : err.code === 'APPROVAL_DIGEST_MISMATCH'
+                ? 409
+                : 400;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/cancel',
+    async (request) => {
+      return sessionRunner.cancelSession(request.params.sessionId);
+    },
+  );
+
+  app.post('/v1/emergency-stop', async (request) => {
+    const runnerResult = await sessionRunner.emergencyStopAll();
+    await ptyManager.killAll();
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'emergency.stop',
+      target: 'all-sessions-and-ptys',
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return {
+      stopped: true,
+      cancelledSessions: runnerResult.cancelledSessions,
+    };
+  });
+
+  app.get('/v1/pty', async () => {
+    return ptyManager.listPtys();
+  });
+
+  app.post('/v1/pty', async (request, reply) => {
+    const parsed = CreatePtyInputSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    try {
+      let resolvedCwd = process.cwd();
+      if (parsed.data.projectId) {
+        const project = await storage.getProject(parsed.data.projectId);
+        if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+        resolvedCwd = assertPathWithinRoot(project.rootPath, parsed.data.cwd ?? '.', {
+          allowGitMetadata: false,
+        });
+      } else if (parsed.data.cwd) {
+        resolvedCwd = assertPathWithinRoot(parsed.data.cwd, '.', { allowGitMetadata: true });
+      }
+
+      const created = await ptyManager.spawnPty({
+        ...parsed.data,
+        resolvedCwd,
+      });
+      return reply.code(201).send(created);
+    } catch (err) {
+      if (err instanceof PathSecurityError) {
+        return reply.code(400).send({ error: err.code, message: err.message });
+      }
+      if (err instanceof PtyManagerError) {
+        return reply.code(err.code === 'BINARY_NOT_FOUND' ? 503 : 500).send({
+          error: err.code,
+          message: err.message,
+        });
+      }
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { ptyId: string } }>('/v1/pty/:ptyId/snapshot', async (request, reply) => {
+    try {
+      const data = await ptyManager.getSnapshot(request.params.ptyId);
+      return { ptyId: request.params.ptyId, data };
+    } catch (err) {
+      if (err instanceof PtyManagerError && err.code === 'PTY_NOT_FOUND') {
+        return reply.code(404).send({ error: err.code, message: err.message });
+      }
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { ptyId: string } }>('/v1/pty/:ptyId/write', async (request, reply) => {
+    const parsed = PtyWriteInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    try {
+      ptyManager.write(request.params.ptyId, parsed.data.data);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof PtyManagerError) {
+        return reply.code(err.code === 'PTY_NOT_FOUND' ? 404 : 409).send({
+          error: err.code,
+          message: err.message,
+        });
+      }
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { ptyId: string } }>('/v1/pty/:ptyId/resize', async (request, reply) => {
+    const parsed = PtyResizeInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    try {
+      ptyManager.resize(request.params.ptyId, parsed.data.cols, parsed.data.rows);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof PtyManagerError && err.code === 'PTY_NOT_FOUND') {
+        return reply.code(404).send({ error: err.code, message: err.message });
+      }
+      throw err;
+    }
+  });
+
+  app.delete<{ Params: { ptyId: string } }>('/v1/pty/:ptyId', async (request, reply) => {
+    const killed = await ptyManager.kill(request.params.ptyId);
+    if (!killed) {
+      return reply.code(404).send({ error: 'PTY_NOT_FOUND' });
+    }
+    return { ok: true };
+  });
+
+  app.get<{ Params: { ptyId: string }; Querystring: { ticket?: string } }>(
+    '/v1/pty/:ptyId/ws',
+    { websocket: true },
+    (socket, request) => {
+      if (!ticketManager.consume(request.query.ticket)) {
+        socket.close(4401, 'UNAUTHORIZED');
+        return;
+      }
+      const ptyId = request.params.ptyId;
+      const pty = ptyManager.getPty(ptyId);
+      if (!pty) {
+        socket.close(4404, 'PTY_NOT_FOUND');
+        return;
+      }
+
+      const unsubscribe = ptyManager.subscribe(ptyId, (event) => {
+        if (socket.readyState === socket.OPEN) {
+          socket.send(JSON.stringify(event));
+        }
+      });
+
+      socket.on('message', (raw) => {
+        const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+        try {
+          const msg = JSON.parse(text) as { type?: unknown; data?: unknown; cols?: unknown; rows?: unknown };
+          if (msg.type === 'input' && typeof msg.data === 'string') {
+            ptyManager.write(ptyId, msg.data);
+          } else if (
+            msg.type === 'resize' &&
+            typeof msg.cols === 'number' &&
+            typeof msg.rows === 'number'
+          ) {
+            ptyManager.resize(ptyId, Math.max(10, Math.floor(msg.cols)), Math.max(4, Math.floor(msg.rows)));
+          }
+        } catch {
+          // Ignore malformed control frames
+        }
+      });
+
+      socket.on('close', () => {
+        unsubscribe();
+      });
     },
   );
 
@@ -434,12 +747,16 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     storage,
     outputHub,
     agentRegistry,
+    ptyManager,
+    sessionRunner,
     token,
     baseUrl,
     wsBaseUrl,
     ...(options.socketPath !== undefined ? { socketPath: options.socketPath } : {}),
     ...(boundPort !== undefined ? { port: boundPort } : {}),
     async close() {
+      await sessionRunner.emergencyStopAll();
+      await ptyManager.close();
       for (const subs of sessionSubscribers.values()) {
         for (const ws of subs) {
           ws.close(1001, 'SERVER_SHUTDOWN');

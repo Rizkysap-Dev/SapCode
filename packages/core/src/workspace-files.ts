@@ -1,0 +1,149 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { FileEntry, ReadFileResponse } from '@sapcode/contracts';
+import { assertPathWithinRoot, PathSecurityError } from '@sapcode/security';
+
+export class WorkspaceFileError extends Error {
+  readonly code: 'NOT_A_DIRECTORY' | 'NOT_A_FILE' | 'NOT_FOUND';
+
+  constructor(code: 'NOT_A_DIRECTORY' | 'NOT_A_FILE' | 'NOT_FOUND', message: string) {
+    super(message);
+    this.name = 'WorkspaceFileError';
+    this.code = code;
+  }
+}
+
+export async function listWorkspaceEntries(
+  rootPath: string,
+  relativeDir = '.',
+): Promise<FileEntry[]> {
+  const canonicalDir = assertPathWithinRoot(rootPath, relativeDir);
+  let dirStat: fs.Stats;
+  try {
+    dirStat = await fs.promises.stat(canonicalDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new WorkspaceFileError('NOT_FOUND', `Directory not found: ${relativeDir}`);
+    }
+    throw err;
+  }
+  if (!dirStat.isDirectory()) {
+    throw new WorkspaceFileError('NOT_A_DIRECTORY', `Not a directory: ${relativeDir}`);
+  }
+
+  const dirents = await fs.promises.readdir(canonicalDir, { withFileTypes: true });
+  const normalizedBase =
+    relativeDir === '.' || relativeDir === ''
+      ? ''
+      : relativeDir.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
+
+  const entries: FileEntry[] = [];
+  for (const dirent of dirents) {
+    if (dirent.name === '.git') {
+      continue;
+    }
+    const relPath = normalizedBase ? `${normalizedBase}/${dirent.name}` : dirent.name;
+    try {
+      const resolvedChild = assertPathWithinRoot(rootPath, relPath);
+      const childStat = await fs.promises.stat(resolvedChild);
+      const kind = childStat.isDirectory() ? 'directory' : 'file';
+      entries.push({
+        name: dirent.name,
+        relativePath: relPath,
+        kind,
+        size: kind === 'file' ? childStat.size : 0,
+      });
+    } catch (err) {
+      if (err instanceof PathSecurityError) {
+        continue;
+      }
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ELOOP') {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  entries.sort((a, b) => {
+    if (a.kind !== b.kind) {
+      return a.kind === 'directory' ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name);
+  });
+
+  return entries;
+}
+
+export async function readWorkspaceFile(
+  rootPath: string,
+  relativePath: string,
+  maxBytes = 512 * 1024,
+): Promise<ReadFileResponse> {
+  const canonicalFile = assertPathWithinRoot(rootPath, relativePath);
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(canonicalFile);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new WorkspaceFileError('NOT_FOUND', `File not found: ${relativePath}`);
+    }
+    throw err;
+  }
+  if (!stat.isFile()) {
+    throw new WorkspaceFileError('NOT_A_FILE', `Not a file: ${relativePath}`);
+  }
+
+  const bytesToRead = Math.min(stat.size, maxBytes);
+  const buffer = Buffer.allocUnsafe(bytesToRead);
+  const handle = await fs.promises.open(canonicalFile, 'r');
+  let bytesRead = 0;
+  try {
+    while (bytesRead < bytesToRead) {
+      const result = await handle.read(buffer, bytesRead, bytesToRead - bytesRead, bytesRead);
+      if (result.bytesRead === 0) break;
+      bytesRead += result.bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+
+  const slice = buffer.subarray(0, bytesRead);
+  const isBinary = slice.includes(0);
+  const truncated = stat.size > maxBytes;
+  const normalizedRel = relativePath.replace(/\\/gu, '/').replace(/^\/+/u, '');
+
+  return {
+    relativePath: normalizedRel,
+    content: isBinary ? '' : slice.toString('utf8'),
+    size: stat.size,
+    truncated,
+    isBinary,
+  };
+}
+
+export async function writeWorkspaceFile(
+  rootPath: string,
+  relativePath: string,
+  content: string,
+): Promise<{ readonly relativePath: string; readonly bytes: number }> {
+  const targetPath = assertPathWithinRoot(rootPath, relativePath);
+  const parentDir = path.dirname(targetPath);
+  await fs.promises.mkdir(parentDir, { recursive: true });
+  const verifiedTarget = assertPathWithinRoot(rootPath, relativePath);
+
+  const tmpPath = path.join(parentDir, `.sapcode-tmp-${process.pid}-${crypto.randomUUID()}`);
+  try {
+    await fs.promises.writeFile(tmpPath, content, 'utf8');
+    await fs.promises.rename(tmpPath, verifiedTarget);
+  } catch (err) {
+    await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+
+  return {
+    relativePath: relativePath.replace(/\\/gu, '/').replace(/^\/+/u, ''),
+    bytes: Buffer.byteLength(content, 'utf8'),
+  };
+}

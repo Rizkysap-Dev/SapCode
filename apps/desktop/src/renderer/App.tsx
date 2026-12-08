@@ -1,46 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { EditorView, basicSetup } from 'codemirror';
-import { javascript } from '@codemirror/lang-javascript';
-import type { EventEnvelopeV1, HealthResponse, Project, Session } from '@sapcode/contracts';
-
-interface DesktopCoreConnection {
-  readonly baseUrl: string;
-  readonly wsBaseUrl: string;
-  readonly token: string;
-  readonly corePid: number;
-}
-
-declare global {
-  interface Window {
-    sapcodeDesktop?: {
-      getCoreConnection(): Promise<DesktopCoreConnection>;
-      notifyReady(payload: { readonly healthOk: boolean }): void;
-    };
-  }
-}
+import React, { useEffect, useMemo, useState } from 'react';
+import type {
+  AgentDescriptor,
+  EventEnvelopeV1,
+  HealthResponse,
+  Project,
+  Session,
+  WorktreeInfo,
+} from '@sapcode/contracts';
+import { CoreApiClient, type DesktopCoreConnection } from './api.js';
+import { ChatPanel } from './components/ChatPanel.js';
+import { Sidebar } from './components/Sidebar.js';
+import { WorkspaceDrawer } from './components/WorkspaceDrawer.js';
 
 export function App(): React.ReactElement {
   const [conn, setConn] = useState<DesktopCoreConnection | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
-  const [selectedSessionId, setSelectedSessionId] = useState<string>('');
+  const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [selectedSessionId, setSelectedSessionId] = useState('');
   const [events, setEvents] = useState<EventEnvelopeV1[]>([]);
-  const [projectName, setProjectName] = useState('Local Workspace');
-  const [projectPath, setProjectPath] = useState('');
+  const [activePtyId, setActivePtyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const editorRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!editorRef.current) return;
-    const view = new EditorView({
-      doc: '// SapCode Phase 01 Foundation (CodeMirror 6 + Strict TypeScript)\nexport const status = "ready";\n',
-      extensions: [basicSetup, javascript({ typescript: true })],
-      parent: editorRef.current,
-    });
-    return () => view.destroy();
-  }, []);
+  const api = useMemo(() => (conn ? new CoreApiClient(conn) : null), [conn]);
 
   useEffect(() => {
     let active = true;
@@ -53,187 +38,245 @@ export function App(): React.ReactElement {
       const c = await bridge.getCoreConnection();
       if (!active) return;
       setConn(c);
+      const client = new CoreApiClient(c);
 
-      const healthRes = await fetch(`${c.baseUrl}/v1/health`, {
-        headers: { authorization: `Bearer ${c.token}` },
-      });
-      const healthData = (await healthRes.json()) as HealthResponse;
+      const [healthData, agentList, projectList] = await Promise.all([
+        client.getHealth(),
+        client.listAgents(),
+        client.listProjects(),
+      ]);
       if (!active) return;
+
       setHealth(healthData);
-
-      const projRes = await fetch(`${c.baseUrl}/v1/projects`, {
-        headers: { authorization: `Bearer ${c.token}` },
-      });
-      const projList = (await projRes.json()) as Project[];
-      if (!active) return;
-      setProjects(projList);
-      if (projList[0]) {
-        setSelectedProjectId(projList[0].id);
+      setAgents(agentList);
+      setProjects(projectList);
+      if (projectList[0]) {
+        setSelectedProjectId(projectList[0].id);
       }
       bridge.notifyReady({ healthOk: healthData.ok });
     }
+
     void init().catch((err: unknown) => {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       window.sapcodeDesktop?.notifyReady({ healthOk: false });
     });
+
     return () => {
       active = false;
     };
   }, []);
 
-  useEffect(() => {
-    if (!conn || !selectedProjectId) return;
-    const activeConn = conn;
-    void fetch(`${activeConn.baseUrl}/v1/projects/${selectedProjectId}/sessions`, {
-      headers: { authorization: `Bearer ${activeConn.token}` },
-    })
-      .then((r) => r.json() as Promise<Session[]>)
-      .then((list) => {
-        setSessions(list);
-        if (list[0]) setSelectedSessionId(list[0].id);
-      })
-      .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
-  }, [conn, selectedProjectId]);
+  async function refreshProjectData(client: CoreApiClient, projectId: string): Promise<void> {
+    const [sessionList, wtList] = await Promise.all([
+      client.listSessions(projectId),
+      client.listWorktrees(projectId).catch(() => []),
+    ]);
+    setSessions(sessionList);
+    setWorktrees(wtList);
+    setSelectedSessionId((prev) =>
+      sessionList.some((s) => s.id === prev) ? prev : (sessionList[0]?.id ?? ''),
+    );
+  }
 
   useEffect(() => {
-    if (!conn || !selectedSessionId) return;
-    const activeConn = conn;
-    let ws: WebSocket | null = null;
-    let closed = false;
+    if (!api || !selectedProjectId) return;
+    void refreshProjectData(api, selectedProjectId).catch((err: unknown) =>
+      setErrorMsg(err instanceof Error ? err.message : String(err)),
+    );
+  }, [api, selectedProjectId]);
 
-    async function connectWs(): Promise<void> {
-      const tRes = await fetch(`${activeConn.baseUrl}/v1/auth/ws-ticket`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${activeConn.token}` },
-      });
-      const { ticket } = (await tRes.json()) as { ticket: string };
-      if (closed) return;
+  useEffect(() => {
+    if (!api || !selectedSessionId) {
       setEvents([]);
+      return;
+    }
+    const client = api;
+    let active = true;
+    let ws: WebSocket | null = null;
+
+    async function subscribe(): Promise<void> {
+      const initial = await client.listEvents(selectedSessionId);
+      if (!active) return;
+      setEvents(initial);
+      const lastSeq = initial[initial.length - 1]?.seq ?? 0;
+
+      const ticket = await client.issueWsTicket();
+      if (!active) return;
+
       ws = new WebSocket(
-        `${activeConn.wsBaseUrl}/v1/events/ws?ticket=${encodeURIComponent(ticket)}&sessionId=${encodeURIComponent(selectedSessionId)}&afterSeq=0`,
+        `${client.wsBaseUrl}/v1/events/ws?ticket=${ticket.ticket}&sessionId=${encodeURIComponent(selectedSessionId)}&afterSeq=${lastSeq}`,
       );
       ws.onmessage = (msg) => {
+        if (!active) return;
         const ev = JSON.parse(String(msg.data)) as EventEnvelopeV1;
-        setEvents((prev) => (prev.some((p) => p.seq === ev.seq) ? prev : [...prev, ev]));
+        setEvents((prev) => (prev.some((e) => e.eventId === ev.eventId) ? prev : [...prev, ev]));
+        if (ev.type === 'session.status' && typeof ev.payload.status === 'string') {
+          const nextStatus = ev.payload.status as Session['status'];
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === ev.sessionId ? { ...s, status: nextStatus, lastSeq: ev.seq } : s,
+            ),
+          );
+        }
       };
     }
 
-    void connectWs().catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
+    void subscribe().catch((err: unknown) =>
+      setErrorMsg(err instanceof Error ? err.message : String(err)),
+    );
+
     return () => {
-      closed = true;
+      active = false;
       ws?.close();
     };
-  }, [conn, selectedSessionId]);
+  }, [api, selectedSessionId]);
 
-  async function handleCreateProject(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
-    if (!conn) return;
-    setErrorMsg(null);
-    const res = await fetch(`${conn.baseUrl}/v1/projects`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${conn.token}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ name: projectName, rootPath: projectPath }),
-    });
-    if (!res.ok) {
-      const body = (await res.json()) as { message?: string; error?: string };
-      setErrorMsg(body.message ?? body.error ?? 'Failed to create project');
-      return;
-    }
-    const created = (await res.json()) as Project;
-    setProjects((prev) => [created, ...prev]);
-    setSelectedProjectId(created.id);
-  }
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null;
+  const activeSession = sessions.find((s) => s.id === selectedSessionId) ?? null;
 
   return (
     <div className="layout">
       <header className="topbar">
-        <strong>SapCode</strong>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <span className="badge" aria-label="Core connection status">
-            Core: {health?.ok ? `Connected (PID ${health.pid})` : 'Connecting...'}
+        <div className="brand">
+          <strong>SapCode</strong> · Local-First AI Workspace
+        </div>
+        <div className="header-actions">
+          <span className="badge">
+            <span className={`dot ${health?.ok ? 'ok' : ''}`} />
+            {health?.ok ? `Core PID ${conn?.corePid ?? '?'} Ready` : 'Connecting Core...'}
           </span>
-          <span className="badge" aria-label="Isolation strength">
-            Isolation: protocol_gated
-          </span>
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={!api}
+            onClick={() => {
+              if (!api) return;
+              void api
+                .emergencyStop()
+                .then(() => {
+                  setActivePtyId(null);
+                  if (selectedProjectId) {
+                    return refreshProjectData(api, selectedProjectId);
+                  }
+                  return undefined;
+                })
+                .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
+            }}
+          >
+            Emergency Stop
+          </button>
         </div>
       </header>
 
-      <aside className="panel" aria-label="Projects and Sessions">
-        <h2>Projects</h2>
-        <form onSubmit={(e) => void handleCreateProject(e)}>
-          <input
-            className="input"
-            aria-label="Project name"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            placeholder="Project name"
-          />
-          <input
-            className="input"
-            aria-label="Repository root path"
-            value={projectPath}
-            onChange={(e) => setProjectPath(e.target.value)}
-            placeholder="/path/to/repo"
-          />
-          <button className="btn" type="submit">
-            Add Project
+      <Sidebar
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        selectedProjectRootPath={activeProject?.rootPath ?? ''}
+        onSelectProject={setSelectedProjectId}
+        onCreateProject={async (name, rootPath) => {
+          if (!api) return;
+          setErrorMsg(null);
+          try {
+            const created = await api.createProject(name, rootPath);
+            setProjects((prev) => [created, ...prev]);
+            setSelectedProjectId(created.id);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        worktrees={worktrees}
+        onCreateWorktree={async (branchName, worktreePath) => {
+          if (!api || !selectedProjectId) return;
+          setErrorMsg(null);
+          try {
+            await api.createWorktree(selectedProjectId, branchName, worktreePath);
+            await refreshProjectData(api, selectedProjectId);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        onRemoveWorktree={async (worktreePath, force) => {
+          if (!api || !selectedProjectId) return;
+          setErrorMsg(null);
+          try {
+            await api.removeWorktree(selectedProjectId, worktreePath, force);
+            await refreshProjectData(api, selectedProjectId);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+            throw err;
+          }
+        }}
+        sessions={sessions}
+        selectedSessionId={selectedSessionId}
+        onSelectSession={setSelectedSessionId}
+        onCreateSession={async (title, runtimeId) => {
+          if (!api || !selectedProjectId) return;
+          setErrorMsg(null);
+          try {
+            const created = await api.createSession(selectedProjectId, { title, runtimeId });
+            setSessions((prev) => [created, ...prev]);
+            setSelectedSessionId(created.id);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        agents={agents}
+      />
+
+      <ChatPanel
+        session={activeSession}
+        events={events}
+        onSendTurn={async (prompt) => {
+          if (!api || !activeSession) return;
+          setErrorMsg(null);
+          try {
+            await api.sendTurn(activeSession.id, { prompt });
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        onRespondApproval={async (approvalId, actionDigest, decision) => {
+          if (!api || !activeSession) return;
+          setErrorMsg(null);
+          try {
+            await api.respondApproval(activeSession.id, {
+              approvalId,
+              actionDigest,
+              decision,
+              decidedBy: 'user',
+            });
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        onCancelSession={async () => {
+          if (!api || !activeSession) return;
+          setErrorMsg(null);
+          try {
+            await api.cancelSession(activeSession.id);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+      />
+
+      <WorkspaceDrawer
+        api={api}
+        project={activeProject}
+        ptyId={activePtyId}
+        onPtyCreated={setActivePtyId}
+        onPtyClosed={() => setActivePtyId(null)}
+        onError={setErrorMsg}
+      />
+
+      {errorMsg ? (
+        <div className="error-toast" role="alert">
+          <span>{errorMsg}</span>
+          <button type="button" className="btn-secondary btn-xs" onClick={() => setErrorMsg(null)}>
+            Dismiss
           </button>
-        </form>
-
-        <div style={{ marginTop: '12px' }}>
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className="card"
-              style={{ width: '100%', textAlign: 'left', color: 'inherit', cursor: 'pointer' }}
-              onClick={() => setSelectedProjectId(p.id)}
-            >
-              <div>{p.name}</div>
-              <small style={{ color: 'var(--text-muted)' }}>{p.rootPath}</small>
-            </button>
-          ))}
         </div>
-
-        <h3>Sessions</h3>
-        {sessions.map((s) => (
-          <div key={s.id} className="card">
-            <div>{s.title}</div>
-            <small style={{ color: 'var(--text-muted)' }}>
-              {s.status} · {s.policyProfile}
-            </small>
-          </div>
-        ))}
-      </aside>
-
-      <main className="panel" aria-label="Session Event Stream">
-        <h2>Event Stream</h2>
-        {errorMsg && (
-          <div role="alert" className="card" style={{ borderColor: 'var(--warn)' }}>
-            {errorMsg}
-          </div>
-        )}
-        {events.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)' }}>No events yet. Detached core is ready for Phase 02 adapters.</p>
-        ) : (
-          events.map((ev) => (
-            <div key={ev.eventId} className="card">
-              <code>
-                #{ev.seq} {ev.type}
-              </code>
-              <pre style={{ margin: '6px 0 0', fontSize: '12px' }}>{JSON.stringify(ev.payload)}</pre>
-            </div>
-          ))
-        )}
-      </main>
-
-      <section className="panel" aria-label="Code Editor">
-        <h2>Editor (CodeMirror 6)</h2>
-        <div ref={editorRef} className="editor-host" />
-      </section>
+      ) : null}
     </div>
   );
 }
