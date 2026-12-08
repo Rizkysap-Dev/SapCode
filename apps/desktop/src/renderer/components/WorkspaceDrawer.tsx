@@ -6,6 +6,7 @@ import type {
   ContextEntry,
   ContextEntryKind,
   CustomAgent,
+  DiagnosticsBundle,
   FileEntry,
   GitDiffResult,
   GitStatus,
@@ -21,6 +22,7 @@ import type {
   Project,
   ReadFileResponse,
   SkillEntry,
+  TelemetryPreferences,
   WorkflowDefinition,
   WorkflowRun,
   WorkflowStepSpec,
@@ -105,7 +107,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       2,
     ),
   );
-  const [extSubView, setExtSubView] = useState<'mcp' | 'skills' | 'nodes'>('mcp');
+  const [extSubView, setExtSubView] = useState<'mcp' | 'skills' | 'nodes' | 'system'>('mcp');
   const [sandboxCaps, setSandboxCaps] = useState<OsSandboxCapabilities | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [mcpProbeMap, setMcpProbeMap] = useState<Record<string, McpHealthResult>>({});
@@ -117,6 +119,8 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [nodes, setNodes] = useState<PairedNode[]>([]);
   const [pairingLabel, setPairingLabel] = useState('');
   const [pairingToken, setPairingToken] = useState<PairingTokenResponse | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryPreferences | null>(null);
+  const [diagBundle, setDiagBundle] = useState<DiagnosticsBundle | null>(null);
   const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -199,12 +203,14 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       props.project ? api.listMcpServers(props.project.id) : Promise.resolve([]),
       props.project ? api.listSkills(props.project.id) : Promise.resolve([]),
       api.listPairedNodes(),
+      api.getTelemetryPreferences(),
     ])
-      .then(([caps, srvs, skls, nodeList]) => {
+      .then(([caps, srvs, skls, nodeList, tel]) => {
         setSandboxCaps(caps);
         setMcpServers(srvs);
         setSkills(skls);
         setNodes(nodeList);
+        setTelemetry(tel);
       })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab]);
@@ -1450,6 +1456,13 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
               >
                 Nodes ({nodes.filter((n) => n.status === 'active').length})
               </button>
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${extSubView === 'system' ? 'active' : ''}`}
+                onClick={() => setExtSubView('system')}
+              >
+                System
+              </button>
             </div>
             <span
               className={`status-pill ${sandboxCaps?.supported ? 'status-running' : 'status-awaiting_approval'}`}
@@ -1702,7 +1715,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                 )}
               </div>
             </>
-          ) : (
+          ) : extSubView === 'nodes' ? (
             <>
               <div className="context-form">
                 <div className="header-actions">
@@ -1809,6 +1822,95 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="context-card">
+                <div className="item-row">
+                  <div className="header-actions">
+                    <span
+                      className={`status-pill ${
+                        telemetry?.enabled ? 'status-running' : 'status-failed'
+                      }`}
+                    >
+                      {telemetry?.enabled ? 'OPTED IN' : 'OFF (DEFAULT)'}
+                    </span>
+                    <strong>Opt-In Telemetry</strong>
+                  </div>
+                  <div className="header-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={!props.api}
+                      onClick={() => {
+                        if (!props.api) return;
+                        const nextEnabled = !(telemetry?.enabled ?? false);
+                        void props.api
+                          .updateTelemetryPreferences({ enabled: nextEnabled })
+                          .then(setTelemetry)
+                          .catch((err: unknown) =>
+                            props.onError(err instanceof Error ? err.message : String(err)),
+                          );
+                      }}
+                    >
+                      {telemetry?.enabled ? 'Disable Telemetry' : 'Enable Opt-In Telemetry'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={!props.api || !telemetry?.enabled}
+                      onClick={() => {
+                        if (!props.api || !telemetry) return;
+                        void props.api
+                          .updateTelemetryPreferences({
+                            crashReports: !telemetry.crashReports,
+                          })
+                          .then(setTelemetry)
+                          .catch((err: unknown) =>
+                            props.onError(err instanceof Error ? err.message : String(err)),
+                          );
+                      }}
+                    >
+                      Crash Reports: {telemetry?.crashReports ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+                <div className="item-sub">
+                  Zero-default local-first privacy. Telemetry stays disabled unless explicitly opted in.
+                  {telemetry?.updatedAt ? ` · Updated: ${telemetry.updatedAt}` : ''}
+                </div>
+              </div>
+
+              <div className="context-card" style={{ marginTop: '8px' }}>
+                <div className="item-row">
+                  <strong>Redacted Diagnostics Bundle</strong>
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api}
+                    onClick={() => {
+                      if (!props.api) return;
+                      void props.api
+                        .getDiagnosticsBundle()
+                        .then(setDiagBundle)
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Export Redacted Diagnostics
+                  </button>
+                </div>
+                {diagBundle ? (
+                  <pre className="event-body" style={{ marginTop: '8px', whiteSpace: 'pre-wrap' }}>
+                    {JSON.stringify(diagBundle, null, 2)}
+                  </pre>
+                ) : (
+                  <div className="item-sub">
+                    Captures schema version, migration history, OS sandbox capabilities, runtime health, and redacted audit events.
+                  </div>
                 )}
               </div>
             </>

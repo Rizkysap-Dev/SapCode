@@ -11,6 +11,7 @@ import type {
   CreateWorkflowDefinitionInput,
   CustomAgent,
   CustomAgentExportBundle,
+  DiagnosticsBundle,
   EventEnvelopeV1,
   FileEntry,
   GitCheckpoint,
@@ -34,6 +35,7 @@ import type {
   ReadFileResponse,
   Session,
   SkillEntry,
+  TelemetryPreferences,
   TriggerWorkflowRunInput,
   TriggerWorkflowRunResponse,
   UpdateContextEntryInput,
@@ -41,6 +43,7 @@ import type {
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
   UpdateSkillInput,
+  UpdateTelemetryPreferencesInput,
   WorkflowDefinition,
   WorkflowRun,
   WorktreeInfo,
@@ -586,6 +589,20 @@ export class CoreApiClient {
         ...(note !== undefined ? { note } : {}),
       },
     );
+  }
+
+  async getTelemetryPreferences(): Promise<TelemetryPreferences> {
+    return this.#request<TelemetryPreferences>('GET', '/v1/system/telemetry');
+  }
+
+  async updateTelemetryPreferences(
+    patch: UpdateTelemetryPreferencesInput,
+  ): Promise<TelemetryPreferences> {
+    return this.#request<TelemetryPreferences>('PATCH', '/v1/system/telemetry', patch);
+  }
+
+  async getDiagnosticsBundle(): Promise<DiagnosticsBundle> {
+    return this.#request<DiagnosticsBundle>('GET', '/v1/system/diagnostics');
   }
 
   async #request<T>(method: string, reqPath: string, body?: unknown): Promise<T> {

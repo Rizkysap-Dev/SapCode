@@ -9,5 +9,6 @@ export * from './orchestration.js';
 export * from './policy.js';
 export * from './projects.js';
 export * from './rpc.js';
+export * from './system.js';
 export * from './workflows.js';
 export * from './workspace.js';

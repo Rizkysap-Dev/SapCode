@@ -315,8 +315,25 @@ try {
   assert.equal(finalWfRun.steps[0].status, 'completed');
   assert.equal(finalWfRun.steps[1].status, 'completed');
 
+  const telRes = await fetch(`${smokeInfo.baseUrl}/v1/system/telemetry`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(telRes.status, 200);
+  const telJson = await telRes.json();
+  assert.equal(telJson.enabled, false);
+  assert.equal(telJson.crashReports, false);
+
+  const diagRes = await fetch(`${smokeInfo.baseUrl}/v1/system/diagnostics`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(diagRes.status, 200);
+  const diagJson = await diagRes.json();
+  assert.equal(diagJson.redacted, true);
+  assert.equal(diagJson.storage.schemaVersion, 8);
+  assert.equal(JSON.stringify(diagJson).includes(smokeInfo.token), false);
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}, pairedNode=${pairJson.node.id}, workflowRun=${wfRunJson.run.id}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}, pairedNode=${pairJson.node.id}, workflowRun=${wfRunJson.run.id}, schemaV=${diagJson.storage.schemaVersion}, telemetryOff=${!telJson.enabled}`,
   );
 } finally {
   if (corePid) {

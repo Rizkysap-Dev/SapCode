@@ -13,6 +13,7 @@ import type {
   CreateSessionInput,
   CreateWorkflowDefinitionInput,
   CustomAgent,
+  DiagnosticsAuditEntry,
   EventEnvelopeV1,
   HandoffBundle,
   McpServer,
@@ -30,11 +31,14 @@ import type {
   Session,
   SessionStatus,
   SkillEntry,
+  StorageDiagnostics,
+  TelemetryPreferences,
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
   UpdateSkillInput,
+  UpdateTelemetryPreferencesInput,
   UpdateWorkflowDefinitionInput,
   WorkflowArtifact,
   WorkflowDefinition,
@@ -513,6 +517,21 @@ export class StorageClient {
     },
   ): Promise<WorkflowStepRun | null> {
     return this.#call((id) => ({ id, op: 'updateWorkflowStepRun', stepRunId, patch }));
+  }
+
+  getTelemetryPreferences(): Promise<TelemetryPreferences> {
+    return this.#call((id) => ({ id, op: 'getTelemetryPreferences' }));
+  }
+
+  updateTelemetryPreferences(patch: UpdateTelemetryPreferencesInput): Promise<TelemetryPreferences> {
+    return this.#call((id) => ({ id, op: 'updateTelemetryPreferences', patch }));
+  }
+
+  getStorageDiagnostics(): Promise<{
+    readonly storage: StorageDiagnostics;
+    readonly recentAuditEntries: DiagnosticsAuditEntry[];
+  }> {
+    return this.#call((id) => ({ id, op: 'getStorageDiagnostics' }));
   }
 
   async close(): Promise<void> {

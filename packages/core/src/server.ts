@@ -20,6 +20,7 @@ import {
   CreateWorkflowDefinitionInputSchema,
   CreateWorktreeInputSchema,
   CustomAgentExportBundleSchema,
+  DiagnosticsBundleSchema,
   type EventEnvelopeV1,
   HealthResponseSchema,
   McpToolCallInputSchema,
@@ -43,6 +44,7 @@ import {
   UpdateMcpServerInputSchema,
   UpdateMemoryEntryInputSchema,
   UpdateSkillInputSchema,
+  UpdateTelemetryPreferencesInputSchema,
   UpdateWorkflowDefinitionInputSchema,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
@@ -66,6 +68,7 @@ import {
   assertPathWithinRoot,
   detectOsSandboxCapabilities,
   PathSecurityError,
+  redactUnknown,
 } from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
 import {
@@ -210,6 +213,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (/^\/v1\/nodes\/[^/]+\/revoke$/u.test(urlPath)) return true;
     if (urlPath === '/v1/emergency-stop') return true;
     if (urlPath === '/v1/pty' || urlPath.startsWith('/v1/pty/')) return true;
+    if (urlPath === '/v1/system/diagnostics') return true;
+    if (urlPath === '/v1/system/telemetry' && method !== 'GET') return true;
     return false;
   }
 
@@ -256,6 +261,58 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       pid: process.pid,
       uptimeMs: Date.now() - startedAt,
     });
+  });
+
+  app.get('/v1/system/telemetry', async () => {
+    return storage.getTelemetryPreferences();
+  });
+
+  app.patch('/v1/system/telemetry', async (request, reply) => {
+    const parsed = UpdateTelemetryPreferencesInputSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const updated = await storage.updateTelemetryPreferences(parsed.data);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'telemetry.updated',
+      target: 'system_settings:telemetry',
+      decision: updated.enabled ? 'enabled' : 'disabled',
+      correlationId: crypto.randomUUID(),
+    });
+    return updated;
+  });
+
+  app.get('/v1/system/diagnostics', async () => {
+    const [storageDiag, telemetry, descriptors] = await Promise.all([
+      storage.getStorageDiagnostics(),
+      storage.getTelemetryPreferences(),
+      agentRegistry.listDescriptors(),
+    ]);
+    const rawBundle = {
+      schemaVersion: '1.0' as const,
+      generatedAt: new Date().toISOString(),
+      redacted: true as const,
+      appVersion: version,
+      runtime: {
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        uptimeMs: Math.max(0, Date.now() - startedAt),
+        pid: process.pid,
+      },
+      storage: storageDiag.storage,
+      sandbox: detectOsSandboxCapabilities(),
+      agents: descriptors.map((d) => ({
+        runtimeId: d.runtimeId,
+        displayName: d.displayName,
+        status: d.health.status,
+        ...(d.health.version !== undefined ? { version: d.health.version } : {}),
+      })),
+      telemetry,
+      recentAuditEntries: storageDiag.recentAuditEntries,
+    };
+    return DiagnosticsBundleSchema.parse(redactUnknown(rawBundle));
   });
 
   app.post('/v1/auth/ws-ticket', async (request) => {

@@ -488,4 +488,43 @@ describe('@sapcode/storage worker & migrations', () => {
       await client.close();
     }
   });
+
+  it('defaults telemetry to off, forces crashReports off when disabled, and exports redacted storage diagnostics', async () => {
+    const { dbPath } = makeTempDb('system-settings.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const defaults = await client.getTelemetryPreferences();
+      expect(defaults.enabled).toBe(false);
+      expect(defaults.crashReports).toBe(false);
+      expect(defaults.updatedAt).toBeNull();
+
+      const enabled = await client.updateTelemetryPreferences({
+        enabled: true,
+        crashReports: true,
+      });
+      expect(enabled.enabled).toBe(true);
+      expect(enabled.crashReports).toBe(true);
+      expect(enabled.updatedAt).not.toBeNull();
+
+      const disabled = await client.updateTelemetryPreferences({ enabled: false });
+      expect(disabled.enabled).toBe(false);
+      expect(disabled.crashReports).toBe(false);
+
+      await client.recordAudit({
+        actor: 'local-owner',
+        action: 'diag.test',
+        target: 'token=sk-1234567890abcdef123456',
+        decision: 'allow',
+        correlationId: 'corr_diag_1',
+      });
+
+      const diag = await client.getStorageDiagnostics();
+      expect(diag.storage.schemaVersion).toBe(8);
+      expect(diag.storage.migrations).toHaveLength(8);
+      expect(diag.recentAuditEntries[0]?.target).toContain('[REDACTED]');
+    } finally {
+      await client.close();
+    }
+  });
 });

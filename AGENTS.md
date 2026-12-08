@@ -1,6 +1,6 @@
 # SapCode — Public Contributor & Agent Instructions
 
-> **Status:** Phase 01 (Foundation). Core contracts, security, SQLite worker storage, headless daemon, Rust PTY host, and Electron shell baseline.
+> **Status:** `v0.1.0` Local-First Platform (Core contracts, security & OS sandbox, SQLite v8 worker storage, Git/Worktree isolation, agent adapters, detached Fastify+WS daemon, MCP/Skills, remote node pairing, deterministic workflow engine, redacted diagnostics, Rust PTY host, and Electron shell).
 
 ## 1. Project Overview
 
@@ -9,21 +9,27 @@
 - **Tagline:** *Your agents. Your code. Your workspace.*
 - **Core Principles:** Open-source, user-owned, local-first, self-hostable, cloud-optional, agent/provider-agnostic, secure by default, zero default telemetry.
 
-## 2. Repository Structure (Phase 01 Foundation)
+## 2. Repository Structure
 
 ```text
 sapcode/
 ├── apps/
 │   └── desktop/          # Thin Electron shell (Strict TS main, preload, React + CodeMirror 6 renderer)
 ├── packages/
-│   ├── contracts/        # Versioned Zod RPC, Event v1, Policy & Capability schemas (zero runtime I/O)
-│   ├── security/         # Policy precedence, path canonicalization, secret redaction, fail-closed vault
-│   ├── storage/          # node:sqlite worker thread, WAL, outbox, pre-migration snapshot/rollback
-│   └── core/             # Detached Fastify + WS daemon, local IPC auth, CommandOutputHub
+│   ├── contracts/        # Versioned Zod RPC, Event v1, Workflow, Node, System & Policy schemas (zero I/O)
+│   ├── security/         # Policy precedence, OS sandbox wrappers, path containment, secret redaction, vault
+│   ├── storage/          # node:sqlite worker thread, WAL, FTS5, outbox, schema v1-v8 snapshot/rollback
+│   ├── git/              # Worktree lifecycle, hidden-ref checkpoints, repo status & diff
+│   ├── agent-core/       # Adapter contracts, capability probing, adapter registry, ReplayFixtureAdapter
+│   ├── agent-adapters/   # Official protocol adapters (Codex, Claude Code, ACP)
+│   └── core/             # Detached Fastify + WS daemon, Orchestrator, WorkflowEngine, MCP/Skills, Node auth
 ├── native/
 │   └── pty-host/         # Thin Rust binary (portable-pty, snapshot ring buffer, kill_tree)
+├── docs/
+│   └── OPERATIONS_AND_RECOVERY.md
 └── scripts/
-    └── check-boundaries.mjs
+    ├── check-boundaries.mjs
+    └── verify-release-readiness.mjs
 ```
 
 ## 3. Coding & Engineering Standards
@@ -44,6 +50,8 @@ pnpm build
 pnpm test
 pnpm test:rust
 pnpm build:rust
+pnpm check:release
+pnpm --filter @sapcode/desktop smoke
 # Or run all static + TS + Rust checks together:
 pnpm check
 ```

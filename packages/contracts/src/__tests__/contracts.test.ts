@@ -23,6 +23,7 @@ import {
   CreatePtyInputSchema,
   CreateWorkflowDefinitionInputSchema,
   CustomAgentExportBundleSchema,
+  DiagnosticsBundleSchema,
   FileEntrySchema,
   HandoffBundleSchema,
   MemoryExportBundleSchema,
@@ -31,6 +32,7 @@ import {
   PairedNodeSchema,
   RecoveredSessionSchema,
   SearchMemoryInputSchema,
+  TelemetryPreferencesSchema,
   TriggerWorkflowRunInputSchema,
   VaultCredentialRefSchema,
   WorkflowRunSchema,
@@ -346,5 +348,45 @@ describe('@sapcode/contracts', () => {
       finishedAt: null,
     });
     expect(wfRun.steps[0]?.status).toBe('completed');
+
+    const telDefaults = TelemetryPreferencesSchema.parse({});
+    expect(telDefaults.enabled).toBe(false);
+    expect(telDefaults.crashReports).toBe(false);
+    expect(telDefaults.updatedAt).toBeNull();
+
+    const diag = DiagnosticsBundleSchema.parse({
+      schemaVersion: '1.0',
+      generatedAt: new Date().toISOString(),
+      redacted: true,
+      appVersion: '0.1.0',
+      runtime: {
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        uptimeMs: 1200,
+        pid: process.pid,
+      },
+      storage: {
+        schemaVersion: 8,
+        migrations: [
+          { version: 1, name: '001_foundation', appliedAt: new Date().toISOString() },
+        ],
+        counts: {
+          projects: 1,
+          sessions: 2,
+          workflows: 1,
+          workflowRuns: 1,
+          pairedNodes: 0,
+          mcpServers: 0,
+          skills: 0,
+        },
+      },
+      sandbox: sb,
+      agents: [{ runtimeId: 'codex', displayName: 'OpenAI Codex', status: 'ready' }],
+      telemetry: telDefaults,
+      recentAuditEntries: [],
+    });
+    expect(diag.redacted).toBe(true);
+    expect(diag.telemetry.enabled).toBe(false);
   });
 });

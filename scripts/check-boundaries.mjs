@@ -32,6 +32,7 @@ const publicDocsAndCode = [
   ...['README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'NOTICE', 'TRADEMARK.md']
     .map((f) => path.join(repoRoot, f))
     .filter((f) => fs.existsSync(f)),
+  ...walkFiles(path.join(repoRoot, 'docs'), ['.md']),
   ...walkFiles(path.join(repoRoot, 'packages'), ['.ts', '.tsx', '.json', '.md']),
   ...walkFiles(path.join(repoRoot, 'apps'), ['.ts', '.tsx', '.json', '.html', '.md']),
   ...walkFiles(path.join(repoRoot, 'native'), ['.rs', '.toml', '.md']),

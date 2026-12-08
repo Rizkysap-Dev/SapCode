@@ -12,6 +12,7 @@ import type {
   CreateSessionInput,
   CreateWorkflowDefinitionInput,
   CustomAgent,
+  DiagnosticsAuditEntry,
   EventEnvelopeV1,
   HandoffBundle,
   McpScope,
@@ -19,6 +20,7 @@ import type {
   McpTransport,
   MemoryEntry,
   MemoryScope,
+  MigrationRecord,
   NodeRole,
   OrchestrationRun,
   OrchestrationStatus,
@@ -32,11 +34,14 @@ import type {
   SessionStatus,
   SkillEntry,
   SkillSelectionMode,
+  StorageDiagnostics,
+  TelemetryPreferences,
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
   UpdateSkillInput,
+  UpdateTelemetryPreferencesInput,
   UpdateWorkflowDefinitionInput,
   WorkflowArtifact,
   WorkflowDefinition,
@@ -311,6 +316,13 @@ export type StorageRpcRequest =
         readonly finishedAt?: string | null;
       };
     }
+  | { readonly id: string; readonly op: 'getTelemetryPreferences' }
+  | {
+      readonly id: string;
+      readonly op: 'updateTelemetryPreferences';
+      readonly patch: UpdateTelemetryPreferencesInput;
+    }
+  | { readonly id: string; readonly op: 'getStorageDiagnostics' }
   | { readonly id: string; readonly op: 'close' };
 
 export type StorageRpcResponse =
@@ -1879,6 +1891,98 @@ function handleRequest(req: StorageRpcRequest): unknown {
         .prepare('SELECT * FROM workflow_step_runs WHERE id = ?')
         .get(cur.id) as Record<string, unknown>;
       return mapWorkflowStepRun(updated);
+    }
+    case 'getTelemetryPreferences': {
+      const row = db
+        .prepare("SELECT value_json, updated_at FROM system_settings WHERE key = 'telemetry'")
+        .get() as { value_json: string; updated_at: string } | undefined;
+      if (!row) {
+        return {
+          enabled: false,
+          crashReports: false,
+          updatedAt: null,
+        } satisfies TelemetryPreferences;
+      }
+      const parsed = JSON.parse(String(row.value_json)) as {
+        enabled?: unknown;
+        crashReports?: unknown;
+      };
+      const enabled = parsed.enabled === true;
+      return {
+        enabled,
+        crashReports: enabled && parsed.crashReports === true,
+        updatedAt: String(row.updated_at),
+      } satisfies TelemetryPreferences;
+    }
+    case 'updateTelemetryPreferences': {
+      const row = db
+        .prepare("SELECT value_json FROM system_settings WHERE key = 'telemetry'")
+        .get() as { value_json: string } | undefined;
+      const curParsed = row
+        ? (JSON.parse(String(row.value_json)) as { enabled?: unknown; crashReports?: unknown })
+        : {};
+      const curEnabled = curParsed.enabled === true;
+      const curCrash = curEnabled && curParsed.crashReports === true;
+      const nextEnabled = req.patch.enabled ?? curEnabled;
+      const nextCrash = nextEnabled ? (req.patch.crashReports ?? curCrash) : false;
+      const now = new Date().toISOString();
+      const valueJson = JSON.stringify({ enabled: nextEnabled, crashReports: nextCrash });
+      db.prepare(
+        `INSERT INTO system_settings (key, value_json, updated_at)
+         VALUES ('telemetry', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      ).run(valueJson, now);
+      return {
+        enabled: nextEnabled,
+        crashReports: nextCrash,
+        updatedAt: now,
+      } satisfies TelemetryPreferences;
+    }
+    case 'getStorageDiagnostics': {
+      const migrationRows = db
+        .prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version ASC')
+        .all() as Array<{ version: number; name: string; applied_at: string }>;
+      const migrations: MigrationRecord[] = migrationRows.map((m) => ({
+        version: Number(m.version),
+        name: String(m.name),
+        appliedAt: String(m.applied_at),
+      }));
+      const schemaVersion = migrations[migrations.length - 1]?.version ?? 0;
+
+      const countTable = (table: string): number => {
+        const res = db.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).get() as { cnt: number };
+        return Number(res.cnt ?? 0);
+      };
+
+      const storage: StorageDiagnostics = {
+        schemaVersion,
+        migrations,
+        counts: {
+          projects: countTable('projects'),
+          sessions: countTable('sessions'),
+          workflows: countTable('workflow_definitions'),
+          workflowRuns: countTable('workflow_runs'),
+          pairedNodes: countTable('paired_nodes'),
+          mcpServers: countTable('mcp_servers'),
+          skills: countTable('skills_registry'),
+        },
+      };
+
+      const auditRows = db
+        .prepare(
+          'SELECT audit_id, actor, action, target, decision, timestamp FROM audit_events ORDER BY rowid DESC LIMIT 25',
+        )
+        .all() as Record<string, unknown>[];
+      const recentAuditEntries: DiagnosticsAuditEntry[] = auditRows.map((a) => ({
+        id: String(a.audit_id),
+        actor: redactSecrets(String(a.actor)),
+        action: redactSecrets(String(a.action)),
+        target: redactSecrets(String(a.target)),
+        decision: redactSecrets(String(a.decision)),
+        createdAt: String(a.timestamp),
+      }));
+
+      return { storage, recentAuditEntries };
     }
     case 'close': {
       db.close();
