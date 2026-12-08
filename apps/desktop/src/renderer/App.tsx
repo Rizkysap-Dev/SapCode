@@ -226,6 +226,7 @@ export function App(): React.ReactElement {
       <ChatPanel
         session={activeSession}
         events={events}
+        agents={agents}
         onSendTurn={async (prompt) => {
           if (!api || !activeSession) return;
           setErrorMsg(null);
@@ -263,6 +264,17 @@ export function App(): React.ReactElement {
           setErrorMsg(null);
           try {
             await api.recoverSession(activeSession.id);
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        onHandoffSession={async (targetRuntimeId) => {
+          if (!api || !activeSession || !selectedProjectId) return;
+          setErrorMsg(null);
+          try {
+            const bundle = await api.createHandoff(activeSession.id, { targetRuntimeId });
+            await refreshProjectData(api, selectedProjectId);
+            setSelectedSessionId(bundle.toSessionId);
           } catch (err) {
             setErrorMsg(err instanceof Error ? err.message : String(err));
           }

@@ -10,12 +10,18 @@ import type {
   GitCheckpoint,
   GitDiffResult,
   GitStatus,
+  HandoffBundle,
   HealthResponse,
+  MemoryEntryView,
+  MemoryExportBundle,
+  MemoryScope,
+  MemorySearchHit,
   Project,
   PtyInfo,
   ReadFileResponse,
   Session,
   UpdateContextEntryInput,
+  UpdateMemoryEntryInput,
   WorktreeInfo,
 } from '@sapcode/contracts';
 
@@ -173,6 +179,85 @@ export class CoreApiClient {
     return this.#request<{ readonly ok: true }>(
       'DELETE',
       `/v1/context/${encodeURIComponent(entryId)}`,
+    );
+  }
+
+  async listMemory(projectId: string, scope?: MemoryScope): Promise<MemoryEntryView[]> {
+    const query = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+    return this.#request<MemoryEntryView[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/memory${query}`,
+    );
+  }
+
+  async createMemory(
+    projectId: string,
+    input: {
+      readonly scope?: MemoryScope;
+      readonly kind: ContextEntryKind;
+      readonly title: string;
+      readonly content: string;
+      readonly sourcePath?: string | null;
+      readonly pinned?: boolean;
+      readonly locked?: boolean;
+    },
+  ): Promise<MemoryEntryView> {
+    return this.#request<MemoryEntryView>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/memory`,
+      input,
+    );
+  }
+
+  async searchMemory(
+    projectId: string,
+    query: string,
+    includeStale = true,
+  ): Promise<MemorySearchHit[]> {
+    return this.#request<MemorySearchHit[]>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/memory/search`,
+      { query, includeStale, limit: 20 },
+    );
+  }
+
+  async updateMemory(entryId: string, patch: UpdateMemoryEntryInput): Promise<MemoryEntryView> {
+    return this.#request<MemoryEntryView>(
+      'PATCH',
+      `/v1/memory/${encodeURIComponent(entryId)}`,
+      patch,
+    );
+  }
+
+  async deleteMemory(entryId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'DELETE',
+      `/v1/memory/${encodeURIComponent(entryId)}`,
+    );
+  }
+
+  async exportMemory(projectId: string): Promise<MemoryExportBundle> {
+    return this.#request<MemoryExportBundle>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/memory/export`,
+    );
+  }
+
+  async createHandoff(
+    sessionId: string,
+    input: { readonly targetRuntimeId: string; readonly targetTitle?: string },
+  ): Promise<HandoffBundle> {
+    return this.#request<HandoffBundle>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/handoff`,
+      input,
+    );
+  }
+
+  async listHandoffs(projectId: string): Promise<HandoffBundle[]> {
+    return this.#request<HandoffBundle[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/handoffs`,
     );
   }
 

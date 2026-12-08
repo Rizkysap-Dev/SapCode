@@ -198,4 +198,68 @@ describe('@sapcode/storage worker & migrations', () => {
       await client.close();
     }
   });
+
+  it('indexes memory with FTS5 Porter stemming, enforces cross-project isolation, locks, and purges index on delete', async () => {
+    const { dbPath } = makeTempDb('memory-fts5.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const pA = await client.createProject({ name: 'Alpha', rootPath: '/tmp/alpha-repo' });
+      const pB = await client.createProject({ name: 'Beta', rootPath: '/tmp/beta-repo' });
+
+      const memA = await client.createMemoryEntry({
+        scope: 'project',
+        scopeId: pA.id,
+        projectId: pA.id,
+        kind: 'decision',
+        title: 'Indexing Architecture',
+        content: 'Full-text retrieval uses Porter stemming across indexed memories.',
+        sourcePath: null,
+        sourceSha256: null,
+        pinned: true,
+        locked: true,
+      });
+
+      await client.createMemoryEntry({
+        scope: 'project',
+        scopeId: pB.id,
+        projectId: pB.id,
+        kind: 'fact',
+        title: 'Beta Secret Rule',
+        content: 'Only Beta sees indexing token info.',
+        sourcePath: null,
+        sourceSha256: null,
+        pinned: false,
+        locked: false,
+      });
+
+      // Porter stem 'index' matches 'Indexing' & 'indexed' only within Project A
+      const hitsA = await client.searchMemoryEntries({ query: 'index', projectId: pA.id });
+      expect(hitsA).toHaveLength(1);
+      expect(hitsA[0]?.entry.id).toBe(memA.id);
+      expect(hitsA[0]?.snippet).toContain('[');
+
+      const listB = await client.listMemoryEntries({ projectId: pB.id });
+      expect(listB.every((m) => m.projectId === pB.id)).toBe(true);
+
+      // Lock prevents both editing and deletion
+      await expect(client.updateMemoryEntry(memA.id, { title: 'Tampered' })).rejects.toThrow(
+        /MEMORY_LOCKED/,
+      );
+      await expect(client.deleteMemoryEntry(memA.id)).rejects.toThrow(/MEMORY_LOCKED/);
+
+      // Unlock then edit & delete purges FTS5 index completely
+      const unlocked = await client.updateMemoryEntry(memA.id, {
+        locked: false,
+        title: 'Updated Indexing',
+      });
+      expect(unlocked?.locked).toBe(false);
+      expect(await client.deleteMemoryEntry(memA.id)).toBe(true);
+
+      const afterDeleteHits = await client.searchMemoryEntries({ query: 'index', projectId: pA.id });
+      expect(afterDeleteHits).toHaveLength(0);
+    } finally {
+      await client.close();
+    }
+  });
 });

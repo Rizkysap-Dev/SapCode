@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import type { EventEnvelopeV1, Session } from '@sapcode/contracts';
+import type { AgentDescriptor, EventEnvelopeV1, Session } from '@sapcode/contracts';
 
 interface ChatPanelProps {
   readonly session: Session | null;
   readonly events: readonly EventEnvelopeV1[];
+  readonly agents: readonly AgentDescriptor[];
   readonly onSendTurn: (prompt: string) => Promise<void>;
   readonly onRespondApproval: (approvalId: string, actionDigest: string, decision: 'allow' | 'deny') => Promise<void>;
   readonly onCancelSession: () => Promise<void>;
   readonly onRecoverSession: () => Promise<void>;
+  readonly onHandoffSession: (targetRuntimeId: string) => Promise<void>;
 }
 
 interface PendingApprovalView {
@@ -19,6 +21,12 @@ interface PendingApprovalView {
 export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   const [prompt, setPrompt] = useState('');
   const [sending, setSending] = useState(false);
+  const [handoffRuntime, setHandoffRuntime] = useState('claude');
+
+  const effectiveHandoffTarget =
+    props.agents.some((a) => a.runtimeId === handoffRuntime)
+      ? handoffRuntime
+      : (props.agents[0]?.runtimeId ?? handoffRuntime);
 
   const pendingApprovals = useMemo<PendingApprovalView[]>(() => {
     const resolvedIds = new Set<string>();
@@ -80,6 +88,32 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             <span className={`status-pill status-${props.session.status}`}>
               {props.session.status}
             </span>
+          ) : null}
+          {props.session ? (
+            <>
+              <select
+                aria-label="Handoff target agent"
+                value={effectiveHandoffTarget}
+                onChange={(e) => setHandoffRuntime(e.target.value)}
+              >
+                {props.agents.length === 0 ? (
+                  <option value="claude">claude</option>
+                ) : (
+                  props.agents.map((a) => (
+                    <option key={a.runtimeId} value={a.runtimeId}>
+                      {a.runtimeId}
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                onClick={() => void props.onHandoffSession(effectiveHandoffTarget)}
+              >
+                Handoff
+              </button>
+            </>
           ) : null}
           {isRunning ? (
             <button

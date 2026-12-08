@@ -8,19 +8,25 @@ import {
   ApprovalDecisionInputSchema,
   ContextEntryKindSchema,
   CreateContextEntryInputSchema,
+  CreateHandoffInputSchema,
+  CreateMemoryEntryInputSchema,
   CreateProjectInputSchema,
   CreatePtyInputSchema,
   CreateSessionInputSchema,
   CreateWorktreeInputSchema,
   type EventEnvelopeV1,
   HealthResponseSchema,
+  MemoryExportBundleSchema,
+  MemoryScopeSchema,
   PtyResizeInputSchema,
   PtyWriteInputSchema,
   type RecoveredSession,
   RemoveWorktreeInputSchema,
+  SearchMemoryInputSchema,
   SendTurnInputSchema,
   SessionStatusSchema,
   UpdateContextEntryInputSchema,
+  UpdateMemoryEntryInputSchema,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
@@ -43,6 +49,14 @@ import { assertPathWithinRoot, PathSecurityError } from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
 import { isAllowedOrigin, verifyBearerToken, WsTicketManager } from './auth.js';
 import { CommandOutputHub } from './command-output-hub.js';
+import {
+  createCrossAgentHandoff,
+  createScopedMemoryEntry,
+  exportProjectMemoryBundle,
+  importProjectMemoryBundle,
+  listScopedMemory,
+  searchScopedMemory,
+} from './memory-service.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import {
@@ -575,6 +589,162 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         return reply.code(404).send({ error: 'CONTEXT_ENTRY_NOT_FOUND' });
       }
       return { ok: true };
+    },
+  );
+
+  app.get<{
+    Params: { projectId: string };
+    Querystring: { scope?: string; limit?: string };
+  }>('/v1/projects/:projectId/memory', async (request, reply) => {
+    const project = await storage.getProject(request.params.projectId);
+    if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+
+    const scopeParsed =
+      request.query.scope !== undefined ? MemoryScopeSchema.safeParse(request.query.scope) : null;
+    if (scopeParsed && !scopeParsed.success) {
+      return reply.code(400).send({ error: 'INVALID_MEMORY_SCOPE' });
+    }
+    const limitRaw = request.query.limit !== undefined ? Number(request.query.limit) : undefined;
+    const limit =
+      limitRaw !== undefined && Number.isFinite(limitRaw) && limitRaw > 0
+        ? Math.min(200, Math.floor(limitRaw))
+        : undefined;
+
+    return listScopedMemory(storage, project, {
+      ...(scopeParsed ? { scope: scopeParsed.data } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+  });
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/memory',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateMemoryEntryInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const created = await createScopedMemoryEntry(storage, project, parsed.data);
+        return reply.code(201).send(created);
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/memory/search',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = SearchMemoryInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      return searchScopedMemory(storage, project, parsed.data);
+    },
+  );
+
+  app.patch<{ Params: { entryId: string } }>(
+    '/v1/memory/:entryId',
+    async (request, reply) => {
+      const parsed = UpdateMemoryEntryInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const updated = await storage.updateMemoryEntry(request.params.entryId, parsed.data);
+        if (!updated) {
+          return reply.code(404).send({ error: 'MEMORY_ENTRY_NOT_FOUND' });
+        }
+        return updated;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.startsWith('MEMORY_LOCKED')) {
+          return reply.code(423).send({ error: 'MEMORY_LOCKED', message: msg });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete<{ Params: { entryId: string } }>(
+    '/v1/memory/:entryId',
+    async (request, reply) => {
+      try {
+        const deleted = await storage.deleteMemoryEntry(request.params.entryId);
+        if (!deleted) {
+          return reply.code(404).send({ error: 'MEMORY_ENTRY_NOT_FOUND' });
+        }
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.startsWith('MEMORY_LOCKED')) {
+          return reply.code(423).send({ error: 'MEMORY_LOCKED', message: msg });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/memory/export',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return exportProjectMemoryBundle(storage, project.id);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/memory/import',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = MemoryExportBundleSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const imported = await importProjectMemoryBundle(storage, project, parsed.data);
+        return reply.code(201).send({ importedCount: imported.length, entries: imported });
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/handoff',
+    async (request, reply) => {
+      const fromSession = await storage.getSession(request.params.sessionId);
+      if (!fromSession) return reply.code(404).send({ error: 'SESSION_NOT_FOUND' });
+      const project = await storage.getProject(fromSession.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+
+      const parsed = CreateHandoffInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const bundle = await createCrossAgentHandoff(storage, project, fromSession, parsed.data);
+      return reply.code(201).send(bundle);
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/handoffs',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return storage.listHandoffs(project.id);
     },
   );
 

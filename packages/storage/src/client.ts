@@ -10,11 +10,15 @@ import type {
   CreateProjectInput,
   CreateSessionInput,
   EventEnvelopeV1,
+  HandoffBundle,
+  MemoryEntry,
+  MemoryScope,
   Project,
   RecoveredSession,
   Session,
   SessionStatus,
   UpdateContextEntryInput,
+  UpdateMemoryEntryInput,
 } from '@sapcode/contracts';
 import type { StorageRpcRequest, StorageRpcResponse } from './worker.js';
 
@@ -173,6 +177,67 @@ export class StorageClient {
 
   recoverInterruptedSessions(): Promise<RecoveredSession[]> {
     return this.#call((id) => ({ id, op: 'recoverInterruptedSessions' }));
+  }
+
+  createMemoryEntry(input: {
+    readonly scope: MemoryScope;
+    readonly scopeId: string;
+    readonly projectId: string | null;
+    readonly kind: ContextEntryKind;
+    readonly title: string;
+    readonly content: string;
+    readonly sourcePath: string | null;
+    readonly sourceSha256: string | null;
+    readonly pinned: boolean;
+    readonly locked: boolean;
+  }): Promise<MemoryEntry> {
+    return this.#call((id) => ({ id, op: 'createMemoryEntry', input }));
+  }
+
+  listMemoryEntries(filter: {
+    readonly projectId: string;
+    readonly scope?: MemoryScope;
+    readonly limit?: number;
+  }): Promise<MemoryEntry[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listMemoryEntries',
+      projectId: filter.projectId,
+      ...(filter.scope !== undefined ? { scope: filter.scope } : {}),
+      ...(filter.limit !== undefined ? { limit: filter.limit } : {}),
+    }));
+  }
+
+  searchMemoryEntries(input: {
+    readonly query: string;
+    readonly projectId: string;
+    readonly scopes?: readonly MemoryScope[];
+    readonly limit?: number;
+  }): Promise<Array<{ readonly entry: MemoryEntry; readonly score: number; readonly snippet: string }>> {
+    return this.#call((id) => ({
+      id,
+      op: 'searchMemoryEntries',
+      query: input.query,
+      projectId: input.projectId,
+      ...(input.scopes !== undefined ? { scopes: input.scopes } : {}),
+      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+    }));
+  }
+
+  updateMemoryEntry(entryId: string, patch: UpdateMemoryEntryInput): Promise<MemoryEntry | null> {
+    return this.#call((id) => ({ id, op: 'updateMemoryEntry', entryId, patch }));
+  }
+
+  deleteMemoryEntry(entryId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteMemoryEntry', entryId }));
+  }
+
+  recordHandoff(bundle: HandoffBundle): Promise<HandoffBundle> {
+    return this.#call((id) => ({ id, op: 'recordHandoff', bundle }));
+  }
+
+  listHandoffs(projectId: string): Promise<HandoffBundle[]> {
+    return this.#call((id) => ({ id, op: 'listHandoffs', projectId }));
   }
 
   async close(): Promise<void> {

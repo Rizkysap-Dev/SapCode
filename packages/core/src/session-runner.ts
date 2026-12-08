@@ -9,6 +9,7 @@ import type {
 import { verifyApprovalBinding } from '@sapcode/security';
 import type { StorageClient } from '@sapcode/storage';
 import { buildProjectContextBlock } from './context-builder.js';
+import { memoryHitsToContextEntries, searchScopedMemory } from './memory-service.js';
 
 export type SessionRunnerErrorCode =
   | 'SESSION_NOT_FOUND'
@@ -113,12 +114,19 @@ export class SessionRunner {
 
     const includeCtx = input.includeProjectContext ?? true;
     const maxCtxChars = input.maxContextChars ?? 8_000;
-    const builtCtx = includeCtx
-      ? buildProjectContextBlock(
-          await this.#storage.listContextEntries(project.id, { limit: 50 }),
-          maxCtxChars,
-        )
-      : { text: '', includedCount: 0 };
+    let builtCtx = { text: '', includedCount: 0 };
+    if (includeCtx) {
+      const [ctxEntries, memHits] = await Promise.all([
+        this.#storage.listContextEntries(project.id, { limit: 50 }),
+        searchScopedMemory(this.#storage, project, {
+          query: input.prompt,
+          includeStale: false,
+          limit: 5,
+        }),
+      ]);
+      const memEntries = memoryHitsToContextEntries(project.id, memHits);
+      builtCtx = buildProjectContextBlock([...ctxEntries, ...memEntries], maxCtxChars);
+    }
     const effectivePrompt = builtCtx.text ? `${builtCtx.text}\n\n${input.prompt}` : input.prompt;
 
     await this.#appendAndBroadcast(

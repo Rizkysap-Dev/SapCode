@@ -105,8 +105,36 @@ try {
   const ctxList = await listCtxRes.json();
   assert.equal(ctxList.length, 1);
 
+  const createMemRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/memory`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      scope: 'project',
+      kind: 'decision',
+      title: 'Smoke FTS5 Memory',
+      content: 'Porter stemming retrieves indexed architectural notes.',
+      pinned: true,
+    }),
+  });
+  assert.equal(createMemRes.status, 201);
+
+  const searchMemRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/memory/search`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ query: 'retrieve' }),
+  });
+  assert.equal(searchMemRes.status, 200);
+  const memHits = await searchMemRes.json();
+  assert.equal(memHits.length, 1);
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}`,
   );
 } finally {
   if (corePid) {

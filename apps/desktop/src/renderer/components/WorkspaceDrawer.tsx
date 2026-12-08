@@ -7,6 +7,8 @@ import type {
   FileEntry,
   GitDiffResult,
   GitStatus,
+  MemoryEntryView,
+  MemoryScope,
   Project,
   ReadFileResponse,
 } from '@sapcode/contracts';
@@ -35,10 +37,21 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [gitDiff, setGitDiff] = useState<GitDiffResult | null>(null);
   const [stagedDiff, setStagedDiff] = useState(false);
   const [contextEntries, setContextEntries] = useState<ContextEntry[]>([]);
+  const [ctxSubView, setCtxSubView] = useState<'context' | 'memory'>('context');
   const [ctxKind, setCtxKind] = useState<ContextEntryKind>('fact');
   const [ctxTitle, setCtxTitle] = useState('');
   const [ctxContent, setCtxContent] = useState('');
   const [ctxPinned, setCtxPinned] = useState(true);
+  const [memories, setMemories] = useState<MemoryEntryView[]>([]);
+  const [memQuery, setMemQuery] = useState('');
+  const [memScope, setMemScope] = useState<MemoryScope>('project');
+  const [memKind, setMemKind] = useState<ContextEntryKind>('fact');
+  const [memTitle, setMemTitle] = useState('');
+  const [memContent, setMemContent] = useState('');
+  const [memSourcePath, setMemSourcePath] = useState('');
+  const [memPinned, setMemPinned] = useState(false);
+  const [memLocked, setMemLocked] = useState(false);
+  const [exportedJson, setExportedJson] = useState<string | null>(null);
   const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -52,6 +65,8 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
     setGitStatus(null);
     setGitDiff(null);
     setContextEntries([]);
+    setMemories([]);
+    setExportedJson(null);
   }, [props.project?.id]);
 
   useEffect(() => {
@@ -80,9 +95,11 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
     const api = props.api;
     const project = props.project;
     if (!api || !project || activeTab !== 'context') return;
-    void api
-      .listContextEntries(project.id)
-      .then(setContextEntries)
+    void Promise.all([api.listContextEntries(project.id), api.listMemory(project.id)])
+      .then(([ctxList, memList]) => {
+        setContextEntries(ctxList);
+        setMemories(memList);
+      })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab]);
 
@@ -342,123 +359,373 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
 
       {activeTab === 'context' ? (
         <div className="context-workspace">
-          <form
-            className="context-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!props.api || !props.project || !ctxTitle.trim() || !ctxContent.trim()) return;
-              void props.api
-                .createContextEntry(props.project.id, {
-                  kind: ctxKind,
-                  title: ctxTitle.trim(),
-                  content: ctxContent.trim(),
-                  pinned: ctxPinned,
-                })
-                .then((created) => {
-                  setContextEntries((prev) => [created, ...prev]);
-                  setCtxTitle('');
-                  setCtxContent('');
-                })
-                .catch((err: unknown) =>
-                  props.onError(err instanceof Error ? err.message : String(err)),
-                );
-            }}
-          >
+          <div className="editor-toolbar">
             <div className="header-actions">
-              <select
-                aria-label="Context kind"
-                value={ctxKind}
-                onChange={(e) => setCtxKind(e.target.value as ContextEntryKind)}
-              >
-                <option value="fact">fact</option>
-                <option value="decision">decision</option>
-                <option value="convention">convention</option>
-                <option value="summary">summary</option>
-              </select>
-              <input
-                aria-label="Context title"
-                placeholder="Rule / fact title"
-                value={ctxTitle}
-                onChange={(e) => setCtxTitle(e.target.value)}
-                style={{ flex: 1 }}
-              />
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={ctxPinned}
-                  onChange={(e) => setCtxPinned(e.target.checked)}
-                />
-                Pin
-              </label>
               <button
-                type="submit"
-                className="btn-primary btn-xs"
-                disabled={!props.project || !ctxTitle.trim() || !ctxContent.trim()}
+                type="button"
+                className={`tab-btn btn-xs ${ctxSubView === 'context' ? 'active' : ''}`}
+                onClick={() => setCtxSubView('context')}
               >
-                Save Context
+                Project Rules ({contextEntries.length})
+              </button>
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${ctxSubView === 'memory' ? 'active' : ''}`}
+                onClick={() => setCtxSubView('memory')}
+              >
+                Memory Center ({memories.length})
               </button>
             </div>
-            <textarea
-              aria-label="Context content"
-              rows={2}
-              placeholder="Durable architectural rule, decision, or project convention..."
-              value={ctxContent}
-              onChange={(e) => setCtxContent(e.target.value)}
-            />
-          </form>
-
-          <div className="context-list">
-            {contextEntries.length === 0 ? (
-              <div className="empty-state">No project context entries yet.</div>
-            ) : (
-              contextEntries.map((entry) => (
-                <div key={entry.id} className="context-card">
-                  <div className="item-row">
-                    <div className="header-actions">
-                      <span className="status-pill">{entry.kind}</span>
-                      {entry.pinned ? <span className="status-pill status-running">pinned</span> : null}
-                      <strong>{entry.title}</strong>
-                    </div>
-                    <div className="header-actions">
-                      <button
-                        type="button"
-                        className="btn-secondary btn-xs"
-                        onClick={() => {
-                          if (!props.api || !props.project) return;
-                          void props.api
-                            .updateContextEntry(entry.id, { pinned: !entry.pinned })
-                            .then(() => props.api?.listContextEntries(props.project!.id).then(setContextEntries))
-                            .catch((err: unknown) =>
-                              props.onError(err instanceof Error ? err.message : String(err)),
-                            );
-                        }}
-                      >
-                        {entry.pinned ? 'Unpin' : 'Pin'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-danger btn-xs"
-                        onClick={() => {
-                          if (!props.api) return;
-                          void props.api
-                            .deleteContextEntry(entry.id)
-                            .then(() =>
-                              setContextEntries((prev) => prev.filter((item) => item.id !== entry.id)),
-                            )
-                            .catch((err: unknown) =>
-                              props.onError(err instanceof Error ? err.message : String(err)),
-                            );
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                  <div className="event-body">{entry.content}</div>
-                </div>
-              ))
-            )}
+            {ctxSubView === 'memory' ? (
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!props.api || !props.project}
+                onClick={() => {
+                  if (!props.api || !props.project) return;
+                  void props.api
+                    .exportMemory(props.project.id)
+                    .then((bundle) => setExportedJson(JSON.stringify(bundle, null, 2)))
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                Export JSON
+              </button>
+            ) : null}
           </div>
+
+          {ctxSubView === 'context' ? (
+            <>
+              <form
+                className="context-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!props.api || !props.project || !ctxTitle.trim() || !ctxContent.trim()) return;
+                  void props.api
+                    .createContextEntry(props.project.id, {
+                      kind: ctxKind,
+                      title: ctxTitle.trim(),
+                      content: ctxContent.trim(),
+                      pinned: ctxPinned,
+                    })
+                    .then((created) => {
+                      setContextEntries((prev) => [created, ...prev]);
+                      setCtxTitle('');
+                      setCtxContent('');
+                    })
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                <div className="header-actions">
+                  <select
+                    aria-label="Context kind"
+                    value={ctxKind}
+                    onChange={(e) => setCtxKind(e.target.value as ContextEntryKind)}
+                  >
+                    <option value="fact">fact</option>
+                    <option value="decision">decision</option>
+                    <option value="convention">convention</option>
+                    <option value="summary">summary</option>
+                  </select>
+                  <input
+                    aria-label="Context title"
+                    placeholder="Rule / fact title"
+                    value={ctxTitle}
+                    onChange={(e) => setCtxTitle(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={ctxPinned}
+                      onChange={(e) => setCtxPinned(e.target.checked)}
+                    />
+                    Pin
+                  </label>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-xs"
+                    disabled={!props.project || !ctxTitle.trim() || !ctxContent.trim()}
+                  >
+                    Save Context
+                  </button>
+                </div>
+                <textarea
+                  aria-label="Context content"
+                  rows={2}
+                  placeholder="Durable architectural rule, decision, or project convention..."
+                  value={ctxContent}
+                  onChange={(e) => setCtxContent(e.target.value)}
+                />
+              </form>
+
+              <div className="context-list">
+                {contextEntries.length === 0 ? (
+                  <div className="empty-state">No project context entries yet.</div>
+                ) : (
+                  contextEntries.map((entry) => (
+                    <div key={entry.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className="status-pill">{entry.kind}</span>
+                          {entry.pinned ? <span className="status-pill status-running">pinned</span> : null}
+                          <strong>{entry.title}</strong>
+                        </div>
+                        <div className="header-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => {
+                              if (!props.api || !props.project) return;
+                              void props.api
+                                .updateContextEntry(entry.id, { pinned: !entry.pinned })
+                                .then(() => props.api?.listContextEntries(props.project!.id).then(setContextEntries))
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            {entry.pinned ? 'Unpin' : 'Pin'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-danger btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .deleteContextEntry(entry.id)
+                                .then(() =>
+                                  setContextEntries((prev) => prev.filter((item) => item.id !== entry.id)),
+                                )
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                      <div className="event-body">{entry.content}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <form
+                className="context-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!props.api || !props.project || !memTitle.trim() || !memContent.trim()) return;
+                  void props.api
+                    .createMemory(props.project.id, {
+                      scope: memScope,
+                      kind: memKind,
+                      title: memTitle.trim(),
+                      content: memContent.trim(),
+                      ...(memSourcePath.trim() ? { sourcePath: memSourcePath.trim() } : {}),
+                      pinned: memPinned,
+                      locked: memLocked,
+                    })
+                    .then((created) => {
+                      setMemories((prev) => [created, ...prev]);
+                      setMemTitle('');
+                      setMemContent('');
+                      setMemSourcePath('');
+                    })
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                <div className="header-actions">
+                  <select
+                    aria-label="Memory scope"
+                    value={memScope}
+                    onChange={(e) => setMemScope(e.target.value as MemoryScope)}
+                  >
+                    <option value="project">project</option>
+                    <option value="workspace">workspace</option>
+                    <option value="user">user</option>
+                    <option value="agent">agent</option>
+                    <option value="session">session</option>
+                    <option value="task">task</option>
+                  </select>
+                  <select
+                    aria-label="Memory kind"
+                    value={memKind}
+                    onChange={(e) => setMemKind(e.target.value as ContextEntryKind)}
+                  >
+                    <option value="fact">fact</option>
+                    <option value="decision">decision</option>
+                    <option value="convention">convention</option>
+                    <option value="summary">summary</option>
+                  </select>
+                  <input
+                    aria-label="Memory title"
+                    placeholder="Title"
+                    value={memTitle}
+                    onChange={(e) => setMemTitle(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                </div>
+                <div className="header-actions">
+                  <input
+                    aria-label="Memory source path"
+                    placeholder="Optional linked file (e.g. src/index.ts)"
+                    value={memSourcePath}
+                    onChange={(e) => setMemSourcePath(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={memPinned}
+                      onChange={(e) => setMemPinned(e.target.checked)}
+                    />
+                    Pin
+                  </label>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={memLocked}
+                      onChange={(e) => setMemLocked(e.target.checked)}
+                    />
+                    Lock
+                  </label>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-xs"
+                    disabled={!props.project || !memTitle.trim() || !memContent.trim()}
+                  >
+                    Store Memory
+                  </button>
+                </div>
+                <textarea
+                  aria-label="Memory content"
+                  rows={2}
+                  placeholder="Indexed scoped memory content..."
+                  value={memContent}
+                  onChange={(e) => setMemContent(e.target.value)}
+                />
+              </form>
+
+              <div className="context-form">
+                <div className="header-actions">
+                  <input
+                    aria-label="Search memory FTS5"
+                    placeholder="FTS5 search memory..."
+                    value={memQuery}
+                    onChange={(e) => setMemQuery(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!props.api || !props.project}
+                    onClick={() => {
+                      if (!props.api || !props.project) return;
+                      const q = memQuery.trim();
+                      if (!q) {
+                        void props.api.listMemory(props.project.id).then(setMemories);
+                        return;
+                      }
+                      void props.api
+                        .searchMemory(props.project.id, q, true)
+                        .then((hits) => setMemories(hits.map((h) => h.entry)))
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Search
+                  </button>
+                </div>
+              </div>
+
+              {exportedJson ? (
+                <div className="context-form">
+                  <div className="item-row">
+                    <span className="item-sub">Exported Memory JSON Bundle</span>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      onClick={() => setExportedJson(null)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <textarea rows={4} readOnly value={exportedJson} />
+                </div>
+              ) : null}
+
+              <div className="context-list">
+                {memories.length === 0 ? (
+                  <div className="empty-state">No scoped memory entries match.</div>
+                ) : (
+                  memories.map((mem) => (
+                    <div key={mem.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className="status-pill">{mem.scope}</span>
+                          <span className="status-pill">{mem.kind}</span>
+                          {mem.pinned ? <span className="status-pill status-running">pinned</span> : null}
+                          {mem.locked ? <span className="status-pill status-awaiting_approval">locked</span> : null}
+                          {mem.stale ? <span className="status-pill status-failed">stale</span> : null}
+                          <strong>{mem.title}</strong>
+                        </div>
+                        <div className="header-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => {
+                              if (!props.api || !props.project) return;
+                              void props.api
+                                .updateMemory(mem.id, { locked: !mem.locked })
+                                .then(() => props.api?.listMemory(props.project!.id).then(setMemories))
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            {mem.locked ? 'Unlock' : 'Lock'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-danger btn-xs"
+                            disabled={mem.locked}
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .deleteMemory(mem.id)
+                                .then(() =>
+                                  setMemories((prev) => prev.filter((item) => item.id !== mem.id)),
+                                )
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                      {mem.sourcePath ? (
+                        <div className="item-sub">Source: {mem.sourcePath}</div>
+                      ) : null}
+                      <div className="event-body">{mem.content}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
         </div>
       ) : null}
 

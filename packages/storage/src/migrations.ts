@@ -105,6 +105,44 @@ export const FOUNDATION_MIGRATIONS: readonly Migration[] = [
         ON project_context_entries(project_id, pinned DESC, updated_at DESC);
     `,
   },
+  {
+    version: 3,
+    name: '003_memory_fts5',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS memory_entries (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        source_path TEXT,
+        source_sha256 TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        locked INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_memory_entries_project_scope
+        ON memory_entries(project_id, scope, pinned DESC, updated_at DESC);
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS memory_entries_fts
+        USING fts5(entry_id UNINDEXED, title, content, tokenize='porter unicode61');
+
+      CREATE TABLE IF NOT EXISTS session_handoffs (
+        handoff_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        from_session_id TEXT NOT NULL,
+        from_runtime_id TEXT NOT NULL,
+        to_session_id TEXT NOT NULL,
+        to_runtime_id TEXT NOT NULL,
+        bundle_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function applyMigrations(
