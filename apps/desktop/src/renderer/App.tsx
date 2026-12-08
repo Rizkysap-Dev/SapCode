@@ -284,6 +284,7 @@ export function App(): React.ReactElement {
       <WorkspaceDrawer
         api={api}
         project={activeProject}
+        agents={agents}
         ptyId={activePtyId}
         onPtyCreated={setActivePtyId}
         onPtyClosed={() => setActivePtyId(null)}

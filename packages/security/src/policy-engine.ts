@@ -123,6 +123,29 @@ export function enforceCeiling(parentEffect: PolicyEffect, childEffect: PolicyEf
   return EFFECT_RANK[parentEffect] >= EFFECT_RANK[childEffect] ? parentEffect : childEffect;
 }
 
+/**
+ * Ensures a delegated child agent's permission profile does not grant any action category
+ * more permissively than its parent profile (`allow` < `ask` < `deny`).
+ */
+export function validateDelegationCeiling(
+  parentProfile: PermissionProfile,
+  childProfile: PermissionProfile,
+): { readonly ok: true } | { readonly ok: false; readonly escalatedCategories: readonly ActionCategory[] } {
+  const parentDefaults = PROFILE_DEFAULTS[parentProfile];
+  const childDefaults = PROFILE_DEFAULTS[childProfile];
+  const escalated: ActionCategory[] = [];
+
+  for (const category of Object.keys(parentDefaults) as ActionCategory[]) {
+    const parentEff = parentDefaults[category];
+    const childEff = childDefaults[category];
+    if (EFFECT_RANK[childEff] < EFFECT_RANK[parentEff]) {
+      escalated.push(category);
+    }
+  }
+
+  return escalated.length === 0 ? { ok: true } : { ok: false, escalatedCategories: escalated };
+}
+
 function stableSortKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stableSortKeys);

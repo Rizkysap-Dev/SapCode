@@ -6,17 +6,25 @@ import type {
   ContextEntry,
   ContextEntryKind,
   CreateContextEntryInput,
+  CreateCustomAgentInput,
   CreateProjectInput,
   CreateSessionInput,
+  CustomAgent,
   EventEnvelopeV1,
   HandoffBundle,
   MemoryEntry,
   MemoryScope,
+  OrchestrationRun,
+  OrchestrationStatus,
+  OrchestrationTask,
+  OrchestrationTaskStatus,
+  PermissionProfile,
   Project,
   RecoveredSession,
   Session,
   SessionStatus,
   UpdateContextEntryInput,
+  UpdateCustomAgentInput,
   UpdateMemoryEntryInput,
 } from '@sapcode/contracts';
 import { SCHEMA_VERSION_V1 } from '@sapcode/contracts';
@@ -121,6 +129,56 @@ export type StorageRpcRequest =
   | { readonly id: string; readonly op: 'deleteMemoryEntry'; readonly entryId: string }
   | { readonly id: string; readonly op: 'recordHandoff'; readonly bundle: HandoffBundle }
   | { readonly id: string; readonly op: 'listHandoffs'; readonly projectId: string }
+  | { readonly id: string; readonly op: 'createCustomAgent'; readonly input: CreateCustomAgentInput }
+  | { readonly id: string; readonly op: 'listCustomAgents'; readonly includeArchived?: boolean }
+  | { readonly id: string; readonly op: 'getCustomAgent'; readonly agentId: string }
+  | {
+      readonly id: string;
+      readonly op: 'updateCustomAgent';
+      readonly agentId: string;
+      readonly patch: UpdateCustomAgentInput;
+    }
+  | { readonly id: string; readonly op: 'cloneCustomAgent'; readonly agentId: string; readonly newName?: string }
+  | { readonly id: string; readonly op: 'deleteCustomAgent'; readonly agentId: string }
+  | {
+      readonly id: string;
+      readonly op: 'createOrchestrationRun';
+      readonly projectId: string;
+      readonly title: string;
+      readonly parentPolicyProfile: PermissionProfile;
+      readonly maxConcurrency: number;
+      readonly resolvedTasks: ReadonlyArray<{
+        readonly taskKey: string;
+        readonly title: string;
+        readonly prompt: string;
+        readonly runtimeId: string;
+        readonly customAgentId: string | null;
+        readonly policyProfile: PermissionProfile;
+        readonly dependsOn: readonly string[];
+        readonly ownedPaths: readonly string[];
+        readonly useIsolatedWorktree: boolean;
+      }>;
+    }
+  | { readonly id: string; readonly op: 'listOrchestrationRuns'; readonly projectId: string }
+  | { readonly id: string; readonly op: 'getOrchestrationRun'; readonly runId: string }
+  | {
+      readonly id: string;
+      readonly op: 'updateOrchestrationRunStatus';
+      readonly runId: string;
+      readonly status: OrchestrationStatus;
+    }
+  | {
+      readonly id: string;
+      readonly op: 'updateOrchestrationTask';
+      readonly taskId: string;
+      readonly patch: {
+        readonly status?: OrchestrationTaskStatus;
+        readonly sessionId?: string | null;
+        readonly worktreePath?: string | null;
+        readonly outputSummary?: string | null;
+        readonly error?: string | null;
+      };
+    }
   | { readonly id: string; readonly op: 'close' };
 
 export type StorageRpcResponse =
@@ -199,6 +257,75 @@ function mapMemoryEntry(row: Record<string, unknown>): MemoryEntry {
     locked: Number(row.locked) === 1,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+  };
+}
+
+function mapCustomAgent(row: Record<string, unknown>): CustomAgent {
+  return {
+    id: String(row.id),
+    version: Number(row.version),
+    name: String(row.name),
+    role: String(row.role),
+    instructions: String(row.instructions),
+    runtimeId: String(row.runtime_id),
+    model: row.model === null || row.model === undefined ? null : String(row.model),
+    policyProfile: row.policy_profile as PermissionProfile,
+    isolationTier: row.isolation_tier as CustomAgent['isolationTier'],
+    toolAllowlist: JSON.parse(String(row.tool_allowlist_json)) as string[],
+    maxTurns: Number(row.max_turns),
+    maxBudgetUsd: row.max_budget_usd === null || row.max_budget_usd === undefined ? null : Number(row.max_budget_usd),
+    archived: Number(row.archived) === 1,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapOrchestrationTask(row: Record<string, unknown>): OrchestrationTask {
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    taskKey: String(row.task_key),
+    title: String(row.title),
+    prompt: String(row.prompt),
+    runtimeId: String(row.runtime_id),
+    customAgentId:
+      row.custom_agent_id === null || row.custom_agent_id === undefined ? null : String(row.custom_agent_id),
+    policyProfile: row.policy_profile as PermissionProfile,
+    dependsOn: JSON.parse(String(row.depends_on_json)) as string[],
+    ownedPaths: JSON.parse(String(row.owned_paths_json)) as string[],
+    useIsolatedWorktree: Number(row.use_isolated_worktree) === 1,
+    worktreePath:
+      row.worktree_path === null || row.worktree_path === undefined ? null : String(row.worktree_path),
+    sessionId: row.session_id === null || row.session_id === undefined ? null : String(row.session_id),
+    status: row.status as OrchestrationTaskStatus,
+    outputSummary:
+      row.output_summary === null || row.output_summary === undefined ? null : String(row.output_summary),
+    error: row.error === null || row.error === undefined ? null : String(row.error),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function loadOrchestrationRun(runId: string): OrchestrationRun | null {
+  const runRow = db
+    .prepare('SELECT * FROM orchestration_runs WHERE id = ?')
+    .get(runId) as Record<string, unknown> | undefined;
+  if (!runRow) return null;
+
+  const taskRows = db
+    .prepare('SELECT * FROM orchestration_tasks WHERE run_id = ? ORDER BY rowid ASC')
+    .all(runId) as Record<string, unknown>[];
+
+  return {
+    id: String(runRow.id),
+    projectId: String(runRow.project_id),
+    title: String(runRow.title),
+    parentPolicyProfile: runRow.parent_policy_profile as PermissionProfile,
+    maxConcurrency: Number(runRow.max_concurrency),
+    status: runRow.status as OrchestrationStatus,
+    tasks: taskRows.map(mapOrchestrationTask),
+    createdAt: String(runRow.created_at),
+    updatedAt: String(runRow.updated_at),
   };
 }
 
@@ -696,6 +823,268 @@ function handleRequest(req: StorageRpcRequest): unknown {
         .prepare('SELECT bundle_json FROM session_handoffs WHERE project_id = ? ORDER BY created_at DESC LIMIT 50')
         .all(req.projectId) as Array<{ bundle_json: string }>;
       return rows.map((r) => JSON.parse(r.bundle_json) as HandoffBundle);
+    }
+    case 'createCustomAgent': {
+      const id = `agt_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const safeName = redactSecrets(req.input.name);
+      const safeRole = redactSecrets(req.input.role);
+      const safeInstructions = redactSecrets(req.input.instructions);
+      const model = req.input.model ?? null;
+      const maxBudgetUsd = req.input.maxBudgetUsd ?? null;
+
+      db.prepare(
+        `INSERT INTO custom_agents (
+           id, version, name, role, instructions, runtime_id, model, policy_profile, isolation_tier,
+           tool_allowlist_json, max_turns, max_budget_usd, archived, created_at, updated_at
+         ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      ).run(
+        id,
+        safeName,
+        safeRole,
+        safeInstructions,
+        req.input.runtimeId,
+        model,
+        req.input.policyProfile,
+        req.input.isolationTier,
+        JSON.stringify(req.input.toolAllowlist),
+        req.input.maxTurns,
+        maxBudgetUsd,
+        now,
+        now,
+      );
+
+      return {
+        id,
+        version: 1,
+        name: safeName,
+        role: safeRole,
+        instructions: safeInstructions,
+        runtimeId: req.input.runtimeId,
+        model,
+        policyProfile: req.input.policyProfile,
+        isolationTier: req.input.isolationTier,
+        toolAllowlist: [...req.input.toolAllowlist],
+        maxTurns: req.input.maxTurns,
+        maxBudgetUsd,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      } satisfies CustomAgent;
+    }
+    case 'listCustomAgents': {
+      const sql = req.includeArchived
+        ? 'SELECT * FROM custom_agents ORDER BY updated_at DESC'
+        : 'SELECT * FROM custom_agents WHERE archived = 0 ORDER BY updated_at DESC';
+      const rows = db.prepare(sql).all() as Record<string, unknown>[];
+      return rows.map(mapCustomAgent);
+    }
+    case 'getCustomAgent': {
+      const row = db
+        .prepare('SELECT * FROM custom_agents WHERE id = ?')
+        .get(req.agentId) as Record<string, unknown> | undefined;
+      return row ? mapCustomAgent(row) : null;
+    }
+    case 'updateCustomAgent': {
+      const row = db
+        .prepare('SELECT * FROM custom_agents WHERE id = ?')
+        .get(req.agentId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapCustomAgent(row);
+      const shouldBump =
+        req.patch.instructions !== undefined ||
+        req.patch.policyProfile !== undefined ||
+        req.patch.isolationTier !== undefined ||
+        req.patch.toolAllowlist !== undefined ||
+        req.patch.maxTurns !== undefined ||
+        req.patch.runtimeId !== undefined;
+
+      const next: CustomAgent = {
+        id: cur.id,
+        version: shouldBump ? cur.version + 1 : cur.version,
+        name: req.patch.name !== undefined ? redactSecrets(req.patch.name) : cur.name,
+        role: req.patch.role !== undefined ? redactSecrets(req.patch.role) : cur.role,
+        instructions:
+          req.patch.instructions !== undefined ? redactSecrets(req.patch.instructions) : cur.instructions,
+        runtimeId: req.patch.runtimeId ?? cur.runtimeId,
+        model: req.patch.model !== undefined ? req.patch.model : cur.model,
+        policyProfile: req.patch.policyProfile ?? cur.policyProfile,
+        isolationTier: req.patch.isolationTier ?? cur.isolationTier,
+        toolAllowlist: req.patch.toolAllowlist ?? cur.toolAllowlist,
+        maxTurns: req.patch.maxTurns ?? cur.maxTurns,
+        maxBudgetUsd: req.patch.maxBudgetUsd !== undefined ? req.patch.maxBudgetUsd : cur.maxBudgetUsd,
+        archived: req.patch.archived ?? cur.archived,
+        createdAt: cur.createdAt,
+        updatedAt: new Date().toISOString(),
+      };
+
+      db.prepare(
+        `UPDATE custom_agents
+         SET version = ?, name = ?, role = ?, instructions = ?, runtime_id = ?, model = ?,
+             policy_profile = ?, isolation_tier = ?, tool_allowlist_json = ?, max_turns = ?,
+             max_budget_usd = ?, archived = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        next.version,
+        next.name,
+        next.role,
+        next.instructions,
+        next.runtimeId,
+        next.model,
+        next.policyProfile,
+        next.isolationTier,
+        JSON.stringify(next.toolAllowlist),
+        next.maxTurns,
+        next.maxBudgetUsd,
+        next.archived ? 1 : 0,
+        next.updatedAt,
+        next.id,
+      );
+      return next;
+    }
+    case 'cloneCustomAgent': {
+      const row = db
+        .prepare('SELECT * FROM custom_agents WHERE id = ?')
+        .get(req.agentId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapCustomAgent(row);
+      const id = `agt_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const cloneName = redactSecrets(req.newName ?? `${cur.name} (Copy)`);
+
+      db.prepare(
+        `INSERT INTO custom_agents (
+           id, version, name, role, instructions, runtime_id, model, policy_profile, isolation_tier,
+           tool_allowlist_json, max_turns, max_budget_usd, archived, created_at, updated_at
+         ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      ).run(
+        id,
+        cloneName,
+        cur.role,
+        cur.instructions,
+        cur.runtimeId,
+        cur.model,
+        cur.policyProfile,
+        cur.isolationTier,
+        JSON.stringify(cur.toolAllowlist),
+        cur.maxTurns,
+        cur.maxBudgetUsd,
+        now,
+        now,
+      );
+      return {
+        ...cur,
+        id,
+        version: 1,
+        name: cloneName,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      } satisfies CustomAgent;
+    }
+    case 'deleteCustomAgent': {
+      const info = db.prepare('DELETE FROM custom_agents WHERE id = ?').run(req.agentId);
+      return Number(info.changes) > 0;
+    }
+    case 'createOrchestrationRun': {
+      const runId = `orc_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare(
+          `INSERT INTO orchestration_runs (id, project_id, title, parent_policy_profile, max_concurrency, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`,
+        ).run(runId, req.projectId, req.title, req.parentPolicyProfile, req.maxConcurrency, now, now);
+
+        const insertTask = db.prepare(
+          `INSERT INTO orchestration_tasks (
+             id, run_id, task_key, title, prompt, runtime_id, custom_agent_id, policy_profile,
+             depends_on_json, owned_paths_json, use_isolated_worktree, worktree_path, session_id,
+             status, output_summary, error, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'pending', NULL, NULL, ?, ?)`,
+        );
+
+        for (const t of req.resolvedTasks) {
+          insertTask.run(
+            `tsk_${crypto.randomUUID()}`,
+            runId,
+            t.taskKey,
+            t.title,
+            t.prompt,
+            t.runtimeId,
+            t.customAgentId,
+            t.policyProfile,
+            JSON.stringify(t.dependsOn),
+            JSON.stringify(t.ownedPaths),
+            t.useIsolatedWorktree ? 1 : 0,
+            now,
+            now,
+          );
+        }
+        db.exec('COMMIT');
+        return loadOrchestrationRun(runId);
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+    case 'listOrchestrationRuns': {
+      const runRows = db
+        .prepare('SELECT id FROM orchestration_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT 50')
+        .all(req.projectId) as Array<{ id: string }>;
+      const runs: OrchestrationRun[] = [];
+      for (const r of runRows) {
+        const loaded = loadOrchestrationRun(r.id);
+        if (loaded) runs.push(loaded);
+      }
+      return runs;
+    }
+    case 'getOrchestrationRun': {
+      return loadOrchestrationRun(req.runId);
+    }
+    case 'updateOrchestrationRunStatus': {
+      const now = new Date().toISOString();
+      db.prepare('UPDATE orchestration_runs SET status = ?, updated_at = ? WHERE id = ?').run(
+        req.status,
+        now,
+        req.runId,
+      );
+      return loadOrchestrationRun(req.runId);
+    }
+    case 'updateOrchestrationTask': {
+      const row = db
+        .prepare('SELECT * FROM orchestration_tasks WHERE id = ?')
+        .get(req.taskId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapOrchestrationTask(row);
+      const nextStatus = req.patch.status ?? cur.status;
+      const nextSessionId = req.patch.sessionId !== undefined ? req.patch.sessionId : cur.sessionId;
+      const nextWorktreePath =
+        req.patch.worktreePath !== undefined ? req.patch.worktreePath : cur.worktreePath;
+      const nextSummary =
+        req.patch.outputSummary !== undefined
+          ? req.patch.outputSummary !== null
+            ? redactSecrets(req.patch.outputSummary)
+            : null
+          : cur.outputSummary;
+      const nextError = req.patch.error !== undefined ? req.patch.error : cur.error;
+      const now = new Date().toISOString();
+
+      db.prepare(
+        `UPDATE orchestration_tasks
+         SET status = ?, session_id = ?, worktree_path = ?, output_summary = ?, error = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(nextStatus, nextSessionId, nextWorktreePath, nextSummary, nextError, now, req.taskId);
+
+      return {
+        ...cur,
+        status: nextStatus,
+        sessionId: nextSessionId,
+        worktreePath: nextWorktreePath,
+        outputSummary: nextSummary,
+        error: nextError,
+        updatedAt: now,
+      } satisfies OrchestrationTask;
     }
     case 'close': {
       db.close();

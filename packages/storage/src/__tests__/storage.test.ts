@@ -262,4 +262,65 @@ describe('@sapcode/storage worker & migrations', () => {
       await client.close();
     }
   });
+
+  it('persists versioned custom agents with secret redaction, cloning, and orchestration run/tasks', async () => {
+    const { dbPath } = makeTempDb('agents-orc.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const created = await client.createCustomAgent({
+        name: 'Audit Agent',
+        role: 'security',
+        instructions: 'Review with key sk-1234567890abcdef123456 redacted',
+        runtimeId: 'codex',
+        policyProfile: 'strict',
+        isolationTier: 'protocol_gated',
+        toolAllowlist: ['git.read', 'file.read'],
+        maxTurns: 5,
+      });
+      expect(created.version).toBe(1);
+      expect(created.instructions).toContain('[REDACTED]');
+
+      const updated = await client.updateCustomAgent(created.id, {
+        instructions: 'Updated strict checklist',
+      });
+      expect(updated?.version).toBe(2);
+
+      const cloned = await client.cloneCustomAgent(created.id, 'Audit Clone');
+      expect(cloned?.version).toBe(1);
+      expect(cloned?.name).toBe('Audit Clone');
+
+      const project = await client.createProject({ name: 'OrchRepo', rootPath: '/tmp/orch-repo' });
+      const run = await client.createOrchestrationRun({
+        projectId: project.id,
+        title: 'Two Step',
+        parentPolicyProfile: 'balanced',
+        maxConcurrency: 2,
+        resolvedTasks: [
+          {
+            taskKey: 't1',
+            title: 'Task 1',
+            prompt: 'Do 1',
+            runtimeId: 'codex',
+            customAgentId: created.id,
+            policyProfile: 'strict',
+            dependsOn: [],
+            ownedPaths: ['src/a.ts'],
+            useIsolatedWorktree: false,
+          },
+        ],
+      });
+      expect(run.tasks).toHaveLength(1);
+      expect(run.tasks[0]?.customAgentId).toBe(created.id);
+
+      const updatedTask = await client.updateOrchestrationTask(run.tasks[0]!.id, {
+        status: 'succeeded',
+        outputSummary: 'Finished token sk-1234567890abcdef123456',
+      });
+      expect(updatedTask?.status).toBe('succeeded');
+      expect(updatedTask?.outputSummary).toContain('[REDACTED]');
+    } finally {
+      await client.close();
+    }
+  });
 });

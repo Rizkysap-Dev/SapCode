@@ -133,8 +133,31 @@ try {
   const memHits = await searchMemRes.json();
   assert.equal(memHits.length, 1);
 
+  const createCustomRes = await fetch(`${smokeInfo.baseUrl}/v1/custom-agents`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Smoke Reviewer',
+      role: 'reviewer',
+      instructions: 'Inspect boundaries carefully.',
+      runtimeId: 'codex',
+      policyProfile: 'strict',
+    }),
+  });
+  assert.equal(createCustomRes.status, 201);
+
+  const listCustomRes = await fetch(`${smokeInfo.baseUrl}/v1/custom-agents`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(listCustomRes.status, 200);
+  const customList = await listCustomRes.json();
+  assert.equal(customList.length, 1);
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}`,
   );
 } finally {
   if (corePid) {

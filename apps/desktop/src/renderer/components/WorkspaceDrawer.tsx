@@ -2,13 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import type {
+  AgentDescriptor,
   ContextEntry,
   ContextEntryKind,
+  CustomAgent,
   FileEntry,
   GitDiffResult,
   GitStatus,
   MemoryEntryView,
   MemoryScope,
+  OrchestrationRun,
+  PermissionProfile,
   Project,
   ReadFileResponse,
 } from '@sapcode/contracts';
@@ -18,13 +22,14 @@ import { TerminalPanel } from './TerminalPanel.js';
 interface WorkspaceDrawerProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
+  readonly agents: readonly AgentDescriptor[];
   readonly ptyId: string | null;
   readonly onPtyCreated: (ptyId: string) => void;
   readonly onPtyClosed: () => void;
   readonly onError: (msg: string) => void;
 }
 
-type DrawerTab = 'files' | 'git' | 'context' | 'terminal';
+type DrawerTab = 'files' | 'git' | 'context' | 'agents' | 'terminal';
 
 export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<DrawerTab>('files');
@@ -52,6 +57,19 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [memPinned, setMemPinned] = useState(false);
   const [memLocked, setMemLocked] = useState(false);
   const [exportedJson, setExportedJson] = useState<string | null>(null);
+  const [agentsSubView, setAgentsSubView] = useState<'custom' | 'runs'>('custom');
+  const [customAgents, setCustomAgents] = useState<CustomAgent[]>([]);
+  const [caName, setCaName] = useState('');
+  const [caRole, setCaRole] = useState('reviewer');
+  const [caRuntime, setCaRuntime] = useState('codex');
+  const [caPolicy, setCaPolicy] = useState<PermissionProfile>('balanced');
+  const [caInstructions, setCaInstructions] = useState('');
+  const [caExportJson, setCaExportJson] = useState<string | null>(null);
+  const [runs, setRuns] = useState<OrchestrationRun[]>([]);
+  const [runTitle, setRunTitle] = useState('Parallel Inspection');
+  const [taskAPrompt, setTaskAPrompt] = useState('Inspect workspace structure');
+  const [taskBPrompt, setTaskBPrompt] = useState('Review recent diffs');
+  const [useWorktrees, setUseWorktrees] = useState(false);
   const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -99,6 +117,20 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       .then(([ctxList, memList]) => {
         setContextEntries(ctxList);
         setMemories(memList);
+      })
+      .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
+  }, [props.api, props.project?.id, activeTab]);
+
+  useEffect(() => {
+    const api = props.api;
+    if (!api || activeTab !== 'agents') return;
+    void Promise.all([
+      api.listCustomAgents(),
+      props.project ? api.listOrchestrations(props.project.id) : Promise.resolve([]),
+    ])
+      .then(([agentDefs, runList]) => {
+        setCustomAgents(agentDefs);
+        setRuns(runList);
       })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab]);
@@ -200,6 +232,15 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
             onClick={() => setActiveTab('context')}
           >
             Context
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'agents'}
+            className={`tab-btn ${activeTab === 'agents' ? 'active' : ''}`}
+            onClick={() => setActiveTab('agents')}
+          >
+            Agents
           </button>
           <button
             type="button"
@@ -720,6 +761,339 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                         <div className="item-sub">Source: {mem.sourcePath}</div>
                       ) : null}
                       <div className="event-body">{mem.content}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === 'agents' ? (
+        <div className="context-workspace">
+          <div className="editor-toolbar">
+            <div className="header-actions">
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${agentsSubView === 'custom' ? 'active' : ''}`}
+                onClick={() => setAgentsSubView('custom')}
+              >
+                Custom Agents ({customAgents.length})
+              </button>
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${agentsSubView === 'runs' ? 'active' : ''}`}
+                onClick={() => setAgentsSubView('runs')}
+              >
+                Parallel Runs ({runs.length})
+              </button>
+            </div>
+            {agentsSubView === 'custom' ? (
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!props.api}
+                onClick={() => {
+                  if (!props.api) return;
+                  void props.api
+                    .exportCustomAgents()
+                    .then((b) => setCaExportJson(JSON.stringify(b, null, 2)))
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                Export JSON
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!props.api || !props.project}
+                onClick={() => {
+                  if (!props.api || !props.project) return;
+                  void props.api.listOrchestrations(props.project.id).then(setRuns);
+                }}
+              >
+                Refresh
+              </button>
+            )}
+          </div>
+
+          {agentsSubView === 'custom' ? (
+            <>
+              <form
+                className="context-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!props.api || !caName.trim() || !caInstructions.trim()) return;
+                  const runtime =
+                    props.agents.some((a) => a.runtimeId === caRuntime)
+                      ? caRuntime
+                      : (props.agents[0]?.runtimeId ?? caRuntime);
+                  void props.api
+                    .createCustomAgent({
+                      name: caName.trim(),
+                      role: caRole.trim() || 'assistant',
+                      runtimeId: runtime,
+                      policyProfile: caPolicy,
+                      instructions: caInstructions.trim(),
+                    })
+                    .then((created) => {
+                      setCustomAgents((prev) => [created, ...prev]);
+                      setCaName('');
+                      setCaInstructions('');
+                    })
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                <div className="header-actions">
+                  <input
+                    aria-label="Custom agent name"
+                    placeholder="Agent name"
+                    value={caName}
+                    onChange={(e) => setCaName(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <input
+                    aria-label="Custom agent role"
+                    placeholder="Role"
+                    value={caRole}
+                    onChange={(e) => setCaRole(e.target.value)}
+                    style={{ width: '95px' }}
+                  />
+                  <select
+                    aria-label="Custom agent runtime"
+                    value={
+                      props.agents.some((a) => a.runtimeId === caRuntime)
+                        ? caRuntime
+                        : (props.agents[0]?.runtimeId ?? caRuntime)
+                    }
+                    onChange={(e) => setCaRuntime(e.target.value)}
+                  >
+                    {props.agents.length === 0 ? (
+                      <option value="codex">codex</option>
+                    ) : (
+                      props.agents.map((a) => (
+                        <option key={a.runtimeId} value={a.runtimeId}>
+                          {a.runtimeId}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <select
+                    aria-label="Custom agent profile"
+                    value={caPolicy}
+                    onChange={(e) => setCaPolicy(e.target.value as PermissionProfile)}
+                  >
+                    <option value="strict">strict</option>
+                    <option value="balanced">balanced</option>
+                    <option value="trusted">trusted</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api || !caName.trim() || !caInstructions.trim()}
+                  >
+                    Save Agent
+                  </button>
+                </div>
+                <textarea
+                  aria-label="Custom agent instructions"
+                  rows={2}
+                  placeholder="Role system instructions..."
+                  value={caInstructions}
+                  onChange={(e) => setCaInstructions(e.target.value)}
+                />
+              </form>
+
+              {caExportJson ? (
+                <div className="context-form">
+                  <div className="item-row">
+                    <span className="item-sub">Secret-free Custom Agents JSON</span>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      onClick={() => setCaExportJson(null)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <textarea rows={4} readOnly value={caExportJson} />
+                </div>
+              ) : null}
+
+              <div className="context-list">
+                {customAgents.length === 0 ? (
+                  <div className="empty-state">No custom agents defined yet.</div>
+                ) : (
+                  customAgents.map((ca) => (
+                    <div key={ca.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className="status-pill">v{ca.version}</span>
+                          <span className="status-pill">{ca.runtimeId}</span>
+                          <span className="status-pill">{ca.policyProfile}</span>
+                          <strong>{ca.name}</strong>
+                        </div>
+                        <div className="header-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .cloneCustomAgent(ca.id)
+                                .then((cloned) => setCustomAgents((prev) => [cloned, ...prev]))
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Clone
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-danger btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .archiveCustomAgent(ca.id)
+                                .then(() =>
+                                  setCustomAgents((prev) => prev.filter((item) => item.id !== ca.id)),
+                                )
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Archive
+                          </button>
+                        </div>
+                      </div>
+                      <div className="item-sub">Role: {ca.role} · Max turns: {ca.maxTurns}</div>
+                      <div className="event-body">{ca.instructions}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <form
+                className="context-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!props.api || !props.project || !runTitle.trim()) return;
+                  void props.api
+                    .startOrchestration(props.project.id, {
+                      title: runTitle.trim(),
+                      parentPolicyProfile: 'balanced',
+                      maxConcurrency: 2,
+                      tasks: [
+                        {
+                          taskKey: 'worker_1',
+                          title: 'Worker A',
+                          prompt: taskAPrompt.trim() || 'Inspect module A',
+                          useIsolatedWorktree: useWorktrees,
+                        },
+                        {
+                          taskKey: 'worker_2',
+                          title: 'Worker B',
+                          prompt: taskBPrompt.trim() || 'Inspect module B',
+                          useIsolatedWorktree: useWorktrees,
+                        },
+                        {
+                          taskKey: 'synthesizer',
+                          title: 'Synthesize Results',
+                          prompt: 'Summarize both parallel workers.',
+                          dependsOn: ['worker_1', 'worker_2'],
+                        },
+                      ],
+                    })
+                    .then((created) => setRuns((prev) => [created, ...prev]))
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+              >
+                <div className="header-actions">
+                  <input
+                    aria-label="Orchestration run title"
+                    value={runTitle}
+                    onChange={(e) => setRunTitle(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={useWorktrees}
+                      onChange={(e) => setUseWorktrees(e.target.checked)}
+                    />
+                    Isolated Worktrees
+                  </label>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api || !props.project}
+                  >
+                    Launch 3-Task DAG
+                  </button>
+                </div>
+                <input
+                  aria-label="Worker A prompt"
+                  value={taskAPrompt}
+                  onChange={(e) => setTaskAPrompt(e.target.value)}
+                />
+                <input
+                  aria-label="Worker B prompt"
+                  value={taskBPrompt}
+                  onChange={(e) => setTaskBPrompt(e.target.value)}
+                />
+              </form>
+
+              <div className="context-list">
+                {runs.length === 0 ? (
+                  <div className="empty-state">No multi-agent orchestration runs yet.</div>
+                ) : (
+                  runs.map((r) => (
+                    <div key={r.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className={`status-pill status-${r.status}`}>{r.status}</span>
+                          <strong>{r.title}</strong>
+                        </div>
+                        {r.status === 'running' || r.status === 'queued' ? (
+                          <button
+                            type="button"
+                            className="btn-danger btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .cancelOrchestration(r.id)
+                                .then((updated) =>
+                                  setRuns((prev) =>
+                                    prev.map((item) => (item.id === updated.id ? updated : item)),
+                                  ),
+                                );
+                            }}
+                          >
+                            Cancel Run
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="item-sub">
+                        Policy ceiling: {r.parentPolicyProfile} · Concurrency: {r.maxConcurrency}
+                      </div>
+                      {r.tasks.map((t) => (
+                        <div key={t.id} className="item-sub">
+                          [{t.status}] {t.taskKey} ({t.runtimeId}/{t.policyProfile})
+                          {t.worktreePath ? ` · wt: ${t.worktreePath}` : ''}
+                        </div>
+                      ))}
                     </div>
                   ))
                 )}

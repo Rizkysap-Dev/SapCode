@@ -13,6 +13,7 @@ import {
   PathSecurityError,
   redactSecrets,
   redactUnknown,
+  validateDelegationCeiling,
   VaultUnavailableError,
   verifyApprovalBinding,
 } from '../index.js';
@@ -89,6 +90,29 @@ describe('@sapcode/security policy engine', () => {
       '0'.repeat(64),
     );
     expect(tampered).toEqual({ ok: false, reason: 'APPROVAL_DIGEST_MISMATCH' });
+  });
+
+  it('rejects delegated child permission profiles that escalate past parent profile ceilings', () => {
+    expect(validateDelegationCeiling('balanced', 'strict')).toEqual({ ok: true });
+    expect(validateDelegationCeiling('balanced', 'balanced')).toEqual({ ok: true });
+
+    const strictToBalanced = validateDelegationCeiling('strict', 'balanced');
+    expect(strictToBalanced.ok).toBe(false);
+    if (!strictToBalanced.ok) {
+      expect(strictToBalanced.escalatedCategories).toContain('process.exec');
+    }
+
+    const balancedToTrusted = validateDelegationCeiling('balanced', 'trusted');
+    expect(balancedToTrusted.ok).toBe(false);
+    if (!balancedToTrusted.ok) {
+      expect(balancedToTrusted.escalatedCategories).toContain('file.write');
+    }
+
+    const trustedToUnrestricted = validateDelegationCeiling('trusted', 'unrestricted');
+    expect(trustedToUnrestricted.ok).toBe(false);
+    if (!trustedToUnrestricted.ok) {
+      expect(trustedToUnrestricted.escalatedCategories).toContain('git.push');
+    }
   });
 });
 

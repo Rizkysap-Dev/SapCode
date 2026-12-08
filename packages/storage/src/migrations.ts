@@ -143,6 +143,62 @@ export const FOUNDATION_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 4,
+    name: '004_agents_and_orchestration',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS custom_agents (
+        id TEXT PRIMARY KEY,
+        version INTEGER NOT NULL DEFAULT 1,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        runtime_id TEXT NOT NULL,
+        model TEXT,
+        policy_profile TEXT NOT NULL,
+        isolation_tier TEXT NOT NULL,
+        tool_allowlist_json TEXT NOT NULL,
+        max_turns INTEGER NOT NULL DEFAULT 10,
+        max_budget_usd REAL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS orchestration_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        parent_policy_profile TEXT NOT NULL,
+        max_concurrency INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS orchestration_tasks (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+        task_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        runtime_id TEXT NOT NULL,
+        custom_agent_id TEXT REFERENCES custom_agents(id) ON DELETE SET NULL,
+        policy_profile TEXT NOT NULL,
+        depends_on_json TEXT NOT NULL,
+        owned_paths_json TEXT NOT NULL,
+        use_isolated_worktree INTEGER NOT NULL DEFAULT 0,
+        worktree_path TEXT,
+        session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        status TEXT NOT NULL,
+        output_summary TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(run_id, task_key)
+      );
+    `,
+  },
 ];
 
 export function applyMigrations(

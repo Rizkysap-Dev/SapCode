@@ -3,8 +3,12 @@ import type {
   ApprovalDecisionInput,
   ContextEntry,
   ContextEntryKind,
+  CreateCustomAgentInput,
+  CreateOrchestrationRunInput,
   CreatePtyInput,
   CreateSessionInput,
+  CustomAgent,
+  CustomAgentExportBundle,
   EventEnvelopeV1,
   FileEntry,
   GitCheckpoint,
@@ -16,11 +20,14 @@ import type {
   MemoryExportBundle,
   MemoryScope,
   MemorySearchHit,
+  OrchestrationRun,
+  PermissionProfile,
   Project,
   PtyInfo,
   ReadFileResponse,
   Session,
   UpdateContextEntryInput,
+  UpdateCustomAgentInput,
   UpdateMemoryEntryInput,
   WorktreeInfo,
 } from '@sapcode/contracts';
@@ -258,6 +265,80 @@ export class CoreApiClient {
     return this.#request<HandoffBundle[]>(
       'GET',
       `/v1/projects/${encodeURIComponent(projectId)}/handoffs`,
+    );
+  }
+
+  async listCustomAgents(includeArchived = false): Promise<CustomAgent[]> {
+    return this.#request<CustomAgent[]>(
+      'GET',
+      `/v1/custom-agents${includeArchived ? '?includeArchived=true' : ''}`,
+    );
+  }
+
+  async createCustomAgent(
+    input: Partial<CreateCustomAgentInput> & {
+      readonly name: string;
+      readonly role: string;
+      readonly instructions: string;
+      readonly runtimeId: string;
+    },
+  ): Promise<CustomAgent> {
+    return this.#request<CustomAgent>('POST', '/v1/custom-agents', input);
+  }
+
+  async updateCustomAgent(agentId: string, patch: UpdateCustomAgentInput): Promise<CustomAgent> {
+    return this.#request<CustomAgent>('PATCH', `/v1/custom-agents/${encodeURIComponent(agentId)}`, patch);
+  }
+
+  async cloneCustomAgent(agentId: string, newName?: string): Promise<CustomAgent> {
+    return this.#request<CustomAgent>(
+      'POST',
+      `/v1/custom-agents/${encodeURIComponent(agentId)}/clone`,
+      newName !== undefined ? { newName } : {},
+    );
+  }
+
+  async archiveCustomAgent(agentId: string): Promise<CustomAgent> {
+    return this.updateCustomAgent(agentId, { archived: true });
+  }
+
+  async exportCustomAgents(): Promise<CustomAgentExportBundle> {
+    return this.#request<CustomAgentExportBundle>('GET', '/v1/custom-agents/export');
+  }
+
+  async listOrchestrations(projectId: string): Promise<OrchestrationRun[]> {
+    return this.#request<OrchestrationRun[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/orchestrations`,
+    );
+  }
+
+  async startOrchestration(
+    projectId: string,
+    input: {
+      readonly title: string;
+      readonly parentPolicyProfile?: PermissionProfile;
+      readonly maxConcurrency?: number;
+      readonly tasks: ReadonlyArray<
+        Partial<CreateOrchestrationRunInput['tasks'][number]> & {
+          readonly taskKey: string;
+          readonly title: string;
+          readonly prompt: string;
+        }
+      >;
+    },
+  ): Promise<OrchestrationRun> {
+    return this.#request<OrchestrationRun>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/orchestrations`,
+      input,
+    );
+  }
+
+  async cancelOrchestration(runId: string): Promise<OrchestrationRun> {
+    return this.#request<OrchestrationRun>(
+      'POST',
+      `/v1/orchestrations/${encodeURIComponent(runId)}/cancel`,
     );
   }
 

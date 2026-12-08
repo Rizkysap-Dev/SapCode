@@ -8,12 +8,15 @@ import {
   ApprovalDecisionInputSchema,
   ContextEntryKindSchema,
   CreateContextEntryInputSchema,
+  CreateCustomAgentInputSchema,
   CreateHandoffInputSchema,
   CreateMemoryEntryInputSchema,
+  CreateOrchestrationRunInputSchema,
   CreateProjectInputSchema,
   CreatePtyInputSchema,
   CreateSessionInputSchema,
   CreateWorktreeInputSchema,
+  CustomAgentExportBundleSchema,
   type EventEnvelopeV1,
   HealthResponseSchema,
   MemoryExportBundleSchema,
@@ -22,10 +25,12 @@ import {
   PtyWriteInputSchema,
   type RecoveredSession,
   RemoveWorktreeInputSchema,
+  SCHEMA_VERSION_V1,
   SearchMemoryInputSchema,
   SendTurnInputSchema,
   SessionStatusSchema,
   UpdateContextEntryInputSchema,
+  UpdateCustomAgentInputSchema,
   UpdateMemoryEntryInputSchema,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
@@ -57,6 +62,7 @@ import {
   listScopedMemory,
   searchScopedMemory,
 } from './memory-service.js';
+import { Orchestrator, OrchestratorError } from './orchestrator.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import {
@@ -85,6 +91,7 @@ export interface CoreServerHandle {
   readonly agentRegistry: AgentRegistry;
   readonly ptyManager: PtyManager;
   readonly sessionRunner: SessionRunner;
+  readonly orchestrator: Orchestrator;
   readonly recoveredSessions: readonly RecoveredSession[];
   readonly token: string;
   readonly baseUrl: string;
@@ -141,6 +148,11 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     onEvent: (sessionId, event) => {
       broadcastSessionEvent(sessionSubscribers, sessionId, event);
     },
+  });
+  const orchestrator = new Orchestrator({
+    storage,
+    agentRegistry,
+    sessionRunner,
   });
 
   const app = Fastify({ logger: false });
@@ -748,7 +760,176 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.get<{ Querystring: { includeArchived?: string } }>(
+    '/v1/custom-agents',
+    async (request) => {
+      return storage.listCustomAgents(request.query.includeArchived === 'true');
+    },
+  );
+
+  app.post('/v1/custom-agents', async (request, reply) => {
+    const parsed = CreateCustomAgentInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    if (!agentRegistry.get(parsed.data.runtimeId)) {
+      return reply.code(400).send({
+        error: 'UNKNOWN_RUNTIME',
+        message: `Unknown agent runtime: ${parsed.data.runtimeId}`,
+      });
+    }
+    const created = await storage.createCustomAgent(parsed.data);
+    return reply.code(201).send(created);
+  });
+
+  app.get('/v1/custom-agents/export', async () => {
+    const agents = await storage.listCustomAgents(false);
+    return CustomAgentExportBundleSchema.parse({
+      schemaVersion: SCHEMA_VERSION_V1,
+      exportedAt: new Date().toISOString(),
+      agents: agents.map((a) => ({
+        name: a.name,
+        role: a.role,
+        instructions: a.instructions,
+        runtimeId: a.runtimeId,
+        model: a.model,
+        policyProfile: a.policyProfile,
+        isolationTier: a.isolationTier,
+        toolAllowlist: a.toolAllowlist,
+        maxTurns: a.maxTurns,
+        maxBudgetUsd: a.maxBudgetUsd,
+      })),
+    });
+  });
+
+  app.post('/v1/custom-agents/import', async (request, reply) => {
+    const parsed = CustomAgentExportBundleSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const imported = [];
+    for (const item of parsed.data.agents) {
+      if (!agentRegistry.get(item.runtimeId)) {
+        return reply.code(400).send({
+          error: 'UNKNOWN_RUNTIME',
+          message: `Unknown agent runtime in bundle: ${item.runtimeId}`,
+        });
+      }
+      imported.push(await storage.createCustomAgent(item));
+    }
+    return reply.code(201).send({ importedCount: imported.length, agents: imported });
+  });
+
+  app.patch<{ Params: { agentId: string } }>(
+    '/v1/custom-agents/:agentId',
+    async (request, reply) => {
+      const parsed = UpdateCustomAgentInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      if (parsed.data.runtimeId !== undefined && !agentRegistry.get(parsed.data.runtimeId)) {
+        return reply.code(400).send({
+          error: 'UNKNOWN_RUNTIME',
+          message: `Unknown agent runtime: ${parsed.data.runtimeId}`,
+        });
+      }
+      const updated = await storage.updateCustomAgent(request.params.agentId, parsed.data);
+      if (!updated) {
+        return reply.code(404).send({ error: 'CUSTOM_AGENT_NOT_FOUND' });
+      }
+      return updated;
+    },
+  );
+
+  app.post<{ Params: { agentId: string } }>(
+    '/v1/custom-agents/:agentId/clone',
+    async (request, reply) => {
+      const body = (request.body ?? {}) as { newName?: unknown };
+      const cloned = await storage.cloneCustomAgent(
+        request.params.agentId,
+        typeof body.newName === 'string' ? body.newName : undefined,
+      );
+      if (!cloned) {
+        return reply.code(404).send({ error: 'CUSTOM_AGENT_NOT_FOUND' });
+      }
+      return reply.code(201).send(cloned);
+    },
+  );
+
+  app.delete<{ Params: { agentId: string } }>(
+    '/v1/custom-agents/:agentId',
+    async (request, reply) => {
+      const deleted = await storage.deleteCustomAgent(request.params.agentId);
+      if (!deleted) {
+        return reply.code(404).send({ error: 'CUSTOM_AGENT_NOT_FOUND' });
+      }
+      return { ok: true };
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/orchestrations',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return storage.listOrchestrationRuns(project.id);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/orchestrations',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateOrchestrationRunInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const run = await orchestrator.startRun(project, parsed.data);
+        return reply.code(202).send(run);
+      } catch (err) {
+        if (err instanceof OrchestratorError) {
+          const status =
+            err.code === 'CUSTOM_AGENT_NOT_FOUND' || err.code === 'RUN_NOT_FOUND'
+              ? 404
+              : err.code === 'DELEGATION_PRIVILEGE_ESCALATION'
+                ? 403
+                : err.code === 'PATH_OWNERSHIP_CONFLICT'
+                  ? 409
+                  : 400;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { runId: string } }>(
+    '/v1/orchestrations/:runId',
+    async (request, reply) => {
+      const run = await storage.getOrchestrationRun(request.params.runId);
+      if (!run) return reply.code(404).send({ error: 'RUN_NOT_FOUND' });
+      return run;
+    },
+  );
+
+  app.post<{ Params: { runId: string } }>(
+    '/v1/orchestrations/:runId/cancel',
+    async (request, reply) => {
+      try {
+        return await orchestrator.cancelRun(request.params.runId);
+      } catch (err) {
+        if (err instanceof OrchestratorError && err.code === 'RUN_NOT_FOUND') {
+          return reply.code(404).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
   app.post('/v1/emergency-stop', async (request) => {
+    await orchestrator.cancelAll();
     const runnerResult = await sessionRunner.emergencyStopAll();
     await ptyManager.killAll();
     await storage.recordAudit({
@@ -1005,6 +1186,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     agentRegistry,
     ptyManager,
     sessionRunner,
+    orchestrator,
     recoveredSessions,
     token,
     baseUrl,
@@ -1012,6 +1194,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     ...(options.socketPath !== undefined ? { socketPath: options.socketPath } : {}),
     ...(boundPort !== undefined ? { port: boundPort } : {}),
     async close() {
+      await orchestrator.cancelAll();
       await sessionRunner.emergencyStopAll();
       await ptyManager.close();
       for (const subs of sessionSubscribers.values()) {

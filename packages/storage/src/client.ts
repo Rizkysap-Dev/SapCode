@@ -7,17 +7,25 @@ import type {
   ContextEntry,
   ContextEntryKind,
   CreateContextEntryInput,
+  CreateCustomAgentInput,
   CreateProjectInput,
   CreateSessionInput,
+  CustomAgent,
   EventEnvelopeV1,
   HandoffBundle,
   MemoryEntry,
   MemoryScope,
+  OrchestrationRun,
+  OrchestrationStatus,
+  OrchestrationTask,
+  OrchestrationTaskStatus,
+  PermissionProfile,
   Project,
   RecoveredSession,
   Session,
   SessionStatus,
   UpdateContextEntryInput,
+  UpdateCustomAgentInput,
   UpdateMemoryEntryInput,
 } from '@sapcode/contracts';
 import type { StorageRpcRequest, StorageRpcResponse } from './worker.js';
@@ -238,6 +246,80 @@ export class StorageClient {
 
   listHandoffs(projectId: string): Promise<HandoffBundle[]> {
     return this.#call((id) => ({ id, op: 'listHandoffs', projectId }));
+  }
+
+  createCustomAgent(input: CreateCustomAgentInput): Promise<CustomAgent> {
+    return this.#call((id) => ({ id, op: 'createCustomAgent', input }));
+  }
+
+  listCustomAgents(includeArchived = false): Promise<CustomAgent[]> {
+    return this.#call((id) => ({ id, op: 'listCustomAgents', includeArchived }));
+  }
+
+  getCustomAgent(agentId: string): Promise<CustomAgent | null> {
+    return this.#call((id) => ({ id, op: 'getCustomAgent', agentId }));
+  }
+
+  updateCustomAgent(agentId: string, patch: UpdateCustomAgentInput): Promise<CustomAgent | null> {
+    return this.#call((id) => ({ id, op: 'updateCustomAgent', agentId, patch }));
+  }
+
+  cloneCustomAgent(agentId: string, newName?: string): Promise<CustomAgent | null> {
+    return this.#call((id) => ({
+      id,
+      op: 'cloneCustomAgent',
+      agentId,
+      ...(newName !== undefined ? { newName } : {}),
+    }));
+  }
+
+  deleteCustomAgent(agentId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteCustomAgent', agentId }));
+  }
+
+  createOrchestrationRun(input: {
+    readonly projectId: string;
+    readonly title: string;
+    readonly parentPolicyProfile: PermissionProfile;
+    readonly maxConcurrency: number;
+    readonly resolvedTasks: ReadonlyArray<{
+      readonly taskKey: string;
+      readonly title: string;
+      readonly prompt: string;
+      readonly runtimeId: string;
+      readonly customAgentId: string | null;
+      readonly policyProfile: PermissionProfile;
+      readonly dependsOn: readonly string[];
+      readonly ownedPaths: readonly string[];
+      readonly useIsolatedWorktree: boolean;
+    }>;
+  }): Promise<OrchestrationRun> {
+    return this.#call((id) => ({ id, op: 'createOrchestrationRun', ...input }));
+  }
+
+  listOrchestrationRuns(projectId: string): Promise<OrchestrationRun[]> {
+    return this.#call((id) => ({ id, op: 'listOrchestrationRuns', projectId }));
+  }
+
+  getOrchestrationRun(runId: string): Promise<OrchestrationRun | null> {
+    return this.#call((id) => ({ id, op: 'getOrchestrationRun', runId }));
+  }
+
+  updateOrchestrationRunStatus(runId: string, status: OrchestrationStatus): Promise<OrchestrationRun | null> {
+    return this.#call((id) => ({ id, op: 'updateOrchestrationRunStatus', runId, status }));
+  }
+
+  updateOrchestrationTask(
+    taskId: string,
+    patch: {
+      readonly status?: OrchestrationTaskStatus;
+      readonly sessionId?: string | null;
+      readonly worktreePath?: string | null;
+      readonly outputSummary?: string | null;
+      readonly error?: string | null;
+    },
+  ): Promise<OrchestrationTask | null> {
+    return this.#call((id) => ({ id, op: 'updateOrchestrationTask', taskId, patch }));
   }
 
   async close(): Promise<void> {

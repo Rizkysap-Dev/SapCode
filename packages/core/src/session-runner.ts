@@ -4,6 +4,7 @@ import type {
   ApprovalDecisionInput,
   EventEnvelopeV1,
   SendTurnInput,
+  Session,
   SessionStatus,
 } from '@sapcode/contracts';
 import { verifyApprovalBinding } from '@sapcode/security';
@@ -69,6 +70,7 @@ export class SessionRunner {
   async startTurn(
     sessionId: string,
     input: SendTurnInput,
+    overrides: { readonly systemInstructions?: string; readonly cwdOverride?: string } = {},
   ): Promise<{ readonly accepted: true; readonly sessionId: string; readonly runId: string; readonly runtimeId: string }> {
     if (this.#activeTurns.has(sessionId)) {
       throw new SessionRunnerError('TURN_ALREADY_ACTIVE', `Session ${sessionId} already has an active turn`);
@@ -104,7 +106,7 @@ export class SessionRunner {
     if (!this.#ensuredSessions.has(ensureKey)) {
       await adapter.createSession({
         sessionId,
-        cwd: project.rootPath,
+        cwd: overrides.cwdOverride ?? project.rootPath,
         policyProfile: session.policyProfile,
         isolationTier: session.isolationTier,
         ...(input.model !== undefined ? { model: input.model } : {}),
@@ -127,7 +129,14 @@ export class SessionRunner {
       const memEntries = memoryHitsToContextEntries(project.id, memHits);
       builtCtx = buildProjectContextBlock([...ctxEntries, ...memEntries], maxCtxChars);
     }
-    const effectivePrompt = builtCtx.text ? `${builtCtx.text}\n\n${input.prompt}` : input.prompt;
+    const promptParts = [
+      overrides.systemInstructions
+        ? `<sapcode_agent_instructions>\n${overrides.systemInstructions}\n</sapcode_agent_instructions>`
+        : '',
+      builtCtx.text,
+      input.prompt,
+    ].filter((part) => part.length > 0);
+    const effectivePrompt = promptParts.join('\n\n');
 
     await this.#appendAndBroadcast(
       sessionId,
@@ -299,6 +308,14 @@ export class SessionRunner {
     }
     await Promise.allSettled(Array.from(this.#activeTurns.values(), (t) => t.promise));
     return { cancelledSessions: count };
+  }
+
+  async waitForSessionTurn(sessionId: string): Promise<Session | null> {
+    const turn = this.#activeTurns.get(sessionId);
+    if (turn) {
+      await turn.promise.catch(() => undefined);
+    }
+    return this.#storage.getSession(sessionId);
   }
 
   async recoverSessionToPaused(

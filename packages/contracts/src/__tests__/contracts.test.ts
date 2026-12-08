@@ -14,9 +14,12 @@ import {
   ApprovalDecisionInputSchema,
   ContextEntrySchema,
   CreateContextEntryInputSchema,
+  CreateCustomAgentInputSchema,
   CreateHandoffInputSchema,
   CreateMemoryEntryInputSchema,
+  CreateOrchestrationRunInputSchema,
   CreatePtyInputSchema,
+  CustomAgentExportBundleSchema,
   FileEntrySchema,
   HandoffBundleSchema,
   MemoryExportBundleSchema,
@@ -205,5 +208,31 @@ describe('@sapcode/contracts', () => {
       createdAt: new Date().toISOString(),
     });
     expect(handoffBundle.toRuntimeId).toBe('claude');
+
+    const customAgent = CreateCustomAgentInputSchema.parse({
+      name: 'Security Reviewer',
+      role: 'reviewer',
+      instructions: 'Audit diffs strictly.',
+      runtimeId: 'codex',
+    });
+    expect(customAgent.policyProfile).toBe('balanced');
+    expect(customAgent.maxTurns).toBe(10);
+
+    const agentExport = CustomAgentExportBundleSchema.parse({
+      schemaVersion: '1.0',
+      exportedAt: new Date().toISOString(),
+      agents: [customAgent],
+    });
+    expect(agentExport.agents).toHaveLength(1);
+
+    const orchRun = CreateOrchestrationRunInputSchema.parse({
+      title: 'Parallel Review',
+      tasks: [
+        { taskKey: 'lint', title: 'Lint code', prompt: 'Check style' },
+        { taskKey: 'summary', title: 'Summarize', prompt: 'Combine results', dependsOn: ['lint'] },
+      ],
+    });
+    expect(orchRun.maxConcurrency).toBe(2);
+    expect(orchRun.parentPolicyProfile).toBe('balanced');
   });
 });
