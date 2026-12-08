@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import type {
   AgentHealth,
@@ -14,7 +14,7 @@ import {
   type AgentSessionConfig,
   type AgentSessionHandle,
 } from '@sapcode/agent-core';
-import { redactUnknown } from '@sapcode/security';
+import { redactSecrets, redactUnknown } from '@sapcode/security';
 
 export interface ClaudeAdapterOptions {
   readonly command?: string;
@@ -55,6 +55,10 @@ export function parseClaudeStreamLine(
   }
 
   const rawType = typeof raw.type === 'string' ? raw.type : 'unknown';
+  if (rawType === 'system' || rawType === 'rate_limit_event') {
+    return null;
+  }
+
   let type: EventEnvelopeV1['type'] = 'message.delta';
   if (rawType === 'result') {
     type = raw.is_error === true ? 'error' : 'message.completed';
@@ -66,6 +70,32 @@ export function parseClaudeStreamLine(
     type = 'error';
   }
 
+  const sanitized = redactUnknown(raw) as Record<string, unknown>;
+  let extractedText: string | undefined;
+  if (typeof sanitized.text === 'string' && sanitized.text.length > 0) {
+    extractedText = sanitized.text;
+  } else if (rawType === 'result' && typeof raw.result === 'string' && raw.result.length > 0) {
+    extractedText = redactSecrets(raw.result);
+  } else if (rawType === 'assistant' && typeof raw.message === 'object' && raw.message !== null) {
+    const content = (raw.message as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      const parts = content
+        .filter(
+          (item): item is { text: string } =>
+            typeof item === 'object' &&
+            item !== null &&
+            typeof (item as { text?: unknown }).text === 'string',
+        )
+        .map((item) => item.text);
+      if (parts.length > 0) {
+        extractedText = redactSecrets(parts.join(''));
+      }
+    }
+  }
+
+  const payload =
+    extractedText !== undefined ? { ...sanitized, text: extractedText } : sanitized;
+
   return {
     schemaVersion: SCHEMA_VERSION_V1,
     eventId: `evt_${crypto.randomUUID()}`,
@@ -75,7 +105,7 @@ export function parseClaudeStreamLine(
     runId: ctx.runId,
     timestamp: new Date().toISOString(),
     type,
-    payload: redactUnknown(raw) as Record<string, unknown>,
+    payload,
   };
 }
 
@@ -94,7 +124,7 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
     string,
     {
       readonly config: AgentSessionConfig;
-      activeChild: ChildProcessWithoutNullStreams | null;
+      activeChild: ChildProcess | null;
       providerSessionId?: string;
       seq: number;
     }
@@ -162,7 +192,7 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
     await new Promise<void>((resolve, reject) => {
       const child = spawn(this.#command, args, {
         cwd: state.config.cwd,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
           ...(this.#apiKey ? { ANTHROPIC_API_KEY: this.#apiKey } : {}),

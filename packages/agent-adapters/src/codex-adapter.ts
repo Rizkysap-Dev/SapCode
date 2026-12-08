@@ -14,7 +14,12 @@ import {
   type AgentSessionHandle,
   type ApprovalResponseInput,
 } from '@sapcode/agent-core';
-import { computeActionDigest, redactUnknown, verifyApprovalBinding } from '@sapcode/security';
+import {
+  computeActionDigest,
+  redactSecrets,
+  redactUnknown,
+  verifyApprovalBinding,
+} from '@sapcode/security';
 
 export interface CodexAdapterOptions {
   readonly command?: string;
@@ -24,6 +29,8 @@ export interface CodexAdapterOptions {
 interface CodexSessionState {
   readonly config: AgentSessionConfig;
   child: ChildProcessWithoutNullStreams | null;
+  threadId: string | null;
+  cancelled: boolean;
   seq: number;
   nextRpcId: number;
   pendingRequests: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
@@ -36,6 +43,7 @@ interface CodexSessionState {
     }
   >;
   activeListener: AgentEventListener | null;
+  activeTurnDone: { resolve: () => void; reject: (e: Error) => void } | null;
 }
 
 export class CodexAppServerAdapter implements AgentAdapter {
@@ -146,11 +154,14 @@ export class CodexAppServerAdapter implements AgentAdapter {
     const state: CodexSessionState = {
       config,
       child,
+      threadId: null,
+      cancelled: false,
       seq: 0,
       nextRpcId: 1,
       pendingRequests: new Map(),
       pendingApprovals: new Map(),
       activeListener: null,
+      activeTurnDone: null,
     };
     this.#sessions.set(config.sessionId, state);
 
@@ -171,19 +182,58 @@ export class CodexAppServerAdapter implements AgentAdapter {
       }
     });
 
-    child.on('exit', (code) => {
+    child.on('error', (err) => {
       for (const p of state.pendingRequests.values()) {
-        p.reject(new Error(`Codex app-server exited (${code ?? 'null'})`));
+        p.reject(err);
       }
       state.pendingRequests.clear();
+      const done = state.activeTurnDone;
+      state.activeTurnDone = null;
+      done?.reject(err);
+      state.child = null;
+    });
+
+    child.on('exit', (code) => {
+      const exitErr = new Error(`Codex app-server exited (${code ?? 'null'})`);
+      for (const p of state.pendingRequests.values()) {
+        p.reject(exitErr);
+      }
+      state.pendingRequests.clear();
+      const done = state.activeTurnDone;
+      state.activeTurnDone = null;
+      if (done) {
+        if (state.cancelled) {
+          done.resolve();
+        } else {
+          done.reject(exitErr);
+        }
+      }
       state.child = null;
     });
 
     await this.#sendRpcRequest(state, 'initialize', {
       clientInfo: { name: 'sapcode', version: '0.1.0' },
     });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n');
 
-    return { sessionId: config.sessionId, runtimeId: this.runtimeId };
+    const threadRes = (await this.#sendRpcRequest(state, 'thread/start', {
+      cwd: config.cwd,
+      ...(config.model ? { model: config.model } : {}),
+    })) as { thread?: { id?: unknown }; threadId?: unknown } | undefined;
+
+    const extractedThreadId =
+      typeof threadRes?.thread?.id === 'string'
+        ? threadRes.thread.id
+        : typeof threadRes?.threadId === 'string'
+          ? threadRes.threadId
+          : null;
+    state.threadId = extractedThreadId;
+
+    return {
+      sessionId: config.sessionId,
+      runtimeId: this.runtimeId,
+      ...(state.threadId ? { providerSessionId: state.threadId } : {}),
+    };
   }
 
   async sendMessage(
@@ -192,14 +242,29 @@ export class CodexAppServerAdapter implements AgentAdapter {
     onEvent: AgentEventListener,
   ): Promise<void> {
     const state = this.#sessions.get(sessionId);
-    if (!state?.child) {
+    if (!state?.child || !state.threadId) {
       throw new Error(`Codex session not active: ${sessionId}`);
     }
+    state.cancelled = false;
     state.activeListener = onEvent;
-    await this.#sendRpcRequest(state, 'turn/start', {
-      prompt,
-      ...(state.config.model ? { model: state.config.model } : {}),
+
+    const turnDonePromise = new Promise<void>((resolve, reject) => {
+      state.activeTurnDone = { resolve, reject };
     });
+
+    try {
+      await this.#sendRpcRequest(state, 'turn/start', {
+        threadId: state.threadId,
+        cwd: state.config.cwd,
+        input: [{ type: 'text', text: prompt }],
+        ...(state.config.model ? { model: state.config.model } : {}),
+      });
+    } catch (err) {
+      state.activeTurnDone = null;
+      throw err;
+    }
+
+    await turnDonePromise;
   }
 
   async respondToApproval(sessionId: string, response: ApprovalResponseInput): Promise<void> {
@@ -235,13 +300,19 @@ export class CodexAppServerAdapter implements AgentAdapter {
 
   async cancel(sessionId: string): Promise<void> {
     const state = this.#sessions.get(sessionId);
-    if (!state?.child) return;
+    if (!state) return;
+    state.cancelled = true;
+    const done = state.activeTurnDone;
+    state.activeTurnDone = null;
+    done?.resolve();
+    if (!state.child) return;
     state.child.kill('SIGTERM');
-    setTimeout(() => {
+    const killTimer = setTimeout(() => {
       if (state.child && !state.child.killed) {
         state.child.kill('SIGKILL');
       }
     }, 500);
+    killTimer.unref();
   }
 
   async dispose(sessionId: string): Promise<void> {
@@ -286,10 +357,11 @@ export class CodexAppServerAdapter implements AgentAdapter {
       return;
     }
 
-    if (!state.activeListener || !method) return;
+    if (!method) return;
     const params = (msg.params ?? {}) as Record<string, unknown>;
 
     if ((typeof id === 'number' || typeof id === 'string') && method.includes('approval')) {
+      if (!state.activeListener) return;
       const approvalId = `apr_${crypto.randomUUID()}`;
       const actionDigest = computeActionDigest({
         sessionId,
@@ -309,8 +381,40 @@ export class CodexAppServerAdapter implements AgentAdapter {
       return;
     }
 
+    if (method === 'turn/completed') {
+      const turnObj = params.turn as { status?: unknown; error?: unknown } | undefined;
+      if (turnObj?.status === 'failed' && state.activeListener) {
+        this.#emit(sessionId, state, 'error', redactUnknown(params) as Record<string, unknown>);
+      }
+      const done = state.activeTurnDone;
+      state.activeTurnDone = null;
+      done?.resolve();
+      return;
+    }
+
+    if (!state.activeListener) return;
+
+    if (method === 'item/agentMessage/delta') {
+      this.#emit(sessionId, state, 'message.delta', redactUnknown(params) as Record<string, unknown>);
+      return;
+    }
+
+    if (method === 'item/completed') {
+      const itemObj = params.item as { type?: unknown; text?: unknown } | undefined;
+      if (itemObj?.type === 'agentMessage' && typeof itemObj.text === 'string') {
+        const redacted = redactUnknown(params) as Record<string, unknown>;
+        this.#emit(sessionId, state, 'message.completed', {
+          ...redacted,
+          text: redactSecrets(itemObj.text),
+        });
+        return;
+      }
+      this.#emit(sessionId, state, 'tool.completed', redactUnknown(params) as Record<string, unknown>);
+      return;
+    }
+
     const type: EventEnvelopeV1['type'] = method.includes('completed')
-      ? 'message.completed'
+      ? 'tool.completed'
       : method.includes('delta')
         ? 'message.delta'
         : 'tool.started';
