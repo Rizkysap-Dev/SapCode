@@ -1,0 +1,40 @@
+# SapCode Private Workspace & Confidential Docs (Mandatory Isolation Rules)
+/.private/
+/docs/SapCode-PRD-v1.0.md
+/docs/SapCode-AI-Agent-Kickoff.md
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dependencies, Build & Test Artifacts
+node_modules/
+dist/
+out/
+target/
+*.tsbuildinfo
+coverage/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Logs & Temporary Files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tmp
+*.temp

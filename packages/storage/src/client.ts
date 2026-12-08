@@ -1,0 +1,147 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import type {
+  AppendEventInput,
+  CreateProjectInput,
+  CreateSessionInput,
+  EventEnvelopeV1,
+  Project,
+  Session,
+  SessionStatus,
+} from '@sapcode/contracts';
+import type { StorageRpcRequest, StorageRpcResponse } from './worker.js';
+
+function resolveWorkerPath(): string {
+  const siblingJs = path.resolve(import.meta.dirname, 'worker.js');
+  if (fs.existsSync(siblingJs)) {
+    return siblingJs;
+  }
+  const distJs = path.resolve(import.meta.dirname, '../dist/worker.js');
+  if (fs.existsSync(distJs)) {
+    return distJs;
+  }
+  throw new Error('Compiled storage worker.js not found. Run `pnpm build` first.');
+}
+
+export class StorageClient {
+  readonly #worker: Worker;
+  readonly #pending = new Map<
+    string,
+    { resolve: (val: unknown) => void; reject: (err: Error) => void }
+  >();
+  readonly #readyPromise: Promise<void>;
+
+  constructor(dbPath: string) {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
+    this.#worker = new Worker(resolveWorkerPath(), {
+      workerData: { dbPath },
+    });
+
+    this.#readyPromise = new Promise<void>((resolve, reject) => {
+      const onMessage = (msg: StorageRpcResponse): void => {
+        if (msg.id === '__ready__') {
+          resolve();
+          return;
+        }
+        const entry = this.#pending.get(msg.id);
+        if (!entry) return;
+        this.#pending.delete(msg.id);
+        if (msg.ok) {
+          entry.resolve(msg.result);
+        } else {
+          entry.reject(new Error(msg.error));
+        }
+      };
+
+      this.#worker.on('message', onMessage);
+      this.#worker.on('error', (err) => {
+        reject(err);
+        for (const pending of this.#pending.values()) {
+          pending.reject(err);
+        }
+        this.#pending.clear();
+      });
+    });
+  }
+
+  async #call<T>(reqBuilder: (id: string) => StorageRpcRequest): Promise<T> {
+    await this.#readyPromise;
+    const id = crypto.randomUUID();
+    const req = reqBuilder(id);
+    return new Promise<T>((resolve, reject) => {
+      this.#pending.set(id, {
+        resolve: (v) => resolve(v as T),
+        reject,
+      });
+      this.#worker.postMessage(req);
+    });
+  }
+
+  createProject(input: CreateProjectInput): Promise<Project> {
+    return this.#call((id) => ({ id, op: 'createProject', input }));
+  }
+
+  listProjects(): Promise<Project[]> {
+    return this.#call((id) => ({ id, op: 'listProjects' }));
+  }
+
+  getProject(projectId: string): Promise<Project | null> {
+    return this.#call((id) => ({ id, op: 'getProject', projectId }));
+  }
+
+  createSession(projectId: string, input: CreateSessionInput): Promise<Session> {
+    return this.#call((id) => ({ id, op: 'createSession', projectId, input }));
+  }
+
+  listSessions(projectId: string): Promise<Session[]> {
+    return this.#call((id) => ({ id, op: 'listSessions', projectId }));
+  }
+
+  getSession(sessionId: string): Promise<Session | null> {
+    return this.#call((id) => ({ id, op: 'getSession', sessionId }));
+  }
+
+  appendEventWithOutbox(
+    sessionId: string,
+    input: AppendEventInput,
+    options: { readonly nextStatus?: SessionStatus; readonly outboxKind?: string } = {},
+  ): Promise<EventEnvelopeV1> {
+    return this.#call((id) => ({
+      id,
+      op: 'appendEventWithOutbox',
+      sessionId,
+      input,
+      ...(options.nextStatus !== undefined ? { nextStatus: options.nextStatus } : {}),
+      ...(options.outboxKind !== undefined ? { outboxKind: options.outboxKind } : {}),
+    }));
+  }
+
+  listEventsAfter(sessionId: string, afterSeq: number, limit?: number): Promise<EventEnvelopeV1[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listEventsAfter',
+      sessionId,
+      afterSeq,
+      ...(limit !== undefined ? { limit } : {}),
+    }));
+  }
+
+  recordAudit(entry: {
+    readonly actor: string;
+    readonly action: string;
+    readonly target: string;
+    readonly decision: string;
+    readonly correlationId: string;
+  }): Promise<{ readonly auditId: string; readonly timestamp: string }> {
+    return this.#call((id) => ({ id, op: 'recordAudit', ...entry }));
+  }
+
+  async close(): Promise<void> {
+    await this.#call((id) => ({ id, op: 'close' }));
+    await this.#worker.terminate();
+  }
+}

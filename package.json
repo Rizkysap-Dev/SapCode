@@ -1,0 +1,27 @@
+{
+  "name": "sapcode-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "lint": "oxlint --deny-warnings packages apps scripts",
+    "typecheck": "pnpm -r --workspace-concurrency=4 typecheck",
+    "build": "pnpm --filter @sapcode/contracts build && pnpm --filter @sapcode/security build && pnpm --filter @sapcode/storage build && pnpm --filter @sapcode/core build && pnpm --filter @sapcode/desktop build",
+    "test": "pnpm --filter @sapcode/contracts test && pnpm --filter @sapcode/security test && pnpm --filter @sapcode/storage test && pnpm --filter @sapcode/core test",
+    "test:rust": "cargo test --manifest-path native/pty-host/Cargo.toml",
+    "build:rust": "cargo build --release --manifest-path native/pty-host/Cargo.toml",
+    "check": "pnpm check:boundaries && pnpm lint && pnpm build && pnpm typecheck && pnpm test && pnpm test:rust && pnpm build:rust"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "oxlint": "^1.0.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}

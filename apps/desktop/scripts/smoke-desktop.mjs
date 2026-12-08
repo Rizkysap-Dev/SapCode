@@ -1,0 +1,80 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const desktopRoot = path.resolve(__dirname, '..');
+const electronBin = path.join(desktopRoot, 'node_modules/.bin/electron');
+const dbPath = '/tmp/sapcode-phase01-desktop-smoke.sqlite';
+const tempRepo = '/tmp/sapcode-phase01-smoke-repo';
+
+function cleanup() {
+  for (const suffix of ['', '-wal', '-shm']) {
+    fs.rmSync(dbPath + suffix, { force: true });
+  }
+  fs.rmSync(tempRepo, { recursive: true, force: true });
+}
+cleanup();
+fs.mkdirSync(tempRepo, { recursive: true });
+
+let corePid = null;
+try {
+  const smokeInfo = await new Promise((resolve, reject) => {
+    const child = spawn(
+      electronBin,
+      ['dist/main/index.js', `--db-path=${dbPath}`, '--smoke-exit'],
+      { cwd: desktopRoot, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let out = '';
+    let err = '';
+    const t = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`Desktop smoke timed out. stdout=${out} stderr=${err}`));
+    }, 20_000);
+
+    child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { err += d.toString('utf8'); });
+    child.on('exit', (code) => {
+      clearTimeout(t);
+      const line = out.split('\n').find((l) => l.startsWith('DESKTOP_SMOKE_OK:'));
+      if (!line || code !== 0) {
+        return reject(new Error(`Desktop smoke failed code=${code}. stdout=${out} stderr=${err}`));
+      }
+      resolve(JSON.parse(line.slice('DESKTOP_SMOKE_OK:'.length)));
+    });
+  });
+
+  corePid = smokeInfo.corePid;
+  assert.equal(smokeInfo.healthOk, true, 'Renderer must report healthy core connection');
+
+  // Verify SES-01: detached Core daemon survived Electron exit and answers authenticated API
+  const healthRes = await fetch(`${smokeInfo.baseUrl}/v1/health`, {
+    headers: { authorization: `Bearer ${smokeInfo.token}` },
+  });
+  assert.equal(healthRes.status, 200);
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.ok, true);
+
+  const projRes = await fetch(`${smokeInfo.baseUrl}/v1/projects`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ name: 'Smoke Project', rootPath: tempRepo }),
+  });
+  assert.equal(projRes.status, 201);
+  const projJson = await projRes.json();
+  assert.equal(projJson.name, 'Smoke Project');
+
+  console.log(
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}`,
+  );
+} finally {
+  if (corePid) {
+    try { process.kill(corePid, 'SIGTERM'); } catch { /* already exited */ }
+  }
+  cleanup();
+}
