@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startCoreServer } from './server.js';
@@ -7,12 +8,18 @@ const dbPath =
 const port = Number(process.env.SAPCODE_PORT ?? '0');
 const socketPath = process.env.SAPCODE_SOCKET_PATH;
 const token = process.env.SAPCODE_CORE_TOKEN;
+const ptyHostBinaryPath = process.env.SAPCODE_PTY_HOST_BIN;
+
+if (dbPath !== ':memory:') {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+}
 
 const handle = await startCoreServer({
   dbPath,
   port,
   ...(socketPath ? { socketPath } : {}),
   ...(token ? { token } : {}),
+  ...(ptyHostBinaryPath ? { ptyHostBinaryPath } : {}),
 });
 
 const readyPayload = {

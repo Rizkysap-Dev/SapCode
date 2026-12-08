@@ -30,6 +30,9 @@ function resolveCoreDaemonPath(): string {
 }
 
 function spawnDetachedCore(targetDbPath: string): Promise<CoreConnectionInfo> {
+  if (targetDbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
+  }
   const daemonPath = resolveCoreDaemonPath();
   const nodeBin = process.env.SAPCODE_NODE_BIN ?? 'node';
 
