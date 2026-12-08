@@ -17,6 +17,7 @@ import {
   CreateProjectInputSchema,
   CreatePtyInputSchema,
   CreateSessionInputSchema,
+  CreateWorkflowDefinitionInputSchema,
   CreateWorktreeInputSchema,
   CustomAgentExportBundleSchema,
   type EventEnvelopeV1,
@@ -31,15 +32,18 @@ import {
   PtyWriteInputSchema,
   type RecoveredSession,
   RemoveWorktreeInputSchema,
+  ResolveWorkflowApprovalInputSchema,
   SCHEMA_VERSION_V1,
   SearchMemoryInputSchema,
   SendTurnInputSchema,
   SessionStatusSchema,
+  TriggerWorkflowRunInputSchema,
   UpdateContextEntryInputSchema,
   UpdateCustomAgentInputSchema,
   UpdateMcpServerInputSchema,
   UpdateMemoryEntryInputSchema,
   UpdateSkillInputSchema,
+  UpdateWorkflowDefinitionInputSchema,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
@@ -92,6 +96,11 @@ import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import { discoverProjectSkills } from './skills-manager.js';
 import {
+  validateWorkflowGraph,
+  WorkflowEngine,
+  WorkflowError,
+} from './workflow-engine.js';
+import {
   listWorkspaceEntries,
   readWorkspaceFile,
   WorkspaceFileError,
@@ -118,6 +127,7 @@ export interface CoreServerHandle {
   readonly ptyManager: PtyManager;
   readonly sessionRunner: SessionRunner;
   readonly orchestrator: Orchestrator;
+  readonly workflowEngine: WorkflowEngine;
   readonly recoveredSessions: readonly RecoveredSession[];
   readonly token: string;
   readonly baseUrl: string;
@@ -184,6 +194,11 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     storage,
     agentRegistry,
     sessionRunner,
+  });
+  const workflowEngine = new WorkflowEngine({
+    storage,
+    sessionRunner,
+    agentRegistry,
   });
 
   const app = Fastify({ logger: false });
@@ -1082,6 +1097,179 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  function mapWorkflowErrorStatus(code: WorkflowError['code']): number {
+    switch (code) {
+      case 'WORKFLOW_NOT_FOUND':
+      case 'RUN_NOT_FOUND':
+      case 'STEP_NOT_FOUND':
+        return 404;
+      case 'WORKFLOW_DISABLED':
+      case 'STEP_NOT_AWAITING_APPROVAL':
+        return 409;
+      default:
+        return 400;
+    }
+  }
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/workflows',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return storage.listWorkflowDefinitions(project.id);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/workflows',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateWorkflowDefinitionInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        validateWorkflowGraph(parsed.data.steps, parsed.data.triggers, agentRegistry);
+        const created = await storage.createWorkflowDefinition(project.id, parsed.data);
+        return reply.code(201).send(created);
+      } catch (err) {
+        if (err instanceof WorkflowError) {
+          return reply
+            .code(mapWorkflowErrorStatus(err.code))
+            .send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { workflowId: string } }>(
+    '/v1/workflows/:workflowId',
+    async (request, reply) => {
+      const wf = await storage.getWorkflowDefinition(request.params.workflowId);
+      if (!wf) return reply.code(404).send({ error: 'WORKFLOW_NOT_FOUND' });
+      return wf;
+    },
+  );
+
+  app.patch<{ Params: { workflowId: string } }>(
+    '/v1/workflows/:workflowId',
+    async (request, reply) => {
+      const existing = await storage.getWorkflowDefinition(request.params.workflowId);
+      if (!existing) return reply.code(404).send({ error: 'WORKFLOW_NOT_FOUND' });
+      const parsed = UpdateWorkflowDefinitionInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        validateWorkflowGraph(
+          parsed.data.steps ?? existing.steps,
+          parsed.data.triggers ?? existing.triggers,
+          agentRegistry,
+        );
+        const updated = await storage.updateWorkflowDefinition(existing.id, parsed.data);
+        return updated ?? reply.code(404).send({ error: 'WORKFLOW_NOT_FOUND' });
+      } catch (err) {
+        if (err instanceof WorkflowError) {
+          return reply
+            .code(mapWorkflowErrorStatus(err.code))
+            .send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete<{ Params: { workflowId: string } }>(
+    '/v1/workflows/:workflowId',
+    async (request, reply) => {
+      const deleted = await storage.deleteWorkflowDefinition(request.params.workflowId);
+      if (!deleted) return reply.code(404).send({ error: 'WORKFLOW_NOT_FOUND' });
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { workflowId: string } }>(
+    '/v1/workflows/:workflowId/runs',
+    async (request, reply) => {
+      const parsed = TriggerWorkflowRunInputSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const res = await workflowEngine.triggerRun(request.params.workflowId, parsed.data);
+        return reply.code(res.deduplicated ? 200 : 201).send(res);
+      } catch (err) {
+        if (err instanceof WorkflowError) {
+          return reply
+            .code(mapWorkflowErrorStatus(err.code))
+            .send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string }; Querystring: { workflowId?: string } }>(
+    '/v1/projects/:projectId/workflow-runs',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return storage.listWorkflowRuns(project.id, request.query.workflowId);
+    },
+  );
+
+  app.get<{ Params: { runId: string } }>(
+    '/v1/workflow-runs/:runId',
+    async (request, reply) => {
+      const run = await storage.getWorkflowRun(request.params.runId);
+      if (!run) return reply.code(404).send({ error: 'RUN_NOT_FOUND' });
+      return run;
+    },
+  );
+
+  app.post<{ Params: { runId: string } }>(
+    '/v1/workflow-runs/:runId/cancel',
+    async (request, reply) => {
+      try {
+        return await workflowEngine.cancelRun(request.params.runId);
+      } catch (err) {
+        if (err instanceof WorkflowError) {
+          return reply
+            .code(mapWorkflowErrorStatus(err.code))
+            .send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { runId: string; stepKey: string } }>(
+    '/v1/workflow-runs/:runId/steps/:stepKey/approve',
+    async (request, reply) => {
+      const parsed = ResolveWorkflowApprovalInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        return await workflowEngine.resolveApproval(
+          request.params.runId,
+          request.params.stepKey,
+          parsed.data.decision,
+          parsed.data.note,
+        );
+      } catch (err) {
+        if (err instanceof WorkflowError) {
+          return reply
+            .code(mapWorkflowErrorStatus(err.code))
+            .send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
   app.get('/v1/security/sandbox', async () => {
     return detectOsSandboxCapabilities();
   });
@@ -1493,6 +1681,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     ptyManager,
     sessionRunner,
     orchestrator,
+    workflowEngine,
     recoveredSessions,
     token,
     baseUrl,
@@ -1500,6 +1689,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     ...(options.socketPath !== undefined ? { socketPath: options.socketPath } : {}),
     ...(boundPort !== undefined ? { port: boundPort } : {}),
     async close() {
+      await workflowEngine.close();
       await orchestrator.cancelAll();
       await sessionRunner.emergencyStopAll();
       await ptyManager.close();

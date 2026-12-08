@@ -10,6 +10,7 @@ import type {
   CreateMcpServerInput,
   CreateProjectInput,
   CreateSessionInput,
+  CreateWorkflowDefinitionInput,
   CustomAgent,
   EventEnvelopeV1,
   HandoffBundle,
@@ -36,6 +37,17 @@ import type {
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
   UpdateSkillInput,
+  UpdateWorkflowDefinitionInput,
+  WorkflowArtifact,
+  WorkflowDefinition,
+  WorkflowRun,
+  WorkflowRunStatus,
+  WorkflowStepKind,
+  WorkflowStepRun,
+  WorkflowStepRunStatus,
+  WorkflowStepSpec,
+  WorkflowTrigger,
+  WorkflowTriggerKind,
 } from '@sapcode/contracts';
 import { SCHEMA_VERSION_V1 } from '@sapcode/contracts';
 import { redactSecrets, redactUnknown } from '@sapcode/security';
@@ -242,6 +254,63 @@ export type StorageRpcRequest =
       readonly capabilities?: readonly string[];
     }
   | { readonly id: string; readonly op: 'revokePairedNode'; readonly nodeId: string }
+  | {
+      readonly id: string;
+      readonly op: 'createWorkflowDefinition';
+      readonly projectId: string;
+      readonly input: CreateWorkflowDefinitionInput;
+    }
+  | { readonly id: string; readonly op: 'listWorkflowDefinitions'; readonly projectId?: string }
+  | { readonly id: string; readonly op: 'getWorkflowDefinition'; readonly workflowId: string }
+  | {
+      readonly id: string;
+      readonly op: 'updateWorkflowDefinition';
+      readonly workflowId: string;
+      readonly patch: UpdateWorkflowDefinitionInput;
+    }
+  | { readonly id: string; readonly op: 'deleteWorkflowDefinition'; readonly workflowId: string }
+  | {
+      readonly id: string;
+      readonly op: 'createWorkflowRun';
+      readonly input: {
+        readonly workflowId: string;
+        readonly projectId: string;
+        readonly workflowVersion: number;
+        readonly triggerKind: WorkflowTriggerKind;
+        readonly triggerKey?: string;
+        readonly deduplicationKey?: string;
+        readonly steps: readonly WorkflowStepSpec[];
+      };
+    }
+  | { readonly id: string; readonly op: 'getWorkflowRun'; readonly runId: string }
+  | {
+      readonly id: string;
+      readonly op: 'listWorkflowRuns';
+      readonly projectId: string;
+      readonly workflowId?: string;
+    }
+  | {
+      readonly id: string;
+      readonly op: 'updateWorkflowRunStatus';
+      readonly runId: string;
+      readonly status: WorkflowRunStatus;
+      readonly finishedAt?: string | null;
+    }
+  | {
+      readonly id: string;
+      readonly op: 'updateWorkflowStepRun';
+      readonly stepRunId: string;
+      readonly patch: {
+        readonly status?: WorkflowStepRunStatus;
+        readonly attempt?: number;
+        readonly exitCode?: number | null;
+        readonly output?: string;
+        readonly artifacts?: readonly WorkflowArtifact[];
+        readonly error?: string | null;
+        readonly startedAt?: string | null;
+        readonly finishedAt?: string | null;
+      };
+    }
   | { readonly id: string; readonly op: 'close' };
 
 export type StorageRpcResponse =
@@ -439,6 +508,73 @@ function loadOrchestrationRun(runId: string): OrchestrationRun | null {
     tasks: taskRows.map(mapOrchestrationTask),
     createdAt: String(runRow.created_at),
     updatedAt: String(runRow.updated_at),
+  };
+}
+
+function mapWorkflowDefinition(row: Record<string, unknown>): WorkflowDefinition {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    name: String(row.name),
+    description: String(row.description ?? ''),
+    schemaVersion: '1.0',
+    version: Number(row.version),
+    enabled: Number(row.enabled) === 1,
+    triggers: JSON.parse(String(row.triggers_json)) as WorkflowTrigger[],
+    steps: JSON.parse(String(row.steps_json)) as WorkflowStepSpec[],
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapWorkflowStepRun(row: Record<string, unknown>): WorkflowStepRun {
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    stepKey: String(row.step_key),
+    name: String(row.name),
+    kind: row.kind as WorkflowStepKind,
+    status: row.status as WorkflowStepRunStatus,
+    attempt: Number(row.attempt),
+    maxRetries: Number(row.max_retries),
+    exitCode: row.exit_code === null || row.exit_code === undefined ? null : Number(row.exit_code),
+    output: String(row.output ?? ''),
+    artifacts: JSON.parse(String(row.artifacts_json ?? '[]')) as WorkflowArtifact[],
+    error: row.error === null || row.error === undefined ? null : String(row.error),
+    startedAt: row.started_at === null || row.started_at === undefined ? null : String(row.started_at),
+    finishedAt:
+      row.finished_at === null || row.finished_at === undefined ? null : String(row.finished_at),
+  };
+}
+
+function loadWorkflowRun(runId: string): WorkflowRun | null {
+  const runRow = db
+    .prepare('SELECT * FROM workflow_runs WHERE id = ?')
+    .get(runId) as Record<string, unknown> | undefined;
+  if (!runRow) return null;
+
+  const stepRows = db
+    .prepare('SELECT * FROM workflow_step_runs WHERE run_id = ? ORDER BY rowid ASC')
+    .all(runId) as Record<string, unknown>[];
+
+  return {
+    id: String(runRow.id),
+    workflowId: String(runRow.workflow_id),
+    projectId: String(runRow.project_id),
+    triggerKind: runRow.trigger_kind as WorkflowTriggerKind,
+    triggerKey:
+      runRow.trigger_key === null || runRow.trigger_key === undefined ? null : String(runRow.trigger_key),
+    deduplicationKey:
+      runRow.deduplication_key === null || runRow.deduplication_key === undefined
+        ? null
+        : String(runRow.deduplication_key),
+    status: runRow.status as WorkflowRunStatus,
+    workflowVersion: Number(runRow.workflow_version),
+    steps: stepRows.map(mapWorkflowStepRun),
+    createdAt: String(runRow.created_at),
+    updatedAt: String(runRow.updated_at),
+    finishedAt:
+      runRow.finished_at === null || runRow.finished_at === undefined ? null : String(runRow.finished_at),
   };
 }
 
@@ -1492,6 +1628,257 @@ function handleRequest(req: StorageRpcRequest): unknown {
         .prepare('SELECT * FROM paired_nodes WHERE id = ?')
         .get(req.nodeId) as Record<string, unknown> | undefined;
       return row ? mapPairedNode(row) : null;
+    }
+    case 'createWorkflowDefinition': {
+      const id = `wfl_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const safeName = redactSecrets(req.input.name);
+      const safeDesc = redactSecrets(req.input.description);
+      db.prepare(
+        `INSERT INTO workflow_definitions (
+           id, project_id, name, description, schema_version, version, enabled, triggers_json, steps_json, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, '1.0', 1, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        req.projectId,
+        safeName,
+        safeDesc,
+        req.input.enabled ? 1 : 0,
+        JSON.stringify(req.input.triggers),
+        JSON.stringify(req.input.steps),
+        now,
+        now,
+      );
+      return {
+        id,
+        projectId: req.projectId,
+        name: safeName,
+        description: safeDesc,
+        schemaVersion: '1.0',
+        version: 1,
+        enabled: req.input.enabled,
+        triggers: [...req.input.triggers],
+        steps: [...req.input.steps],
+        createdAt: now,
+        updatedAt: now,
+      } satisfies WorkflowDefinition;
+    }
+    case 'listWorkflowDefinitions': {
+      const rows = (
+        req.projectId !== undefined
+          ? db
+              .prepare(
+                'SELECT * FROM workflow_definitions WHERE project_id = ? ORDER BY updated_at DESC',
+              )
+              .all(req.projectId)
+          : db
+              .prepare('SELECT * FROM workflow_definitions ORDER BY updated_at DESC')
+              .all()
+      ) as Record<string, unknown>[];
+      return rows.map(mapWorkflowDefinition);
+    }
+    case 'getWorkflowDefinition': {
+      const row = db
+        .prepare('SELECT * FROM workflow_definitions WHERE id = ?')
+        .get(req.workflowId) as Record<string, unknown> | undefined;
+      return row ? mapWorkflowDefinition(row) : null;
+    }
+    case 'updateWorkflowDefinition': {
+      const row = db
+        .prepare('SELECT * FROM workflow_definitions WHERE id = ?')
+        .get(req.workflowId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapWorkflowDefinition(row);
+      const nextName =
+        req.patch.name !== undefined ? redactSecrets(req.patch.name) : cur.name;
+      const nextDesc =
+        req.patch.description !== undefined
+          ? redactSecrets(req.patch.description)
+          : cur.description;
+      const nextEnabled = req.patch.enabled ?? cur.enabled;
+      const nextTriggers = req.patch.triggers ?? cur.triggers;
+      const nextSteps = req.patch.steps ?? cur.steps;
+      const nextVersion = cur.version + 1;
+      const now = new Date().toISOString();
+
+      db.prepare(
+        `UPDATE workflow_definitions
+         SET name = ?, description = ?, enabled = ?, triggers_json = ?, steps_json = ?, version = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        nextName,
+        nextDesc,
+        nextEnabled ? 1 : 0,
+        JSON.stringify(nextTriggers),
+        JSON.stringify(nextSteps),
+        nextVersion,
+        now,
+        cur.id,
+      );
+
+      return {
+        ...cur,
+        name: nextName,
+        description: nextDesc,
+        enabled: nextEnabled,
+        triggers: [...nextTriggers],
+        steps: [...nextSteps],
+        version: nextVersion,
+        updatedAt: now,
+      } satisfies WorkflowDefinition;
+    }
+    case 'deleteWorkflowDefinition': {
+      const info = db
+        .prepare('DELETE FROM workflow_definitions WHERE id = ?')
+        .run(req.workflowId);
+      return Number(info.changes) > 0;
+    }
+    case 'createWorkflowRun': {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (req.input.deduplicationKey !== undefined) {
+          const existing = db
+            .prepare(
+              'SELECT id FROM workflow_runs WHERE workflow_id = ? AND deduplication_key = ?',
+            )
+            .get(req.input.workflowId, req.input.deduplicationKey) as
+            | { id: string }
+            | undefined;
+          if (existing) {
+            const run = loadWorkflowRun(existing.id);
+            db.exec('COMMIT');
+            if (run) {
+              return { run, deduplicated: true };
+            }
+          }
+        }
+
+        const runId = `wfr_${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        db.prepare(
+          `INSERT INTO workflow_runs (
+             id, workflow_id, project_id, trigger_kind, trigger_key, deduplication_key, status, workflow_version, created_at, updated_at, finished_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, NULL)`,
+        ).run(
+          runId,
+          req.input.workflowId,
+          req.input.projectId,
+          req.input.triggerKind,
+          req.input.triggerKey ?? null,
+          req.input.deduplicationKey ?? null,
+          req.input.workflowVersion,
+          now,
+          now,
+        );
+
+        const insertStep = db.prepare(
+          `INSERT INTO workflow_step_runs (
+             id, run_id, step_key, name, kind, status, attempt, max_retries, exit_code, output, artifacts_json, error, started_at, finished_at
+           ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, '', '[]', NULL, NULL, NULL)`,
+        );
+        for (const step of req.input.steps) {
+          insertStep.run(
+            `wfs_${crypto.randomUUID()}`,
+            runId,
+            step.stepKey,
+            redactSecrets(step.name),
+            step.kind,
+            step.maxRetries,
+          );
+        }
+
+        db.exec('COMMIT');
+        const created = loadWorkflowRun(runId);
+        if (!created) {
+          throw new Error(`Failed to reload created workflow run ${runId}`);
+        }
+        return { run: created, deduplicated: false };
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+    case 'getWorkflowRun': {
+      return loadWorkflowRun(req.runId);
+    }
+    case 'listWorkflowRuns': {
+      const rows = (
+        req.workflowId !== undefined
+          ? db
+              .prepare(
+                'SELECT id FROM workflow_runs WHERE project_id = ? AND workflow_id = ? ORDER BY created_at DESC LIMIT 100',
+              )
+              .all(req.projectId, req.workflowId)
+          : db
+              .prepare(
+                'SELECT id FROM workflow_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT 100',
+              )
+              .all(req.projectId)
+      ) as Array<{ id: string }>;
+      return rows
+        .map((r) => loadWorkflowRun(String(r.id)))
+        .filter((r): r is WorkflowRun => r !== null);
+    }
+    case 'updateWorkflowRunStatus': {
+      const row = db
+        .prepare('SELECT finished_at FROM workflow_runs WHERE id = ?')
+        .get(req.runId) as { finished_at: string | null } | undefined;
+      if (!row) return null;
+      const now = new Date().toISOString();
+      const nextFinished =
+        req.finishedAt !== undefined ? req.finishedAt : row.finished_at;
+      db.prepare(
+        'UPDATE workflow_runs SET status = ?, updated_at = ?, finished_at = ? WHERE id = ?',
+      ).run(req.status, now, nextFinished, req.runId);
+      return loadWorkflowRun(req.runId);
+    }
+    case 'updateWorkflowStepRun': {
+      const row = db
+        .prepare('SELECT * FROM workflow_step_runs WHERE id = ?')
+        .get(req.stepRunId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const cur = mapWorkflowStepRun(row);
+      const nextStatus = req.patch.status ?? cur.status;
+      const nextAttempt = req.patch.attempt ?? cur.attempt;
+      const nextExitCode =
+        req.patch.exitCode !== undefined ? req.patch.exitCode : cur.exitCode;
+      const nextOutput =
+        req.patch.output !== undefined ? redactSecrets(req.patch.output) : cur.output;
+      const nextArtifacts = req.patch.artifacts ?? cur.artifacts;
+      const nextError =
+        req.patch.error !== undefined
+          ? req.patch.error === null
+            ? null
+            : redactSecrets(req.patch.error)
+          : cur.error;
+      const nextStarted =
+        req.patch.startedAt !== undefined ? req.patch.startedAt : cur.startedAt;
+      const nextFinished =
+        req.patch.finishedAt !== undefined ? req.patch.finishedAt : cur.finishedAt;
+
+      db.prepare(
+        `UPDATE workflow_step_runs
+         SET status = ?, attempt = ?, exit_code = ?, output = ?, artifacts_json = ?, error = ?, started_at = ?, finished_at = ?
+         WHERE id = ?`,
+      ).run(
+        nextStatus,
+        nextAttempt,
+        nextExitCode,
+        nextOutput,
+        JSON.stringify(nextArtifacts),
+        nextError,
+        nextStarted,
+        nextFinished,
+        cur.id,
+      );
+      db.prepare('UPDATE workflow_runs SET updated_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        cur.runId,
+      );
+      const updated = db
+        .prepare('SELECT * FROM workflow_step_runs WHERE id = ?')
+        .get(cur.id) as Record<string, unknown>;
+      return mapWorkflowStepRun(updated);
     }
     case 'close': {
       db.close();

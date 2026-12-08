@@ -238,8 +238,85 @@ try {
   });
   assert.equal(revokedHealthRes.status, 401);
 
+  const createWfRes = await fetch(`${smokeInfo.baseUrl}/v1/projects/${projJson.id}/workflows`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Smoke Quality Gate',
+      triggers: [{ kind: 'manual' }],
+      steps: [
+        {
+          stepKey: 'gate',
+          name: 'Smoke Gate Check',
+          kind: 'quality_gate',
+          command: process.execPath,
+          args: ['-e', 'process.exit(0)'],
+        },
+        {
+          stepKey: 'finish',
+          name: 'Post Gate Step',
+          kind: 'command',
+          dependsOn: ['gate'],
+          condition: 'on_success',
+          command: process.execPath,
+          args: ['-e', 'console.log("smoke-flow-ok")'],
+        },
+      ],
+    }),
+  });
+  assert.equal(createWfRes.status, 201);
+  const wfJson = await createWfRes.json();
+
+  const trigWf1Res = await fetch(`${smokeInfo.baseUrl}/v1/workflows/${wfJson.id}/runs`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ triggerKind: 'manual', deduplicationKey: 'smoke-dedup-1' }),
+  });
+  assert.equal(trigWf1Res.status, 201);
+  const wfRunJson = await trigWf1Res.json();
+  assert.equal(wfRunJson.deduplicated, false);
+
+  const trigWfDupRes = await fetch(`${smokeInfo.baseUrl}/v1/workflows/${wfJson.id}/runs`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${smokeInfo.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ triggerKind: 'manual', deduplicationKey: 'smoke-dedup-1' }),
+  });
+  assert.equal(trigWfDupRes.status, 200);
+  const wfDupJson = await trigWfDupRes.json();
+  assert.equal(wfDupJson.deduplicated, true);
+  assert.equal(wfDupJson.run.id, wfRunJson.run.id);
+
+  let finalWfRun = null;
+  const wfDeadline = Date.now() + 5_000;
+  while (Date.now() < wfDeadline) {
+    const pollRes = await fetch(`${smokeInfo.baseUrl}/v1/workflow-runs/${wfRunJson.run.id}`, {
+      headers: { authorization: `Bearer ${smokeInfo.token}` },
+    });
+    assert.equal(pollRes.status, 200);
+    const candidate = await pollRes.json();
+    if (candidate.status === 'completed' || candidate.status === 'failed') {
+      finalWfRun = candidate;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.ok(finalWfRun, 'Workflow run did not finish within 5s');
+  assert.equal(finalWfRun.status, 'completed');
+  assert.equal(finalWfRun.steps.length, 2);
+  assert.equal(finalWfRun.steps[0].status, 'completed');
+  assert.equal(finalWfRun.steps[1].status, 'completed');
+
   console.log(
-    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}, pairedNode=${pairJson.node.id}`,
+    `DESKTOP SMOKE PASS: corePid=${corePid} survived Electron quit, healthOk=true, projectId=${projJson.id}, agents=${agents.length}, contextEntries=${ctxList.length}, memoryHits=${memHits.length}, customAgents=${customList.length}, sandbox=${sandboxCaps.engine}, pairedNode=${pairJson.node.id}, workflowRun=${wfRunJson.run.id}`,
   );
 } finally {
   if (corePid) {

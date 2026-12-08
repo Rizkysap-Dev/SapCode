@@ -21,6 +21,7 @@ import {
   CreateOrchestrationRunInputSchema,
   CreatePairingTokenInputSchema,
   CreatePtyInputSchema,
+  CreateWorkflowDefinitionInputSchema,
   CustomAgentExportBundleSchema,
   FileEntrySchema,
   HandoffBundleSchema,
@@ -30,7 +31,9 @@ import {
   PairedNodeSchema,
   RecoveredSessionSchema,
   SearchMemoryInputSchema,
+  TriggerWorkflowRunInputSchema,
   VaultCredentialRefSchema,
+  WorkflowRunSchema,
   WriteFileInputSchema,
 } from '../index.js';
 
@@ -285,5 +288,63 @@ describe('@sapcode/contracts', () => {
       revokedAt: null,
     });
     expect(node.status).toBe('active');
+
+    const wfIn = CreateWorkflowDefinitionInputSchema.parse({
+      name: 'CI Gate Flow',
+      steps: [
+        {
+          stepKey: 'test',
+          name: 'Run Unit Tests',
+          kind: 'quality_gate',
+          command: 'node',
+          args: ['-e', 'process.exit(0)'],
+        },
+        {
+          stepKey: 'release',
+          name: 'Release Package',
+          kind: 'manual_approval',
+          dependsOn: ['test'],
+        },
+      ],
+    });
+    expect(wfIn.triggers[0]?.kind).toBe('manual');
+    expect(wfIn.steps[0]?.condition).toBe('on_success');
+    expect(wfIn.steps[0]?.maxRetries).toBe(0);
+
+    const trigIn = TriggerWorkflowRunInputSchema.parse({});
+    expect(trigIn.triggerKind).toBe('manual');
+
+    const wfRun = WorkflowRunSchema.parse({
+      id: 'wfr_1',
+      workflowId: 'wfl_1',
+      projectId: 'prj_1',
+      triggerKind: 'schedule',
+      triggerKey: '15 10 * * *',
+      deduplicationKey: 'sched:wfl_1:2026-12-09T10:15',
+      status: 'running',
+      workflowVersion: 1,
+      steps: [
+        {
+          id: 'wfs_1',
+          runId: 'wfr_1',
+          stepKey: 'test',
+          name: 'Run Unit Tests',
+          kind: 'quality_gate',
+          status: 'completed',
+          attempt: 1,
+          maxRetries: 0,
+          exitCode: 0,
+          output: 'ok',
+          artifacts: [],
+          error: null,
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      finishedAt: null,
+    });
+    expect(wfRun.steps[0]?.status).toBe('completed');
   });
 });

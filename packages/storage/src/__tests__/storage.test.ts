@@ -422,4 +422,70 @@ describe('@sapcode/storage worker & migrations', () => {
       await client.close();
     }
   });
+
+  it('persists versioned workflow definitions, redacts step outputs, and deduplicates runs', async () => {
+    const { dbPath } = makeTempDb('workflows.sqlite');
+    const client = new StorageClient(dbPath);
+
+    try {
+      const p1 = await client.createProject({ name: 'FlowRepo', rootPath: '/tmp/flow-repo' });
+      const wf = await client.createWorkflowDefinition(p1.id, {
+        name: 'Build & Gate',
+        description: 'v1 flow',
+        enabled: true,
+        triggers: [{ kind: 'manual' }],
+        steps: [
+          {
+            stepKey: 'test',
+            name: 'Run Gate',
+            kind: 'quality_gate',
+            dependsOn: [],
+            condition: 'on_success',
+            command: 'node',
+            args: ['-e', 'process.exit(0)'],
+            timeoutMs: 10_000,
+            maxRetries: 1,
+            artifactPaths: [],
+          },
+        ],
+      });
+      expect(wf.version).toBe(1);
+
+      const updated = await client.updateWorkflowDefinition(wf.id, { description: 'v2 flow' });
+      expect(updated?.version).toBe(2);
+
+      const first = await client.createWorkflowRun({
+        workflowId: wf.id,
+        projectId: p1.id,
+        workflowVersion: 2,
+        triggerKind: 'event',
+        triggerKey: 'push',
+        deduplicationKey: 'evt_push_123',
+        steps: wf.steps,
+      });
+      expect(first.deduplicated).toBe(false);
+      expect(first.run.steps).toHaveLength(1);
+
+      const stepId = first.run.steps[0]!.id;
+      const updatedStep = await client.updateWorkflowStepRun(stepId, {
+        status: 'completed',
+        output: 'Bearer sk-secret-token-1234567890abcdef',
+      });
+      expect(updatedStep?.output).toContain('[REDACTED]');
+
+      const dup = await client.createWorkflowRun({
+        workflowId: wf.id,
+        projectId: p1.id,
+        workflowVersion: 2,
+        triggerKind: 'event',
+        triggerKey: 'push',
+        deduplicationKey: 'evt_push_123',
+        steps: wf.steps,
+      });
+      expect(dup.deduplicated).toBe(true);
+      expect(dup.run.id).toBe(first.run.id);
+    } finally {
+      await client.close();
+    }
+  });
 });

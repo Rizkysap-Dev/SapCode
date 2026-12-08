@@ -255,6 +255,62 @@ export const FOUNDATION_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 7,
+    name: '007_workflows',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS workflow_definitions (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        schema_version TEXT NOT NULL DEFAULT '1.0',
+        version INTEGER NOT NULL DEFAULT 1,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        triggers_json TEXT NOT NULL,
+        steps_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_defs_project ON workflow_definitions(project_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS workflow_runs (
+        id TEXT PRIMARY KEY,
+        workflow_id TEXT NOT NULL REFERENCES workflow_definitions(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        trigger_kind TEXT NOT NULL,
+        trigger_key TEXT,
+        deduplication_key TEXT,
+        status TEXT NOT NULL,
+        workflow_version INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_project ON workflow_runs(project_id, created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_dedup
+        ON workflow_runs(workflow_id, deduplication_key)
+        WHERE deduplication_key IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS workflow_step_runs (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        step_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        max_retries INTEGER NOT NULL DEFAULT 0,
+        exit_code INTEGER,
+        output TEXT NOT NULL DEFAULT '',
+        artifacts_json TEXT NOT NULL DEFAULT '[]',
+        error TEXT,
+        started_at TEXT,
+        finished_at TEXT,
+        UNIQUE(run_id, step_key)
+      );
+    `,
+  },
 ];
 
 export function applyMigrations(

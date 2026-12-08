@@ -11,6 +11,7 @@ import type {
   CreateMcpServerInput,
   CreateProjectInput,
   CreateSessionInput,
+  CreateWorkflowDefinitionInput,
   CustomAgent,
   EventEnvelopeV1,
   HandoffBundle,
@@ -34,6 +35,15 @@ import type {
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
   UpdateSkillInput,
+  UpdateWorkflowDefinitionInput,
+  WorkflowArtifact,
+  WorkflowDefinition,
+  WorkflowRun,
+  WorkflowRunStatus,
+  WorkflowStepRun,
+  WorkflowStepRunStatus,
+  WorkflowStepSpec,
+  WorkflowTriggerKind,
 } from '@sapcode/contracts';
 import type { StorageRpcRequest, StorageRpcResponse } from './worker.js';
 
@@ -418,6 +428,91 @@ export class StorageClient {
 
   revokePairedNode(nodeId: string): Promise<PairedNode | null> {
     return this.#call((id) => ({ id, op: 'revokePairedNode', nodeId }));
+  }
+
+  createWorkflowDefinition(
+    projectId: string,
+    input: CreateWorkflowDefinitionInput,
+  ): Promise<WorkflowDefinition> {
+    return this.#call((id) => ({ id, op: 'createWorkflowDefinition', projectId, input }));
+  }
+
+  listWorkflowDefinitions(projectId?: string): Promise<WorkflowDefinition[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listWorkflowDefinitions',
+      ...(projectId !== undefined ? { projectId } : {}),
+    }));
+  }
+
+  getWorkflowDefinition(workflowId: string): Promise<WorkflowDefinition | null> {
+    return this.#call((id) => ({ id, op: 'getWorkflowDefinition', workflowId }));
+  }
+
+  updateWorkflowDefinition(
+    workflowId: string,
+    patch: UpdateWorkflowDefinitionInput,
+  ): Promise<WorkflowDefinition | null> {
+    return this.#call((id) => ({ id, op: 'updateWorkflowDefinition', workflowId, patch }));
+  }
+
+  deleteWorkflowDefinition(workflowId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteWorkflowDefinition', workflowId }));
+  }
+
+  createWorkflowRun(input: {
+    readonly workflowId: string;
+    readonly projectId: string;
+    readonly workflowVersion: number;
+    readonly triggerKind: WorkflowTriggerKind;
+    readonly triggerKey?: string;
+    readonly deduplicationKey?: string;
+    readonly steps: readonly WorkflowStepSpec[];
+  }): Promise<{ readonly run: WorkflowRun; readonly deduplicated: boolean }> {
+    return this.#call((id) => ({ id, op: 'createWorkflowRun', input }));
+  }
+
+  getWorkflowRun(runId: string): Promise<WorkflowRun | null> {
+    return this.#call((id) => ({ id, op: 'getWorkflowRun', runId }));
+  }
+
+  listWorkflowRuns(projectId: string, workflowId?: string): Promise<WorkflowRun[]> {
+    return this.#call((id) => ({
+      id,
+      op: 'listWorkflowRuns',
+      projectId,
+      ...(workflowId !== undefined ? { workflowId } : {}),
+    }));
+  }
+
+  updateWorkflowRunStatus(
+    runId: string,
+    status: WorkflowRunStatus,
+    finishedAt?: string | null,
+  ): Promise<WorkflowRun | null> {
+    return this.#call((id) => ({
+      id,
+      op: 'updateWorkflowRunStatus',
+      runId,
+      status,
+      ...(finishedAt !== undefined ? { finishedAt } : {}),
+    }));
+  }
+
+  updateWorkflowStepRun(
+    stepRunId: string,
+    patch: {
+      readonly status?: WorkflowStepRunStatus;
+      readonly attempt?: number;
+      readonly exitCode?: number | null;
+      readonly output?: string;
+      readonly artifacts?: readonly WorkflowArtifact[];
+      readonly error?: string | null;
+      readonly startedAt?: string | null;
+      readonly finishedAt?: string | null;
+    },
+  ): Promise<WorkflowStepRun | null> {
+    return this.#call((id) => ({ id, op: 'updateWorkflowStepRun', stepRunId, patch }));
   }
 
   async close(): Promise<void> {

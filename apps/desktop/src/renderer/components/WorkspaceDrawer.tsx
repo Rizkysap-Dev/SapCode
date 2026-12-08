@@ -21,6 +21,9 @@ import type {
   Project,
   ReadFileResponse,
   SkillEntry,
+  WorkflowDefinition,
+  WorkflowRun,
+  WorkflowStepSpec,
 } from '@sapcode/contracts';
 import type { CoreApiClient, ExternalIdeKind } from '../api.js';
 import { TerminalPanel } from './TerminalPanel.js';
@@ -63,7 +66,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [memPinned, setMemPinned] = useState(false);
   const [memLocked, setMemLocked] = useState(false);
   const [exportedJson, setExportedJson] = useState<string | null>(null);
-  const [agentsSubView, setAgentsSubView] = useState<'custom' | 'runs'>('custom');
+  const [agentsSubView, setAgentsSubView] = useState<'custom' | 'runs' | 'workflows'>('custom');
   const [customAgents, setCustomAgents] = useState<CustomAgent[]>([]);
   const [caName, setCaName] = useState('');
   const [caRole, setCaRole] = useState('reviewer');
@@ -76,6 +79,32 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
   const [taskAPrompt, setTaskAPrompt] = useState('Inspect workspace structure');
   const [taskBPrompt, setTaskBPrompt] = useState('Review recent diffs');
   const [useWorktrees, setUseWorktrees] = useState(false);
+  const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
+  const [wfName, setWfName] = useState('Quality Gate Flow');
+  const [wfCron, setWfCron] = useState('');
+  const [wfStepsJson, setWfStepsJson] = useState(
+    JSON.stringify(
+      [
+        {
+          stepKey: 'check',
+          name: 'Quality Gate',
+          kind: 'quality_gate',
+          command: 'pnpm',
+          args: ['test'],
+        },
+        {
+          stepKey: 'approve',
+          name: 'Release Approval',
+          kind: 'manual_approval',
+          dependsOn: ['check'],
+          condition: 'on_success',
+        },
+      ],
+      null,
+      2,
+    ),
+  );
   const [extSubView, setExtSubView] = useState<'mcp' | 'skills' | 'nodes'>('mcp');
   const [sandboxCaps, setSandboxCaps] = useState<OsSandboxCapabilities | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
@@ -106,6 +135,8 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
     setMcpServers([]);
     setSkills([]);
     setMcpProbeMap({});
+    setWorkflows([]);
+    setWorkflowRuns([]);
   }, [props.project?.id]);
 
   useEffect(() => {
@@ -148,10 +179,14 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
     void Promise.all([
       api.listCustomAgents(),
       props.project ? api.listOrchestrations(props.project.id) : Promise.resolve([]),
+      props.project ? api.listWorkflows(props.project.id) : Promise.resolve([]),
+      props.project ? api.listWorkflowRuns(props.project.id) : Promise.resolve([]),
     ])
-      .then(([agentDefs, runList]) => {
+      .then(([agentDefs, runList, wfList, wfRunList]) => {
         setCustomAgents(agentDefs);
         setRuns(runList);
+        setWorkflows(wfList);
+        setWorkflowRuns(wfRunList);
       })
       .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)));
   }, [props.api, props.project?.id, activeTab]);
@@ -836,6 +871,13 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
               >
                 Parallel Runs ({runs.length})
               </button>
+              <button
+                type="button"
+                className={`tab-btn btn-xs ${agentsSubView === 'workflows' ? 'active' : ''}`}
+                onClick={() => setAgentsSubView('workflows')}
+              >
+                Workflows ({workflows.length})
+              </button>
             </div>
             {agentsSubView === 'custom' ? (
               <button
@@ -854,7 +896,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
               >
                 Export JSON
               </button>
-            ) : (
+            ) : agentsSubView === 'runs' ? (
               <button
                 type="button"
                 className="btn-secondary btn-xs"
@@ -862,6 +904,28 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                 onClick={() => {
                   if (!props.api || !props.project) return;
                   void props.api.listOrchestrations(props.project.id).then(setRuns);
+                }}
+              >
+                Refresh
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!props.api || !props.project}
+                onClick={() => {
+                  if (!props.api || !props.project) return;
+                  void Promise.all([
+                    props.api.listWorkflows(props.project.id),
+                    props.api.listWorkflowRuns(props.project.id),
+                  ])
+                    .then(([wfList, wfRunList]) => {
+                      setWorkflows(wfList);
+                      setWorkflowRuns(wfRunList);
+                    })
+                    .catch((err: unknown) =>
+                      props.onError(err instanceof Error ? err.message : String(err)),
+                    );
                 }}
               >
                 Refresh
@@ -1029,7 +1093,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                 )}
               </div>
             </>
-          ) : (
+          ) : agentsSubView === 'runs' ? (
             <>
               <form
                 className="context-form"
@@ -1145,6 +1209,216 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
                     </div>
                   ))
                 )}
+              </div>
+            </>
+          ) : (
+            <>
+              <form
+                className="context-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!props.api || !props.project || !wfName.trim()) return;
+                  try {
+                    const parsedSteps = JSON.parse(wfStepsJson) as WorkflowStepSpec[];
+                    const cronVal = wfCron.trim();
+                    const triggers =
+                      cronVal.length > 0
+                        ? [
+                            { kind: 'manual' as const },
+                            { kind: 'schedule' as const, cron: cronVal },
+                          ]
+                        : [{ kind: 'manual' as const }];
+                    void props.api
+                      .createWorkflow(props.project.id, {
+                        name: wfName.trim(),
+                        description: '',
+                        enabled: true,
+                        triggers,
+                        steps: parsedSteps,
+                      })
+                      .then((created) => {
+                        setWorkflows((prev) => [created, ...prev]);
+                        setWfCron('');
+                      })
+                      .catch((err: unknown) =>
+                        props.onError(err instanceof Error ? err.message : String(err)),
+                      );
+                  } catch (err) {
+                    props.onError(
+                      err instanceof Error ? `Invalid workflow steps JSON: ${err.message}` : 'Invalid JSON',
+                    );
+                  }
+                }}
+              >
+                <div className="header-actions">
+                  <input
+                    aria-label="Workflow name"
+                    placeholder="Workflow Name"
+                    value={wfName}
+                    onChange={(e) => setWfName(e.target.value)}
+                    style={{ width: '150px' }}
+                  />
+                  <input
+                    aria-label="Cron schedule"
+                    placeholder="Optional cron (e.g. 0 9 * * *)"
+                    value={wfCron}
+                    onChange={(e) => setWfCron(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary btn-xs"
+                    disabled={!props.api || !props.project}
+                  >
+                    Create Workflow
+                  </button>
+                </div>
+                <textarea
+                  aria-label="Workflow steps JSON"
+                  rows={5}
+                  value={wfStepsJson}
+                  onChange={(e) => setWfStepsJson(e.target.value)}
+                />
+              </form>
+
+              <div className="context-list">
+                {workflows.length === 0 ? (
+                  <div className="empty-state">No deterministic workflows defined yet.</div>
+                ) : (
+                  workflows.map((wf) => (
+                    <div key={wf.id} className="context-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className="status-pill">v{wf.version}</span>
+                          <strong>{wf.name}</strong>
+                          <span className="item-sub">({wf.steps.length} steps)</span>
+                        </div>
+                        <div className="header-actions">
+                          <button
+                            type="button"
+                            className="btn-primary btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .triggerWorkflowRun(wf.id, { triggerKind: 'manual' })
+                                .then((res) =>
+                                  setWorkflowRuns((prev) => [
+                                    res.run,
+                                    ...prev.filter((r) => r.id !== res.run.id),
+                                  ]),
+                                )
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Run Now
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-danger btn-xs"
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .deleteWorkflow(wf.id)
+                                .then(() =>
+                                  setWorkflows((prev) => prev.filter((item) => item.id !== wf.id)),
+                                )
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                      <div className="item-sub">
+                        Triggers:{' '}
+                        {wf.triggers.map((t) => (t.cron ? `${t.kind}(${t.cron})` : t.kind)).join(', ')}
+                      </div>
+                    </div>
+                  ))
+                )}
+
+                {workflowRuns.map((wfr) => (
+                  <div key={wfr.id} className="context-card">
+                    <div className="item-row">
+                      <div className="header-actions">
+                        <span className={`status-pill status-${wfr.status}`}>{wfr.status}</span>
+                        <strong>{wfr.id.slice(0, 12)}</strong>
+                        <span className="item-sub">
+                          trigger:{wfr.triggerKind} · v{wfr.workflowVersion}
+                        </span>
+                      </div>
+                      {wfr.status === 'queued' ||
+                      wfr.status === 'running' ||
+                      wfr.status === 'awaiting_approval' ? (
+                        <button
+                          type="button"
+                          className="btn-danger btn-xs"
+                          onClick={() => {
+                            if (!props.api) return;
+                            void props.api
+                              .cancelWorkflowRun(wfr.id)
+                              .then((updated) =>
+                                setWorkflowRuns((prev) =>
+                                  prev.map((item) => (item.id === updated.id ? updated : item)),
+                                ),
+                              );
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      ) : null}
+                    </div>
+                    {wfr.steps.map((st) => (
+                      <div key={st.id} className="item-row" style={{ marginTop: '4px' }}>
+                        <span className="item-sub">
+                          [{st.status}] {st.stepKey} ({st.kind}) · attempt {st.attempt}
+                          {st.exitCode !== null ? ` · exit=${st.exitCode}` : ''}
+                          {st.artifacts.length > 0 ? ` · artifacts=${st.artifacts.length}` : ''}
+                        </span>
+                        {st.status === 'awaiting_approval' ? (
+                          <div className="header-actions">
+                            <button
+                              type="button"
+                              className="btn-primary btn-xs"
+                              onClick={() => {
+                                if (!props.api) return;
+                                void props.api
+                                  .resolveWorkflowApproval(wfr.id, st.stepKey, 'approve')
+                                  .then((updated) =>
+                                    setWorkflowRuns((prev) =>
+                                      prev.map((item) => (item.id === updated.id ? updated : item)),
+                                    ),
+                                  );
+                              }}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger btn-xs"
+                              onClick={() => {
+                                if (!props.api) return;
+                                void props.api
+                                  .resolveWorkflowApproval(wfr.id, st.stepKey, 'reject', 'Rejected from UI')
+                                  .then((updated) =>
+                                    setWorkflowRuns((prev) =>
+                                      prev.map((item) => (item.id === updated.id ? updated : item)),
+                                    ),
+                                  );
+                              }}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ))}
               </div>
             </>
           )}

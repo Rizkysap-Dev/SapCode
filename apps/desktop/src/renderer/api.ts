@@ -8,6 +8,7 @@ import type {
   CreateOrchestrationRunInput,
   CreatePtyInput,
   CreateSessionInput,
+  CreateWorkflowDefinitionInput,
   CustomAgent,
   CustomAgentExportBundle,
   EventEnvelopeV1,
@@ -33,11 +34,15 @@ import type {
   ReadFileResponse,
   Session,
   SkillEntry,
+  TriggerWorkflowRunInput,
+  TriggerWorkflowRunResponse,
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
   UpdateSkillInput,
+  WorkflowDefinition,
+  WorkflowRun,
   WorktreeInfo,
 } from '@sapcode/contracts';
 
@@ -513,6 +518,73 @@ export class CoreApiClient {
     return this.#request<PairedNode>(
       'POST',
       `/v1/nodes/${encodeURIComponent(nodeId)}/revoke`,
+    );
+  }
+
+  async listWorkflows(projectId: string): Promise<WorkflowDefinition[]> {
+    return this.#request<WorkflowDefinition[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/workflows`,
+    );
+  }
+
+  async createWorkflow(
+    projectId: string,
+    input: CreateWorkflowDefinitionInput,
+  ): Promise<WorkflowDefinition> {
+    return this.#request<WorkflowDefinition>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/workflows`,
+      input,
+    );
+  }
+
+  async deleteWorkflow(workflowId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'DELETE',
+      `/v1/workflows/${encodeURIComponent(workflowId)}`,
+    );
+  }
+
+  async listWorkflowRuns(projectId: string, workflowId?: string): Promise<WorkflowRun[]> {
+    const query = workflowId ? `?workflowId=${encodeURIComponent(workflowId)}` : '';
+    return this.#request<WorkflowRun[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/workflow-runs${query}`,
+    );
+  }
+
+  async triggerWorkflowRun(
+    workflowId: string,
+    input: Partial<TriggerWorkflowRunInput> = {},
+  ): Promise<TriggerWorkflowRunResponse> {
+    return this.#request<TriggerWorkflowRunResponse>(
+      'POST',
+      `/v1/workflows/${encodeURIComponent(workflowId)}/runs`,
+      input,
+    );
+  }
+
+  async cancelWorkflowRun(runId: string): Promise<WorkflowRun> {
+    return this.#request<WorkflowRun>(
+      'POST',
+      `/v1/workflow-runs/${encodeURIComponent(runId)}/cancel`,
+    );
+  }
+
+  async resolveWorkflowApproval(
+    runId: string,
+    stepKey: string,
+    decision: 'approve' | 'reject',
+    note?: string,
+  ): Promise<WorkflowRun> {
+    return this.#request<WorkflowRun>(
+      'POST',
+      `/v1/workflow-runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepKey)}/approve`,
+      {
+        decision,
+        ...(note !== undefined ? { note } : {}),
+      },
     );
   }
 
