@@ -135,6 +135,7 @@ export function MultiTabTerminalDock(props: MultiTabTerminalDockProps): React.Re
             api={props.api}
             ptyId={props.activeTabId}
             projectId={props.projectId}
+            embedded
             onPtyCreated={props.onTabCreated}
             onPtyClosed={() => {
               if (props.activeTabId) props.onTabClosed(props.activeTabId);

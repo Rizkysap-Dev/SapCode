@@ -18,12 +18,12 @@ interface WorkflowCanvasViewProps {
   readonly onError: (msg: string) => void;
 }
 
-const NODE_W = 220;
-const NODE_H = 86;
-const COL_GAP = 84;
-const ROW_GAP = 32;
-const CANVAS_PAD_X = 40;
-const CANVAS_PAD_Y = 44;
+const NODE_W = 186;
+const NODE_H = 82;
+const COL_GAP = 36;
+const ROW_GAP = 26;
+const CANVAS_PAD_X = 20;
+const CANVAS_PAD_Y = 34;
 
 const TEMPLATE_CI_GATE: readonly WorkflowStepSpec[] = [
   {
@@ -284,11 +284,11 @@ export function WorkflowCanvasView(props: WorkflowCanvasViewProps): React.ReactE
   }, [steps, basePositions, dragOffsets]);
 
   const canvasBounds = useMemo(() => {
-    let maxX = 820;
-    let maxY = 460;
+    let maxX = 640;
+    let maxY = 400;
     for (const pos of Object.values(nodePositions)) {
-      maxX = Math.max(maxX, pos.x + NODE_W + 80);
-      maxY = Math.max(maxY, pos.y + NODE_H + 100);
+      maxX = Math.max(maxX, pos.x + NODE_W + 24);
+      maxY = Math.max(maxY, pos.y + NODE_H + 80);
     }
     return { width: maxX, height: maxY };
   }, [nodePositions]);

@@ -8,6 +8,7 @@ import {
   IconChevronRight,
   IconFileCode,
   IconFolder,
+  IconPanelLeft,
   IconRefresh,
   IconX,
 } from './Icons.js';
@@ -35,6 +36,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set(['.']));
   const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
+  const [treeOpen, setTreeOpen] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -250,7 +252,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
 
   return (
     <div
-      className="explorer-editor-split"
+      className={`explorer-editor-split ${treeOpen ? '' : 'tree-collapsed'}`}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
@@ -258,30 +260,41 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
         }
       }}
     >
-      <div className="recursive-tree">
-        <div className="tree-toolbar">
-          <span className="section-label">FILES</span>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Refresh workspace tree"
-            aria-label="Refresh file tree"
-            onClick={() => void loadDir('.')}
-          >
-            <IconRefresh size={12} />
-          </button>
+      {treeOpen ? (
+        <div className="recursive-tree">
+          <div className="tree-toolbar">
+            <span className="section-label">FILES</span>
+            <button
+              type="button"
+              className="icon-btn"
+              title="Refresh workspace tree"
+              aria-label="Refresh file tree"
+              onClick={() => void loadDir('.')}
+            >
+              <IconRefresh size={12} />
+            </button>
+          </div>
+          <div className="tree-scroll">
+            {props.project ? (
+              renderTreeRows('.', 0)
+            ) : (
+              <div className="tree-empty">Select a workspace</div>
+            )}
+          </div>
         </div>
-        <div className="tree-scroll">
-          {props.project ? (
-            renderTreeRows('.', 0)
-          ) : (
-            <div className="tree-empty">Select a workspace</div>
-          )}
-        </div>
-      </div>
+      ) : null}
 
       <div className="editor-pane">
         <div className="underline-tabs-bar" role="tablist" aria-label="Open files">
+          <button
+            type="button"
+            className={`icon-btn ${treeOpen ? 'active' : ''}`}
+            title={treeOpen ? 'Collapse file tree' : 'Expand file tree'}
+            aria-label={treeOpen ? 'Collapse file tree' : 'Expand file tree'}
+            onClick={() => setTreeOpen((prev) => !prev)}
+          >
+            <IconPanelLeft size={12} />
+          </button>
           <div className="underline-tabs-scroll">
             {tabs.length === 0 ? (
               <span className="underline-tab-empty">No open files · Press ⌘P</span>

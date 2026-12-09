@@ -10,6 +10,8 @@ interface TerminalPanelProps {
   readonly projectId: string;
   readonly onPtyCreated: (ptyId: string) => void;
   readonly onPtyClosed: () => void;
+  readonly embedded?: boolean;
+  readonly theme?: 'dark' | 'light';
 }
 
 export function TerminalPanel(props: TerminalPanelProps): React.ReactElement {
@@ -27,8 +29,11 @@ export function TerminalPanel(props: TerminalPanelProps): React.ReactElement {
     const term = new Terminal({
       convertEol: true,
       fontSize: 12,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      theme: { background: '#0b0e14', foreground: '#e2e8f0' },
+      fontFamily: "'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace",
+      theme:
+        props.theme === 'light'
+          ? { background: '#fafafa', foreground: '#09090b', cursor: '#1d4ed8' }
+          : { background: '#09090b', foreground: '#f4f4f5', cursor: '#3b82f6' },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -101,46 +106,48 @@ export function TerminalPanel(props: TerminalPanelProps): React.ReactElement {
       ws?.close();
       term.dispose();
     };
-  }, [props.api, props.ptyId]);
+  }, [props.api, props.ptyId, props.theme]);
 
   return (
-    <div className="terminal-panel">
-      <div className="terminal-toolbar">
-        <span className="item-sub">
-          PTY: {props.ptyId ?? 'none'} ({status})
-        </span>
-        <div className="header-actions">
-          <button
-            type="button"
-            className="btn-secondary btn-xs"
-            disabled={!props.api}
-            onClick={() => {
-              if (!props.api) return;
-              void props.api
-                .spawnPty({
-                  ...(props.projectId ? { projectId: props.projectId } : {}),
-                  cols: 90,
-                  rows: 24,
-                })
-                .then((pty) => props.onPtyCreated(pty.ptyId));
-            }}
-          >
-            New Shell
-          </button>
-          {props.ptyId && props.api ? (
+    <div className={`terminal-panel ${props.embedded ? 'embedded' : ''}`}>
+      {!props.embedded ? (
+        <div className="terminal-toolbar">
+          <span className="item-sub">
+            PTY: {props.ptyId ?? 'none'} ({status})
+          </span>
+          <div className="header-actions">
             <button
               type="button"
-              className="btn-danger btn-xs"
+              className="btn-secondary btn-xs"
+              disabled={!props.api}
               onClick={() => {
-                if (!props.api || !props.ptyId) return;
-                void props.api.killPty(props.ptyId).then(() => props.onPtyClosed());
+                if (!props.api) return;
+                void props.api
+                  .spawnPty({
+                    ...(props.projectId ? { projectId: props.projectId } : {}),
+                    cols: 90,
+                    rows: 24,
+                  })
+                  .then((pty) => props.onPtyCreated(pty.ptyId));
               }}
             >
-              Kill Shell
+              New Shell
             </button>
-          ) : null}
+            {props.ptyId && props.api ? (
+              <button
+                type="button"
+                className="btn-danger btn-xs"
+                onClick={() => {
+                  if (!props.api || !props.ptyId) return;
+                  void props.api.killPty(props.ptyId).then(() => props.onPtyClosed());
+                }}
+              >
+                Kill Shell
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
       <div ref={containerRef} className="xterm-host" />
     </div>
   );

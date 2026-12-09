@@ -17,8 +17,8 @@ import {
   IconGitBranch,
   IconGitCompare,
   IconGlobe,
-  IconPanelBottom,
   IconPanelLeft,
+  IconSearch,
   IconTerminal,
 } from './components/Icons.js';
 import { MultiTabTerminalDock, type PtyTabEntry } from './components/MultiTabTerminalDock.js';
@@ -41,7 +41,7 @@ export function App(): React.ReactElement {
 
   const [section, setSection] = useState<StudioSection>('workspace');
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'git' | 'files' | 'preview'>('git');
   const [externalOpenReq, setExternalOpenReq] = useState<{
     readonly path: string;
@@ -649,10 +649,12 @@ export function App(): React.ReactElement {
                   </button>
                 ) : null}
                 <IconGitBranch size={13} className="brand-ico" />
-                <span className="sheet-crumb">
-                  {activeProject ? `${activeProject.name} /` : 'sapcode /'}
-                </span>
-                <span className="sheet-title">{sectionLabelMap[section]}</span>
+                <div className="sheet-crumb-group">
+                  <span className="sheet-crumb">
+                    {activeProject ? `${activeProject.name} /` : 'sapcode /'}
+                  </span>
+                  <span className="sheet-title">{sectionLabelMap[section]}</span>
+                </div>
                 {activeProject ? (
                   <span className="sheet-branch-mono">{currentBranch}</span>
                 ) : null}
@@ -733,12 +735,13 @@ export function App(): React.ReactElement {
 
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="btn-ghost btn-xs sheet-quick-open-btn"
                   title="Quick Open File (⌘P)"
                   aria-label="Quick open file"
                   onClick={openQuickFileModal}
                 >
-                  <IconPanelBottom size={13} />
+                  <IconSearch size={12} />
+                  <kbd className="quiet-kbd">⌘P</kbd>
                 </button>
 
                 <span

@@ -168,7 +168,7 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
           >
             <span className="zen-card-left">
               <IconPlus size={15} />
-              <span>
+              <span className="zen-card-copy">
                 <span className="zen-card-title">Open Local Repository</span>
                 <span className="zen-card-sub">Browse folder or register workspace</span>
               </span>
@@ -184,7 +184,7 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
             >
               <span className="zen-card-left">
                 <IconCpu size={15} />
-                <span>
+                <span className="zen-card-copy">
                   <span className="zen-card-title">New {effectiveRuntime} Thread</span>
                   <span className="zen-card-sub">{props.project.rootPath}</span>
                 </span>
@@ -199,7 +199,7 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
             >
               <span className="zen-card-left">
                 <IconFolder size={15} />
-                <span>
+                <span className="zen-card-copy">
                   <span className="zen-card-title">{props.projects[0].name}</span>
                   <span className="zen-card-sub">{props.projects[0].rootPath}</span>
                 </span>
@@ -214,7 +214,7 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
             >
               <span className="zen-card-left">
                 <IconBlocks size={15} />
-                <span>
+                <span className="zen-card-copy">
                   <span className="zen-card-title">Configure MCP &amp; Adapters</span>
                   <span className="zen-card-sub">Connect local tools &amp; official CLIs</span>
                 </span>

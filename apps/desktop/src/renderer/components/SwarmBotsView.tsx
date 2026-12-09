@@ -416,12 +416,12 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                           <input
                             aria-label={`Depends on ${idx + 1}`}
                             className="mono"
-                            placeholder="dependsOn (comma-sep)"
+                            placeholder="dependsOn (e.g. a, b)"
                             value={t.dependsOnText}
                             onChange={(e) =>
                               updateDraftTask(idx, { dependsOnText: e.target.value })
                             }
-                            style={{ width: '160px' }}
+                            style={{ flex: 1, minWidth: '150px' }}
                           />
                         </div>
                       </div>
