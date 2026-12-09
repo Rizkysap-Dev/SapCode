@@ -286,16 +286,15 @@ export function SapCodeMark({ size = 16, className }: IconProps): React.ReactEle
     <svg
       width={size}
       height={size}
-      viewBox="0 0 28 28"
+      viewBox="0 0 32 32"
       fill="none"
       aria-hidden="true"
       {...(className !== undefined ? { className } : {})}
     >
-      <path
-        d="M 4 8 L 9 3 L 24 3 L 20 8 L 9 8 L 9 11.5 L 19 11.5 L 24 16.5 L 24 20 L 19 25 L 4 25 L 8 20 L 19 20 L 19 16.5 L 9 16.5 L 4 11.5 Z"
-        fill="currentColor"
-      />
-      <rect x="20.5" y="3" width="3.5" height="3.5" fill="var(--brand)" />
+      <rect x="5" y="6.75" width="13" height="7" rx="3.5" fill="currentColor" />
+      <circle cx="23.5" cy="10.25" r="3.5" fill="var(--brand)" />
+      <circle cx="8.5" cy="21.75" r="2.5" stroke="currentColor" strokeWidth="2" />
+      <rect x="14" y="18.25" width="13" height="7" rx="3.5" fill="currentColor" />
     </svg>
   );
 }
