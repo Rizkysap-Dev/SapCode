@@ -1,0 +1,569 @@
+import React, { useEffect, useState } from 'react';
+import type {
+  DiagnosticsBundle,
+  OsSandboxCapabilities,
+  PairedNode,
+  PairingTokenResponse,
+  Project,
+  TelemetryPreferences,
+} from '@sapcode/contracts';
+import type { CoreApiClient, ExternalIdeKind } from '../api.js';
+import {
+  IconActivity,
+  IconCopy,
+  IconExternalLink,
+  IconMoon,
+  IconRefresh,
+  IconServer,
+  IconShield,
+  IconSliders,
+  IconStop,
+  IconSun,
+} from './Icons.js';
+
+interface SystemSettingsViewProps {
+  readonly api: CoreApiClient | null;
+  readonly project: Project | null;
+  readonly theme: 'dark' | 'light';
+  readonly onToggleTheme: () => void;
+  readonly onEmergencyStop: () => void;
+  readonly onError: (msg: string) => void;
+}
+
+type SettingsCategory = 'general' | 'sandbox' | 'nodes' | 'telemetry' | 'diagnostics';
+
+const KEYBOARD_SHORTCUTS: ReadonlyArray<{ readonly keys: string; readonly label: string }> = [
+  { keys: '⌘K', label: 'Open 2-Pane Spotlight Command Palette' },
+  { keys: '⌘P', label: 'Quick Open Workspace File in CodeMirror 6' },
+  { keys: '⌘N', label: 'Create New Agent Thread' },
+  { keys: '⌘B', label: 'Collapse or Expand Left Sidebar' },
+  { keys: '⌘\\', label: 'Toggle Right Workbench Drawer' },
+  { keys: 'Ctrl+`', label: 'Toggle Bottom Multi-Tab Rust PTY Dock' },
+];
+
+export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactElement {
+  const [category, setCategory] = useState<SettingsCategory>('general');
+  const [selectedIde, setSelectedIde] = useState<ExternalIdeKind>('code');
+
+  const [sandboxCaps, setSandboxCaps] = useState<OsSandboxCapabilities | null>(null);
+  const [nodes, setNodes] = useState<PairedNode[]>([]);
+  const [pairingLabel, setPairingLabel] = useState('');
+  const [pairingToken, setPairingToken] = useState<PairingTokenResponse | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryPreferences | null>(null);
+  const [diagBundle, setDiagBundle] = useState<DiagnosticsBundle | null>(null);
+  const [showRawDiag, setShowRawDiag] = useState(false);
+
+  async function refreshSettingsData(): Promise<void> {
+    if (!props.api) return;
+    try {
+      const [caps, nodeList, tel] = await Promise.all([
+        props.api.getSandboxCapabilities(),
+        props.api.listPairedNodes(),
+        props.api.getTelemetryPreferences(),
+      ]);
+      setSandboxCaps(caps);
+      setNodes(nodeList);
+      setTelemetry(tel);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  useEffect(() => {
+    void refreshSettingsData();
+  }, [props.api]);
+
+  return (
+    <div className="settings-shell">
+      <nav className="settings-nav" aria-label="Settings categories">
+        <div className="settings-nav-hdr">
+          <span className="section-label">SETTINGS</span>
+        </div>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'general' ? 'active' : ''}`}
+          onClick={() => setCategory('general')}
+        >
+          <IconSliders size={13} />
+          <span>General</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'sandbox' ? 'active' : ''}`}
+          onClick={() => setCategory('sandbox')}
+        >
+          <IconShield size={13} />
+          <span>Sandbox &amp; Safety</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'nodes' ? 'active' : ''}`}
+          onClick={() => setCategory('nodes')}
+        >
+          <IconServer size={13} />
+          <span>Remote Nodes ({nodes.filter((n) => n.status === 'active').length})</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'telemetry' ? 'active' : ''}`}
+          onClick={() => setCategory('telemetry')}
+        >
+          <IconActivity size={13} />
+          <span>Privacy &amp; Telemetry</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'diagnostics' ? 'active' : ''}`}
+          onClick={() => setCategory('diagnostics')}
+        >
+          <IconRefresh size={13} />
+          <span>Diagnostics</span>
+        </button>
+      </nav>
+
+      <div className="settings-content">
+        {category === 'general' ? (
+          <div className="studio-stack-list">
+            <div className="studio-card">
+              <div className="item-row">
+                <strong>Surface Appearance</strong>
+                <span className="item-sub mono">Solid Matte Obsidian × Porcelain</span>
+              </div>
+              <div className="theme-card-grid">
+                <button
+                  type="button"
+                  className={`theme-card ${props.theme === 'dark' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (props.theme !== 'dark') props.onToggleTheme();
+                  }}
+                >
+                  <div className="theme-swatch theme-swatch-dark" />
+                  <div className="header-actions">
+                    <IconMoon size={12} />
+                    <strong>Dark Obsidian</strong>
+                  </div>
+                  <span className="item-sub mono">#09090B · #3B82F6</span>
+                </button>
+                <button
+                  type="button"
+                  className={`theme-card ${props.theme === 'light' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (props.theme !== 'light') props.onToggleTheme();
+                  }}
+                >
+                  <div className="theme-swatch theme-swatch-light" />
+                  <div className="header-actions">
+                    <IconSun size={12} />
+                    <strong>Light Porcelain</strong>
+                  </div>
+                  <span className="item-sub mono">#FAFAFA · #1D4ED8</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="studio-card">
+              <div className="item-row">
+                <div>
+                  <strong>External Editor Integration</strong>
+                  <div className="item-sub">
+                    Launch your active repository directly in VS Code, Cursor, Zed, or OS Finder.
+                  </div>
+                </div>
+                <div className="header-actions">
+                  <select
+                    aria-label="External IDE"
+                    value={selectedIde}
+                    onChange={(e) => setSelectedIde(e.target.value as ExternalIdeKind)}
+                  >
+                    <option value="code">VS Code</option>
+                    <option value="cursor">Cursor</option>
+                    <option value="zed">Zed</option>
+                    <option value="default">OS Default</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-cta btn-xs"
+                    disabled={!props.project || !window.sapcodeDesktop?.openExternalIde}
+                    onClick={() => {
+                      if (!props.project || !window.sapcodeDesktop?.openExternalIde) return;
+                      void window.sapcodeDesktop
+                        .openExternalIde({ targetPath: props.project.rootPath, ide: selectedIde })
+                        .then((res) => {
+                          if (!res.ok && res.error) {
+                            props.onError(`External IDE launch failed: ${res.error}`);
+                          }
+                        });
+                    }}
+                  >
+                    <IconExternalLink size={11} />
+                    Open Repository in IDE
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="studio-card">
+              <strong>Keyboard Shortcuts</strong>
+              <table className="kbd-table">
+                <tbody>
+                  {KEYBOARD_SHORTCUTS.map((sc) => (
+                    <tr key={sc.keys}>
+                      <td>
+                        <kbd className="quiet-kbd">{sc.keys}</kbd>
+                      </td>
+                      <td>{sc.label}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : category === 'sandbox' ? (
+          <div className="studio-stack-list">
+            <div className="studio-card">
+              <div className="item-row">
+                <div className="header-actions">
+                  <span
+                    className={`status-pill ${sandboxCaps?.supported ? 'status-running' : 'status-awaiting_approval'}`}
+                  >
+                    {sandboxCaps?.supported ? 'ACTIVE' : 'FALLBACK'}
+                  </span>
+                  <strong>OS Sandbox Capabilities</strong>
+                </div>
+                <span className="mono muted">{sandboxCaps?.engine ?? 'probing...'}</span>
+              </div>
+              <div className="item-sub mono">
+                platform: {sandboxCaps?.platform ?? 'detecting...'}
+              </div>
+              <div className="event-body">
+                {sandboxCaps?.diagnostic ?? 'Probing OS isolation capabilities...'}
+              </div>
+            </div>
+
+            <div className="studio-card">
+              <div className="item-row">
+                <strong>Credential Hygiene (Vault-Only References)</strong>
+                <span className="status-pill status-running">zero plaintext</span>
+              </div>
+              <div className="event-body">
+                API credentials and MCP environment variables use <code className="md-inline-code">vault:&lt;key&gt;</code> references resolved at runtime via the OS keychain vault. Raw secrets are redacted before SQLite audit logs or diagnostic exports.
+              </div>
+            </div>
+
+            <div className="studio-card">
+              <div className="item-row">
+                <div>
+                  <strong>Emergency Stop</strong>
+                  <div className="item-sub">
+                    Immediately cancels all active agent turns, running workflows, and open Rust PTYs.
+                  </div>
+                </div>
+                <button type="button" className="btn-danger btn-xs" onClick={props.onEmergencyStop}>
+                  <IconStop size={11} />
+                  Emergency Stop All
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : category === 'nodes' ? (
+          <div className="studio-stack-list">
+            <div className="studio-card">
+              <div className="item-row">
+                <strong>Pair Remote Worker or Companion Node</strong>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Refresh paired nodes"
+                  onClick={() => void refreshSettingsData()}
+                >
+                  <IconRefresh size={12} />
+                </button>
+              </div>
+              <div className="swarm-config-row">
+                <input
+                  aria-label="Pairing label"
+                  placeholder="Optional device label (e.g. Build Box)"
+                  value={pairingLabel}
+                  onChange={(e) => setPairingLabel(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn-cta btn-xs"
+                  disabled={!props.api}
+                  onClick={() => {
+                    if (!props.api) return;
+                    const label = pairingLabel.trim();
+                    void props.api
+                      .createPairingToken(300, label.length > 0 ? label : undefined)
+                      .then((issued) => {
+                        setPairingToken(issued);
+                        setPairingLabel('');
+                      })
+                      .catch((err: unknown) =>
+                        props.onError(err instanceof Error ? err.message : String(err)),
+                      );
+                  }}
+                >
+                  Generate Pairing Code
+                </button>
+              </div>
+              {pairingToken ? (
+                <div className="studio-card" style={{ background: 'var(--bg-canvas)' }}>
+                  <div className="item-row">
+                    <span className="item-sub">Single-use pairing token (expires {pairingToken.expiresAt}):</span>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => void navigator.clipboard?.writeText(pairingToken.pairingToken)}
+                    >
+                      <IconCopy size={11} />
+                      Copy
+                    </button>
+                  </div>
+                  <code className="mono">{pairingToken.pairingToken}</code>
+                </div>
+              ) : null}
+            </div>
+
+            {nodes.length === 0 ? (
+              <div className="empty-state">No remote companion or worker nodes paired yet.</div>
+            ) : (
+              nodes.map((node) => (
+                <div key={node.id} className="studio-card">
+                  <div className="item-row">
+                    <div className="header-actions">
+                      <span
+                        className={`status-pill ${
+                          node.status === 'active' ? 'status-running' : 'status-failed'
+                        }`}
+                      >
+                        {node.status}
+                      </span>
+                      <strong>{node.name}</strong>
+                      <span className="status-pill">{node.role}</span>
+                    </div>
+                    {node.status === 'active' ? (
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        disabled={!props.api}
+                        onClick={() => {
+                          if (!props.api) return;
+                          void props.api
+                            .revokePairedNode(node.id)
+                            .then((revoked) =>
+                              setNodes((prev) =>
+                                prev.map((item) => (item.id === revoked.id ? revoked : item)),
+                              ),
+                            )
+                            .catch((err: unknown) =>
+                              props.onError(err instanceof Error ? err.message : String(err)),
+                            );
+                        }}
+                      >
+                        Revoke
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="item-sub mono">
+                    {node.platform} · lastSeen: {node.lastSeenAt}
+                  </div>
+                  {node.capabilities.length > 0 ? (
+                    <div className="mcp-tool-chips">
+                      {node.capabilities.map((cap) => (
+                        <span key={cap} className="tool-chip mono">
+                          {cap}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
+        ) : category === 'telemetry' ? (
+          <div className="studio-stack-list">
+            <div className="studio-card">
+              <div className="item-row">
+                <div className="header-actions">
+                  <span
+                    className={`status-pill ${
+                      telemetry?.enabled ? 'status-running' : 'status-ok'
+                    }`}
+                  >
+                    {telemetry?.enabled ? 'OPTED IN' : 'OFF (DEFAULT)'}
+                  </span>
+                  <strong>Local-First Privacy &amp; Telemetry</strong>
+                </div>
+                <div className="header-actions">
+                  <button
+                    type="button"
+                    className="btn-cta btn-xs"
+                    disabled={!props.api}
+                    onClick={() => {
+                      if (!props.api) return;
+                      const nextEnabled = !(telemetry?.enabled ?? false);
+                      void props.api
+                        .updateTelemetryPreferences({ enabled: nextEnabled })
+                        .then(setTelemetry)
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    {telemetry?.enabled ? 'Disable Telemetry' : 'Enable Opt-In Telemetry'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!props.api || !telemetry?.enabled}
+                    onClick={() => {
+                      if (!props.api || !telemetry) return;
+                      void props.api
+                        .updateTelemetryPreferences({
+                          crashReports: !telemetry.crashReports,
+                        })
+                        .then(setTelemetry)
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Crash Reports: {telemetry?.crashReports ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+              <div className="event-body">
+                Zero telemetry by default. Network telemetry stays completely off unless you explicitly opt in.
+              </div>
+              {telemetry?.updatedAt ? (
+                <div className="item-sub mono">Updated: {telemetry.updatedAt}</div>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <div className="studio-stack-list">
+            <div className="studio-card">
+              <div className="item-row">
+                <div>
+                  <strong>Redacted Diagnostics Bundle</strong>
+                  <div className="item-sub">
+                    Captures schema version, migration history, OS sandbox status, agent health, and redacted audit events.
+                  </div>
+                </div>
+                <div className="header-actions">
+                  {diagBundle ? (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => setShowRawDiag((prev) => !prev)}
+                    >
+                      {showRawDiag ? 'Hide JSON' : 'Show JSON'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn-cta btn-xs"
+                    disabled={!props.api}
+                    onClick={() => {
+                      if (!props.api) return;
+                      void props.api
+                        .getDiagnosticsBundle()
+                        .then(setDiagBundle)
+                        .catch((err: unknown) =>
+                          props.onError(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    Generate Redacted Diagnostics
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {diagBundle ? (
+              <>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <span className="section-label">APP VERSION</span>
+                    <strong className="mono">{diagBundle.appVersion}</strong>
+                    <span className="item-sub mono">pid {diagBundle.runtime.pid}</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="section-label">RUNTIME</span>
+                    <strong className="mono">{diagBundle.runtime.nodeVersion}</strong>
+                    <span className="item-sub mono">
+                      {diagBundle.runtime.platform}/{diagBundle.runtime.arch}
+                    </span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="section-label">SQLITE SCHEMA</span>
+                    <strong className="mono">v{diagBundle.storage.schemaVersion}</strong>
+                    <span className="item-sub mono">
+                      {diagBundle.storage.counts.projects} proj · {diagBundle.storage.counts.sessions} sess
+                    </span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="section-label">SANDBOX</span>
+                    <strong className="mono">{diagBundle.sandbox.engine}</strong>
+                    <span className="item-sub mono">redacted={String(diagBundle.redacted)}</span>
+                  </div>
+                </div>
+
+                {showRawDiag ? (
+                  <div className="studio-card">
+                    <div className="item-row">
+                      <span className="section-label">RAW DIAGNOSTICS BUNDLE</span>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-xs"
+                        onClick={() =>
+                          void navigator.clipboard?.writeText(JSON.stringify(diagBundle, null, 2))
+                        }
+                      >
+                        <IconCopy size={11} />
+                        Copy JSON
+                      </button>
+                    </div>
+                    <pre className="tool-payload-pre">{JSON.stringify(diagBundle, null, 2)}</pre>
+                  </div>
+                ) : null}
+
+                <div className="studio-card">
+                  <strong>Recent Redacted Audit Entries ({diagBundle.recentAuditEntries.length})</strong>
+                  {diagBundle.recentAuditEntries.length === 0 ? (
+                    <div className="item-sub">No recent audit entries recorded.</div>
+                  ) : (
+                    <div className="audit-table-wrap">
+                      <table className="audit-table">
+                        <thead>
+                          <tr>
+                            <th>Action</th>
+                            <th>Actor</th>
+                            <th>Target</th>
+                            <th>Decision</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {diagBundle.recentAuditEntries.slice(0, 15).map((entry) => (
+                            <tr key={entry.id}>
+                              <td className="mono">{entry.action}</td>
+                              <td className="mono">{entry.actor}</td>
+                              <td className="mono">{entry.target}</td>
+                              <td className="mono">{entry.decision}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

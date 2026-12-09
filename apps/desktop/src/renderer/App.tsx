@@ -1,15 +1,28 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentDescriptor,
   EventEnvelopeV1,
+  GitStatus,
   HealthResponse,
+  PermissionProfile,
   Project,
   Session,
   WorktreeInfo,
 } from '@sapcode/contracts';
-import { CoreApiClient, type DesktopCoreConnection } from './api.js';
+import { CoreApiClient, type DesktopCoreConnection, type SendTurnRequestInput } from './api.js';
 import { ChatPanel } from './components/ChatPanel.js';
-import { Sidebar } from './components/Sidebar.js';
+import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette.js';
+import {
+  IconFileCode,
+  IconGitBranch,
+  IconGitCompare,
+  IconGlobe,
+  IconPanelBottom,
+  IconPanelLeft,
+  IconTerminal,
+} from './components/Icons.js';
+import { MultiTabTerminalDock, type PtyTabEntry } from './components/MultiTabTerminalDock.js';
+import { Sidebar, type StudioSection } from './components/Sidebar.js';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer.js';
 
 export function App(): React.ReactElement {
@@ -19,13 +32,55 @@ export function App(): React.ReactElement {
   const [projects, setProjects] = useState<Project[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [fileIndex, setFileIndex] = useState<string[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [events, setEvents] = useState<EventEnvelopeV1[]>([]);
-  const [activePtyId, setActivePtyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [section, setSection] = useState<StudioSection>('workspace');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState<'git' | 'files' | 'preview'>('git');
+  const [externalOpenReq, setExternalOpenReq] = useState<{
+    readonly path: string;
+    readonly nonce: number;
+  } | null>(null);
+
+  const [ptyDockOpen, setPtyDockOpen] = useState(false);
+  const [ptyDockHeight, setPtyDockHeight] = useState(210);
+  const [ptyTabs, setPtyTabs] = useState<PtyTabEntry[]>([]);
+  const [activePtyId, setActivePtyId] = useState<string | null>(null);
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteMode, setPaletteMode] = useState<'commands' | 'files'>('commands');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('sapcode:theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [sidebarWidth, setSidebarWidth] = useState(248);
+  const [inspectorWidth, setInspectorWidth] = useState(468);
+  const [draggingPane, setDraggingPane] = useState<'sidebar' | 'inspector' | null>(null);
+
+  const dragStartRef = useRef<{ readonly x: number; readonly initialWidth: number }>({
+    x: 0,
+    initialWidth: 248,
+  });
+
   const api = useMemo(() => (conn ? new CoreApiClient(conn) : null), [conn]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('sapcode:theme', theme);
+    } catch {
+      // Ignore storage error
+    }
+  }, [theme]);
 
   useEffect(() => {
     let active = true;
@@ -66,24 +121,36 @@ export function App(): React.ReactElement {
     };
   }, []);
 
-  async function refreshProjectData(client: CoreApiClient, projectId: string): Promise<void> {
-    const [sessionList, wtList] = await Promise.all([
-      client.listSessions(projectId),
-      client.listWorktrees(projectId).catch(() => []),
-    ]);
-    setSessions(sessionList);
-    setWorktrees(wtList);
-    setSelectedSessionId((prev) =>
-      sessionList.some((s) => s.id === prev) ? prev : (sessionList[0]?.id ?? ''),
-    );
-  }
+  const refreshProjectData = useCallback(
+    async (client: CoreApiClient, projectId: string): Promise<void> => {
+      const [sessionList, wtList, st] = await Promise.all([
+        client.listSessions(projectId),
+        client.listWorktrees(projectId).catch(() => []),
+        client.getGitStatus(projectId).catch(() => null),
+      ]);
+      setSessions(sessionList);
+      setWorktrees(wtList);
+      setGitStatus(st);
+      setSelectedSessionId((prev) =>
+        sessionList.some((s) => s.id === prev) ? prev : (sessionList[0]?.id ?? ''),
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!api || !selectedProjectId) return;
+    if (!api || !selectedProjectId) {
+      setSessions([]);
+      setWorktrees([]);
+      setGitStatus(null);
+      setFileIndex([]);
+      setSelectedSessionId('');
+      return;
+    }
     void refreshProjectData(api, selectedProjectId).catch((err: unknown) =>
       setErrorMsg(err instanceof Error ? err.message : String(err)),
     );
-  }, [api, selectedProjectId]);
+  }, [api, selectedProjectId, refreshProjectData]);
 
   useEffect(() => {
     if (!api || !selectedSessionId) {
@@ -131,164 +198,756 @@ export function App(): React.ReactElement {
     };
   }, [api, selectedSessionId]);
 
+  useEffect(() => {
+    if (!draggingPane) return;
+    function onMove(e: MouseEvent): void {
+      const delta = e.clientX - dragStartRef.current.x;
+      if (draggingPane === 'sidebar') {
+        setSidebarWidth(Math.min(360, Math.max(200, dragStartRef.current.initialWidth + delta)));
+      } else {
+        setInspectorWidth(Math.min(760, Math.max(340, dragStartRef.current.initialWidth - delta)));
+      }
+    }
+    function onUp(): void {
+      setDraggingPane(null);
+    }
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingPane]);
+
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null;
   const activeSession = sessions.find((s) => s.id === selectedSessionId) ?? null;
+  const currentBranch = gitStatus?.branch ?? worktrees[0]?.branch ?? 'main';
+
+  const openFileInEditor = useCallback((relativePath: string): void => {
+    setSection('workspace');
+    setInspectorOpen(true);
+    setDrawerTab('files');
+    setExternalOpenReq({ path: relativePath, nonce: Date.now() });
+  }, []);
+
+  const openQuickFileModal = useCallback((): void => {
+    setPaletteMode('files');
+    setPaletteOpen(true);
+    if (api && selectedProjectId) {
+      void api
+        .listFileIndex(selectedProjectId)
+        .then(setFileIndex)
+        .catch(() => undefined);
+    }
+  }, [api, selectedProjectId]);
+
+  async function handleCreateOrSelectProject(name: string, rootPath: string): Promise<void> {
+    if (!api) return;
+    setErrorMsg(null);
+    const existing = projects.find((p) => p.rootPath === rootPath);
+    if (existing) {
+      setSelectedProjectId(existing.id);
+      setSection('workspace');
+      return;
+    }
+    try {
+      const created = await api.createProject(name, rootPath);
+      setProjects((prev) => [created, ...prev]);
+      setSelectedProjectId(created.id);
+      setSection('workspace');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handlePickProjectFolder(): Promise<void> {
+    const bridge = window.sapcodeDesktop;
+    if (!bridge?.pickDirectory) return;
+    const picked = await bridge.pickDirectory();
+    if (!picked.canceled && picked.path) {
+      await handleCreateOrSelectProject(picked.name ?? 'Workspace', picked.path);
+    }
+  }
+
+  async function handleDeleteProject(projectId: string): Promise<void> {
+    if (!api) return;
+    setErrorMsg(null);
+    try {
+      await api.deleteProject(projectId);
+      const remaining = projects.filter((p) => p.id !== projectId);
+      setProjects(remaining);
+      if (selectedProjectId === projectId) {
+        setSelectedProjectId(remaining[0]?.id ?? '');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleCreateSession(title: string, runtimeId: string): Promise<Session | null> {
+    if (!api || !selectedProjectId) return null;
+    setErrorMsg(null);
+    try {
+      const created = await api.createSession(selectedProjectId, { title, runtimeId });
+      setSessions((prev) => [created, ...prev]);
+      setSelectedSessionId(created.id);
+      setSection('workspace');
+      return created;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }
+
+  async function handleQuickStartSession(runtimeId: string, initialPrompt?: string): Promise<void> {
+    const created = await handleCreateSession(`${runtimeId.toUpperCase()} Thread`, runtimeId);
+    if (created && initialPrompt && api) {
+      try {
+        await api.sendTurn(created.id, { prompt: initialPrompt, includeProjectContext: true });
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+
+  const handleEmergencyStop = useCallback((): void => {
+    if (!api) return;
+    void api
+      .emergencyStop()
+      .then(() => {
+        setPtyTabs([]);
+        setActivePtyId(null);
+        if (selectedProjectId) {
+          return refreshProjectData(api, selectedProjectId);
+        }
+        return undefined;
+      })
+      .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
+  }, [api, selectedProjectId, refreshProjectData]);
+
+  const handlePtyCreated = useCallback((ptyId: string): void => {
+    setPtyTabs((prev) => {
+      if (prev.some((t) => t.id === ptyId)) return prev;
+      return [...prev, { id: ptyId, title: `PTY #${prev.length + 1}` }];
+    });
+    setActivePtyId(ptyId);
+    setPtyDockOpen(true);
+  }, []);
+
+  const handlePtyClosed = useCallback((ptyId?: string): void => {
+    setPtyTabs((prev) => {
+      const target = ptyId ?? activePtyId;
+      const next = target ? prev.filter((t) => t.id !== target) : prev;
+      setActivePtyId((curr) => (curr === target ? (next[next.length - 1]?.id ?? null) : curr));
+      return next;
+    });
+  }, [activePtyId]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.ctrlKey && e.key === '`') {
+        e.preventDefault();
+        setPtyDockOpen((prev) => !prev);
+        return;
+      }
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
+        e.preventDefault();
+        setPaletteMode('commands');
+        setPaletteOpen((prev) => !prev);
+      } else if (key === 'p') {
+        e.preventDefault();
+        openQuickFileModal();
+      } else if (key === 'b') {
+        e.preventDefault();
+        setSidebarOpen((prev) => !prev);
+      } else if (e.key === '\\') {
+        e.preventDefault();
+        setInspectorOpen((prev) => !prev);
+      } else if (key === 'n') {
+        e.preventDefault();
+        if (selectedProjectId) {
+          const ready =
+            agents.find((a) => a.health.status === 'ready')?.runtimeId ??
+            agents[0]?.runtimeId ??
+            'codex';
+          void handleCreateSession(`${ready.toUpperCase()} Thread`, ready);
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const commandItems = useMemo<CommandPaletteItem[]>(() => {
+    const readyRuntime =
+      agents.find((a) => a.health.status === 'ready')?.runtimeId ??
+      agents[0]?.runtimeId ??
+      'codex';
+
+    return [
+      ...(selectedProjectId
+        ? [
+            {
+              id: 'cmd-quick-file',
+              category: 'Files',
+              label: 'Quick Open File...',
+              shortcut: '⌘P',
+              description: 'Search workspace file index and open directly in CodeMirror 6.',
+              action: openQuickFileModal,
+            },
+            {
+              id: 'cmd-new-session',
+              category: 'Thread',
+              label: `New ${readyRuntime} Thread`,
+              shortcut: '⌘N',
+              description: `Start an isolated agent thread in ${activeProject?.name ?? 'project'}.`,
+              action: () => void handleCreateSession(`${readyRuntime.toUpperCase()} Thread`, readyRuntime),
+            },
+          ]
+        : []),
+      {
+        id: 'cmd-open-folder',
+        category: 'Workspace',
+        label: 'Open Local Repository...',
+        description: 'Pick a local Git repository folder to add to SapCode Studio.',
+        action: () => void handlePickProjectFolder(),
+      },
+      {
+        id: 'cmd-open-preview',
+        category: 'View',
+        label: 'Open Local Web Preview',
+        description: 'Open embedded sandboxed localhost preview alongside the thread.',
+        action: () => {
+          setSection('workspace');
+          setDrawerTab('preview');
+          setInspectorOpen(true);
+        },
+      },
+      {
+        id: 'cmd-view-workspace',
+        category: 'View',
+        label: 'Thread + Split Workbench',
+        description: 'Return to agent thread with Combined Diff and File Explorer drawer.',
+        action: () => setSection('workspace'),
+      },
+      {
+        id: 'cmd-view-workflows',
+        category: 'View',
+        label: 'Deterministic Workflows & Quality Gates',
+        action: () => setSection('workflows'),
+      },
+      {
+        id: 'cmd-view-agents',
+        category: 'View',
+        label: 'Bots & Parallel Multi-Agent Swarm',
+        action: () => setSection('agents'),
+      },
+      {
+        id: 'cmd-view-memory',
+        category: 'View',
+        label: 'Scoped Memory Center (SQLite FTS5)',
+        action: () => setSection('memory'),
+      },
+      {
+        id: 'cmd-view-extensions',
+        category: 'View',
+        label: 'MCP Servers, Skills & Paired Nodes',
+        action: () => setSection('extensions'),
+      },
+      {
+        id: 'cmd-view-system',
+        category: 'View',
+        label: 'Settings, Telemetry & Redacted Diagnostics',
+        action: () => setSection('system'),
+      },
+      {
+        id: 'cmd-toggle-sidebar',
+        category: 'Layout',
+        label: sidebarOpen ? 'Collapse Left Sidebar' : 'Expand Left Sidebar',
+        shortcut: '⌘B',
+        action: () => setSidebarOpen((prev) => !prev),
+      },
+      {
+        id: 'cmd-toggle-inspector',
+        category: 'Layout',
+        label: inspectorOpen ? 'Hide Right Workbench Drawer' : 'Show Right Workbench Drawer',
+        shortcut: '⌘\\',
+        action: () => {
+          setSection('workspace');
+          setInspectorOpen((prev) => !prev);
+        },
+      },
+      {
+        id: 'cmd-toggle-pty',
+        category: 'Layout',
+        label: ptyDockOpen ? 'Hide Bottom Rust PTY Dock' : 'Show Bottom Rust PTY Dock',
+        shortcut: 'Ctrl+`',
+        action: () => setPtyDockOpen((prev) => !prev),
+      },
+      {
+        id: 'cmd-toggle-theme',
+        category: 'Appearance',
+        label: theme === 'dark' ? 'Switch to Light Porcelain Theme' : 'Switch to Dark Obsidian Theme',
+        action: () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark')),
+      },
+      {
+        id: 'cmd-emergency-stop',
+        category: 'Safety',
+        label: 'Emergency Stop All Agents & PTYs',
+        action: handleEmergencyStop,
+      },
+      ...projects.map((p) => ({
+        id: `cmd-proj-${p.id}`,
+        category: 'Project',
+        label: `Switch to ${p.name}`,
+        keywords: p.rootPath,
+        description: p.rootPath,
+        action: () => {
+          setSelectedProjectId(p.id);
+          setSection('workspace');
+        },
+      })),
+    ];
+  }, [
+    agents,
+    activeProject?.name,
+    handleEmergencyStop,
+    inspectorOpen,
+    openQuickFileModal,
+    projects,
+    ptyDockOpen,
+    selectedProjectId,
+    sidebarOpen,
+    theme,
+  ]);
+
+  const isDarwin = conn?.platform === 'darwin';
+  const changedCount = gitStatus?.files.length ?? 0;
+
+  const sectionLabelMap: Record<StudioSection, string> = {
+    workspace: activeSession?.title ?? 'Studio Launchpad',
+    workflows: 'Workflows & Quality Gates',
+    agents: 'Bots & Parallel Swarm',
+    memory: 'Scoped Memory & Project Context',
+    extensions: 'MCP Servers, Skills & Nodes',
+    system: 'Settings, Policy & Diagnostics',
+  };
 
   return (
-    <div className="layout">
-      <header className="topbar">
-        <div className="brand">
-          <strong>SapCode</strong> · Local-First AI Workspace
-        </div>
-        <div className="header-actions">
-          <span className="badge">
-            <span className={`dot ${health?.ok ? 'ok' : ''}`} />
-            {health?.ok ? `Core PID ${conn?.corePid ?? '?'} Ready` : 'Connecting Core...'}
-          </span>
-          <button
-            type="button"
-            className="btn-danger"
-            disabled={!api}
-            onClick={() => {
-              if (!api) return;
-              void api
-                .emergencyStop()
-                .then(() => {
-                  setActivePtyId(null);
-                  if (selectedProjectId) {
-                    return refreshProjectData(api, selectedProjectId);
+    <div className={`studio-shell ${isDarwin ? 'platform-darwin' : ''}`}>
+      <div className="shell-row">
+        {sidebarOpen ? (
+          <>
+            <Sidebar
+              width={sidebarWidth}
+              isDarwin={isDarwin}
+              section={section}
+              theme={theme}
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              selectedProjectRootPath={activeProject?.rootPath ?? ''}
+              onSelectProject={(id) => {
+                setSelectedProjectId(id);
+                setSection('workspace');
+              }}
+              onPickProjectFolder={handlePickProjectFolder}
+              onCreateProject={handleCreateOrSelectProject}
+              onDeleteProject={handleDeleteProject}
+              worktrees={worktrees}
+              onCreateWorktree={async (branchName, worktreePath) => {
+                if (!api || !selectedProjectId) return;
+                setErrorMsg(null);
+                try {
+                  await api.createWorktree(selectedProjectId, branchName, worktreePath);
+                  await refreshProjectData(api, selectedProjectId);
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : String(err));
+                }
+              }}
+              onRemoveWorktree={async (worktreePath, force) => {
+                if (!api || !selectedProjectId) return;
+                setErrorMsg(null);
+                try {
+                  await api.removeWorktree(selectedProjectId, worktreePath, force);
+                  await refreshProjectData(api, selectedProjectId);
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : String(err));
+                  throw err;
+                }
+              }}
+              sessions={sessions}
+              selectedSessionId={selectedSessionId}
+              onSelectSession={(id) => {
+                setSelectedSessionId(id);
+                setSection('workspace');
+              }}
+              onCreateSession={async (title, runtimeId) => {
+                await handleCreateSession(title, runtimeId);
+              }}
+              onRenameSession={async (sessionId, title) => {
+                if (!api) return;
+                setErrorMsg(null);
+                try {
+                  const updated = await api.updateSession(sessionId, { title });
+                  setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : String(err));
+                }
+              }}
+              onDeleteSession={async (sessionId) => {
+                if (!api) return;
+                setErrorMsg(null);
+                try {
+                  await api.deleteSession(sessionId);
+                  const remaining = sessions.filter((s) => s.id !== sessionId);
+                  setSessions(remaining);
+                  if (selectedSessionId === sessionId) {
+                    setSelectedSessionId(remaining[0]?.id ?? '');
                   }
-                  return undefined;
-                })
-                .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
-            }}
-          >
-            Emergency Stop
-          </button>
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : String(err));
+                }
+              }}
+              onSelectSection={setSection}
+              onOpenPalette={() => {
+                setPaletteMode('commands');
+                setPaletteOpen(true);
+              }}
+              onToggleSidebar={() => setSidebarOpen(false)}
+              onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              onEmergencyStop={handleEmergencyStop}
+              agents={agents}
+            />
+            <div
+              className={`split-handle ${draggingPane === 'sidebar' ? 'dragging' : ''}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              onMouseDown={(e) => {
+                dragStartRef.current = { x: e.clientX, initialWidth: sidebarWidth };
+                setDraggingPane('sidebar');
+              }}
+            />
+          </>
+        ) : null}
+
+        <div className={`sheet-wrapper ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
+          <div className="floating-sheet">
+            <header className="sheet-header">
+              <div className="sheet-hdr-left">
+                {!sidebarOpen ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Expand Sidebar (⌘B)"
+                    aria-label="Expand sidebar"
+                    onClick={() => setSidebarOpen(true)}
+                  >
+                    <IconPanelLeft size={14} />
+                  </button>
+                ) : null}
+                <IconGitBranch size={13} className="brand-ico" />
+                <span className="sheet-crumb">
+                  {activeProject ? `${activeProject.name} /` : 'sapcode /'}
+                </span>
+                <span className="sheet-title">{sectionLabelMap[section]}</span>
+                {activeProject ? (
+                  <span className="sheet-branch-mono">{currentBranch}</span>
+                ) : null}
+              </div>
+
+              <div className="sheet-hdr-right">
+                {section === 'workspace' ? (
+                  <div className="segmented-tabs" role="tablist" aria-label="Workbench drawers">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={inspectorOpen && drawerTab === 'git'}
+                      className={`seg-btn ${inspectorOpen && drawerTab === 'git' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (inspectorOpen && drawerTab === 'git') {
+                          setInspectorOpen(false);
+                        } else {
+                          setDrawerTab('git');
+                          setInspectorOpen(true);
+                        }
+                      }}
+                    >
+                      <IconGitCompare size={11} />
+                      <span>
+                        Diff {changedCount > 0 ? `(${changedCount})` : ''}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={inspectorOpen && drawerTab === 'files'}
+                      className={`seg-btn ${inspectorOpen && drawerTab === 'files' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (inspectorOpen && drawerTab === 'files') {
+                          setInspectorOpen(false);
+                        } else {
+                          setDrawerTab('files');
+                          setInspectorOpen(true);
+                        }
+                      }}
+                    >
+                      <IconFileCode size={11} />
+                      <span>Files</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={inspectorOpen && drawerTab === 'preview'}
+                      className={`seg-btn ${inspectorOpen && drawerTab === 'preview' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (inspectorOpen && drawerTab === 'preview') {
+                          setInspectorOpen(false);
+                        } else {
+                          setDrawerTab('preview');
+                          setInspectorOpen(true);
+                        }
+                      }}
+                    >
+                      <IconGlobe size={11} />
+                      <span>Preview</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ptyDockOpen}
+                      className={`seg-btn ${ptyDockOpen ? 'active' : ''}`}
+                      onClick={() => setPtyDockOpen((prev) => !prev)}
+                      title="Toggle Bottom Rust PTY Dock (Ctrl+`)"
+                    >
+                      <IconTerminal size={11} />
+                      <span>PTY {ptyTabs.length > 0 ? `(${ptyTabs.length})` : ''}</span>
+                    </button>
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Quick Open File (⌘P)"
+                  aria-label="Quick open file"
+                  onClick={openQuickFileModal}
+                >
+                  <IconPanelBottom size={13} />
+                </button>
+
+                <span
+                  className="seatbelt-whisper"
+                  title={`Core daemon PID ${conn?.corePid ?? '?'}`}
+                >
+                  <span className={`dot ${health?.ok ? 'ok' : ''}`} />
+                  <span>{health?.ok ? 'Seatbelt' : 'Connecting'}</span>
+                </span>
+              </div>
+            </header>
+
+            <div className="sheet-body">
+              <div className="sheet-upper">
+                {section === 'workspace' ? (
+                  <>
+                    <div className="main-stage">
+                      <ChatPanel
+                        project={activeProject}
+                        projects={projects}
+                        session={activeSession}
+                        branchName={currentBranch}
+                        events={events}
+                        agents={agents}
+                        onPickProjectFolder={handlePickProjectFolder}
+                        onSelectProject={(id) => setSelectedProjectId(id)}
+                        onQuickStartSession={handleQuickStartSession}
+                        onOpenExtensions={() => setSection('extensions')}
+                        onSendTurn={async (input: SendTurnRequestInput) => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            await api.sendTurn(activeSession.id, input);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onRespondApproval={async (approvalId, actionDigest, decision) => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            await api.respondApproval(activeSession.id, {
+                              approvalId,
+                              actionDigest,
+                              decision,
+                              decidedBy: 'user',
+                            });
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onCancelSession={async () => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            await api.cancelSession(activeSession.id);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onRecoverSession={async () => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            await api.recoverSession(activeSession.id);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onUpdateSessionPolicy={async (policyProfile: PermissionProfile) => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            const updated = await api.updateSession(activeSession.id, { policyProfile });
+                            setSessions((prev) =>
+                              prev.map((s) => (s.id === updated.id ? updated : s)),
+                            );
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onHandoffSession={async (targetRuntimeId) => {
+                          if (!api || !activeSession || !selectedProjectId) return;
+                          setErrorMsg(null);
+                          try {
+                            const bundle = await api.createHandoff(activeSession.id, {
+                              targetRuntimeId,
+                            });
+                            await refreshProjectData(api, selectedProjectId);
+                            setSelectedSessionId(bundle.toSessionId);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {inspectorOpen ? (
+                      <>
+                        <div
+                          className={`split-handle ${draggingPane === 'inspector' ? 'dragging' : ''}`}
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label="Resize inspector"
+                          onMouseDown={(e) => {
+                            dragStartRef.current = {
+                              x: e.clientX,
+                              initialWidth: inspectorWidth,
+                            };
+                            setDraggingPane('inspector');
+                          }}
+                        />
+                        <WorkspaceDrawer
+                          api={api}
+                          project={activeProject}
+                          agents={agents}
+                          worktrees={worktrees}
+                          ptyId={activePtyId}
+                          onPtyCreated={handlePtyCreated}
+                          onPtyClosed={() => handlePtyClosed()}
+                          onError={setErrorMsg}
+                          width={inspectorWidth}
+                          inspectorOnly
+                          forcedTab={drawerTab}
+                          externalOpenRequest={externalOpenReq}
+                          onOpenFileInEditor={openFileInEditor}
+                          onGitStatusUpdated={setGitStatus}
+                        />
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  <WorkspaceDrawer
+                    api={api}
+                    project={activeProject}
+                    agents={agents}
+                    worktrees={worktrees}
+                    ptyId={activePtyId}
+                    onPtyCreated={handlePtyCreated}
+                    onPtyClosed={() => handlePtyClosed()}
+                    onError={setErrorMsg}
+                    theme={theme}
+                    onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                    onEmergencyStop={handleEmergencyStop}
+                    onOpenFileInEditor={openFileInEditor}
+                    forcedTab={
+                      section === 'memory'
+                        ? 'memory'
+                        : section === 'workflows'
+                          ? 'workflows'
+                          : section === 'agents'
+                            ? 'agents'
+                            : section === 'extensions'
+                              ? 'extensions'
+                              : 'system'
+                    }
+                  />
+                )}
+              </div>
+
+              {ptyDockOpen ? (
+                <MultiTabTerminalDock
+                  api={api}
+                  projectId={selectedProjectId}
+                  tabs={ptyTabs}
+                  activeTabId={activePtyId}
+                  height={ptyDockHeight}
+                  onHeightChange={setPtyDockHeight}
+                  onSelectTab={setActivePtyId}
+                  onTabCreated={handlePtyCreated}
+                  onTabClosed={handlePtyClosed}
+                  onHideDock={() => setPtyDockOpen(false)}
+                />
+              ) : null}
+            </div>
+          </div>
         </div>
-      </header>
+      </div>
 
-      <Sidebar
-        projects={projects}
-        selectedProjectId={selectedProjectId}
-        selectedProjectRootPath={activeProject?.rootPath ?? ''}
-        onSelectProject={setSelectedProjectId}
-        onCreateProject={async (name, rootPath) => {
-          if (!api) return;
-          setErrorMsg(null);
-          try {
-            const created = await api.createProject(name, rootPath);
-            setProjects((prev) => [created, ...prev]);
-            setSelectedProjectId(created.id);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        worktrees={worktrees}
-        onCreateWorktree={async (branchName, worktreePath) => {
-          if (!api || !selectedProjectId) return;
-          setErrorMsg(null);
-          try {
-            await api.createWorktree(selectedProjectId, branchName, worktreePath);
-            await refreshProjectData(api, selectedProjectId);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        onRemoveWorktree={async (worktreePath, force) => {
-          if (!api || !selectedProjectId) return;
-          setErrorMsg(null);
-          try {
-            await api.removeWorktree(selectedProjectId, worktreePath, force);
-            await refreshProjectData(api, selectedProjectId);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-            throw err;
-          }
-        }}
-        sessions={sessions}
-        selectedSessionId={selectedSessionId}
-        onSelectSession={setSelectedSessionId}
-        onCreateSession={async (title, runtimeId) => {
-          if (!api || !selectedProjectId) return;
-          setErrorMsg(null);
-          try {
-            const created = await api.createSession(selectedProjectId, { title, runtimeId });
-            setSessions((prev) => [created, ...prev]);
-            setSelectedSessionId(created.id);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        agents={agents}
-      />
+      <footer className="quiet-status-strip" aria-label="Workspace telemetry">
+        <div className="status-left">
+          <span className="status-item">
+            <span className={`dot ${health?.ok ? 'ok' : ''}`} />
+            <span className="mono">
+              daemon {health?.version ?? 'v0.1.0'} ({health?.ok ? 'ready' : 'offline'})
+            </span>
+          </span>
+          {activeProject ? (
+            <span className="mono muted">
+              {currentBranch}
+              {changedCount > 0 ? ` · ${changedCount} changed` : ' · clean'}
+            </span>
+          ) : null}
+          <span className="mono muted">PTY: {ptyTabs.length} active</span>
+        </div>
 
-      <ChatPanel
-        session={activeSession}
-        events={events}
-        agents={agents}
-        onSendTurn={async (prompt) => {
-          if (!api || !activeSession) return;
-          setErrorMsg(null);
-          try {
-            await api.sendTurn(activeSession.id, { prompt });
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        onRespondApproval={async (approvalId, actionDigest, decision) => {
-          if (!api || !activeSession) return;
-          setErrorMsg(null);
-          try {
-            await api.respondApproval(activeSession.id, {
-              approvalId,
-              actionDigest,
-              decision,
-              decidedBy: 'user',
-            });
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        onCancelSession={async () => {
-          if (!api || !activeSession) return;
-          setErrorMsg(null);
-          try {
-            await api.cancelSession(activeSession.id);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        onRecoverSession={async () => {
-          if (!api || !activeSession) return;
-          setErrorMsg(null);
-          try {
-            await api.recoverSession(activeSession.id);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-        onHandoffSession={async (targetRuntimeId) => {
-          if (!api || !activeSession || !selectedProjectId) return;
-          setErrorMsg(null);
-          try {
-            const bundle = await api.createHandoff(activeSession.id, { targetRuntimeId });
-            await refreshProjectData(api, selectedProjectId);
-            setSelectedSessionId(bundle.toSessionId);
-          } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : String(err));
-          }
-        }}
-      />
+        <div className="status-right">
+          <span className="mono muted">⌘K Commands · ⌘P Files · Ctrl+` PTY</span>
+          <span className="mono status-ok">Telemetry: Off</span>
+        </div>
+      </footer>
 
-      <WorkspaceDrawer
-        api={api}
-        project={activeProject}
-        agents={agents}
-        ptyId={activePtyId}
-        onPtyCreated={setActivePtyId}
-        onPtyClosed={() => setActivePtyId(null)}
-        onError={setErrorMsg}
+      <CommandPalette
+        open={paletteOpen}
+        mode={paletteMode}
+        items={commandItems}
+        files={fileIndex}
+        onSelectFile={openFileInEditor}
+        onClose={() => setPaletteOpen(false)}
       />
 
       {errorMsg ? (
