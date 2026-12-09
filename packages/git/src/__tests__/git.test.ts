@@ -8,6 +8,7 @@ import {
   computeRepoHooksDigest,
   createHiddenCheckpoint,
   createWorktree,
+  discardFiles,
   getGitDiff,
   getGitStatus,
   GitOperationError,
@@ -16,6 +17,8 @@ import {
   mergeBranch,
   removeWorktree,
   runGit,
+  stageFiles,
+  unstageFiles,
 } from '../index.js';
 
 const tempDirs: string[] = [];
@@ -119,5 +122,31 @@ describe('@sapcode/git worktrees, checkpoints & safety', () => {
 
     // Invalid checkpoint ID rejected
     await expect(createHiddenCheckpoint(repoDir, '../bad')).rejects.toBeInstanceOf(GitOperationError);
+  });
+
+  it('stages, unstages, discards, and commits staged changes cleanly', async () => {
+    const repoDir = await initRepo();
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const value = "edited";\n');
+    fs.writeFileSync(path.join(repoDir, 'extra.ts'), 'export const extra = 1;\n');
+
+    await stageFiles(repoDir, ['app.ts']);
+    let status = await getGitStatus(repoDir);
+    const appFile = status.files.find((f) => f.path === 'app.ts');
+    expect(appFile?.indexStatus).toBe('M');
+    const stagedDiff = await getGitDiff(repoDir, { staged: true });
+    expect(stagedDiff.diff).toContain('+export const value = "edited";');
+
+    await unstageFiles(repoDir, ['app.ts']);
+    status = await getGitStatus(repoDir);
+    expect(status.files.find((f) => f.path === 'app.ts')?.worktreeStatus).toBe('M');
+
+    await discardFiles(repoDir, ['app.ts']);
+    expect(fs.readFileSync(path.join(repoDir, 'app.ts'), 'utf8')).toBe('export const value = "base";\n');
+
+    await stageFiles(repoDir, ['extra.ts']);
+    const sha = await commitChanges(repoDir, { message: 'feat: commit staged extra', onlyStaged: true });
+    expect(sha.length).toBeGreaterThanOrEqual(7);
+    status = await getGitStatus(repoDir);
+    expect(status.clean).toBe(true);
   });
 });

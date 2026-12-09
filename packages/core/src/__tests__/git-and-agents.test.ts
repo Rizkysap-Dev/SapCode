@@ -119,5 +119,44 @@ describe('@sapcode/core Git & Agents HTTP APIs', () => {
     expect(diffRes.status).toBe(200);
     const diffJson = (await diffRes.json()) as { diff: string };
     expect(diffJson.diff).toContain('+export const a = 99;');
+
+    // 6. Stage, unstage, commit, discard, and recursive file index
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'src/helper.ts'), 'export const h = 1;\n');
+
+    const indexRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/files/index`, {
+      headers: authHeaders,
+    });
+    expect(indexRes.status).toBe(200);
+    const indexJson = (await indexRes.json()) as { files: string[] };
+    expect(indexJson.files).toContain('index.ts');
+    expect(indexJson.files).toContain('src/helper.ts');
+
+    const stageRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/stage`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ paths: ['index.ts'] }),
+    });
+    expect(stageRes.status).toBe(200);
+    const stagedStatus = (await stageRes.json()) as { files: Array<{ path: string; indexStatus: string }> };
+    expect(stagedStatus.files.find((f) => f.path === 'index.ts')?.indexStatus).toBe('M');
+
+    const commitRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/commit`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ message: 'feat: stage and commit index.ts' }),
+    });
+    expect(commitRes.status).toBe(201);
+    const commitJson = (await commitRes.json()) as { commitSha: string };
+    expect(commitJson.commitSha.length).toBeGreaterThanOrEqual(7);
+
+    fs.writeFileSync(path.join(repoDir, 'index.ts'), 'export const a = 123;\n');
+    const discardRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/discard`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ paths: ['index.ts'] }),
+    });
+    expect(discardRes.status).toBe(200);
+    expect(fs.readFileSync(path.join(repoDir, 'index.ts'), 'utf8')).toBe('export const a = 99;\n');
   });
 });

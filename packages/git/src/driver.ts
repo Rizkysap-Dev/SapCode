@@ -261,23 +261,54 @@ export async function removeWorktree(repoPath: string, input: RemoveWorktreeInpu
   await runGit(repoPath, args);
 }
 
+function resolveRelativeRepoPaths(
+  repoPath: string,
+  paths: readonly string[],
+): string[] {
+  const canonicalRoot = fs.realpathSync(repoPath);
+  return paths.map((p) => {
+    const abs = assertPathWithinRoot(repoPath, p, { allowGitMetadata: false });
+    return path.relative(canonicalRoot, abs);
+  });
+}
+
+export async function stageFiles(repoPath: string, paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return;
+  const relPaths = resolveRelativeRepoPaths(repoPath, paths);
+  await runGit(repoPath, ['add', '--', ...relPaths]);
+}
+
+export async function unstageFiles(repoPath: string, paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return;
+  const relPaths = resolveRelativeRepoPaths(repoPath, paths);
+  const res = await runGit(repoPath, ['restore', '--staged', '--', ...relPaths], {
+    allowNonZero: true,
+  });
+  if (res.exitCode !== 0) {
+    await runGit(repoPath, ['rm', '--cached', '--', ...relPaths]);
+  }
+}
+
+export async function discardFiles(repoPath: string, paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return;
+  const relPaths = resolveRelativeRepoPaths(repoPath, paths);
+  await runGit(repoPath, ['restore', '--worktree', '--', ...relPaths]);
+}
+
 export async function commitChanges(
   repoPath: string,
   options: {
     readonly message: string;
     readonly paths?: readonly string[];
     readonly disableHooks?: boolean;
+    readonly onlyStaged?: boolean;
   },
 ): Promise<string> {
   const disableHooks = options.disableHooks ?? true;
   if (options.paths && options.paths.length > 0) {
-    const canonicalRoot = fs.realpathSync(repoPath);
-    const relPaths = options.paths.map((p) => {
-      const abs = assertPathWithinRoot(repoPath, p, { allowGitMetadata: false });
-      return path.relative(canonicalRoot, abs);
-    });
+    const relPaths = resolveRelativeRepoPaths(repoPath, options.paths);
     await runGit(repoPath, ['add', '--', ...relPaths]);
-  } else {
+  } else if (!options.onlyStaged) {
     await runGit(repoPath, ['add', '-A']);
   }
 

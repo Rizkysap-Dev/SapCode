@@ -22,6 +22,8 @@ import {
   CustomAgentExportBundleSchema,
   DiagnosticsBundleSchema,
   type EventEnvelopeV1,
+  GitCommitInputSchema,
+  GitPathsInputSchema,
   HealthResponseSchema,
   McpToolCallInputSchema,
   MemoryExportBundleSchema,
@@ -43,6 +45,7 @@ import {
   UpdateCustomAgentInputSchema,
   UpdateMcpServerInputSchema,
   UpdateMemoryEntryInputSchema,
+  UpdateSessionInputSchema,
   UpdateSkillInputSchema,
   UpdateTelemetryPreferencesInputSchema,
   UpdateWorkflowDefinitionInputSchema,
@@ -63,6 +66,10 @@ import {
   listHiddenCheckpoints,
   listWorktrees,
   removeWorktree,
+  stageFiles,
+  unstageFiles,
+  discardFiles,
+  commitChanges,
 } from '@sapcode/git';
 import {
   assertPathWithinRoot,
@@ -105,6 +112,7 @@ import {
 } from './workflow-engine.js';
 import {
   listWorkspaceEntries,
+  listWorkspaceFileIndex,
   readWorkspaceFile,
   WorkspaceFileError,
   writeWorkspaceFile,
@@ -454,6 +462,30 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     return storage.listSessions(request.params.projectId);
   });
 
+  app.delete<{ Params: { projectId: string } }>('/v1/projects/:projectId', async (request, reply) => {
+    const deleted = await storage.deleteProject(request.params.projectId);
+    if (!deleted) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+    return { ok: true };
+  });
+
+  app.patch<{ Params: { sessionId: string } }>('/v1/sessions/:sessionId', async (request, reply) => {
+    const parsed = UpdateSessionInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const updated = await storage.updateSession(request.params.sessionId, parsed.data);
+    if (!updated) return reply.code(404).send({ error: 'SESSION_NOT_FOUND' });
+    return updated;
+  });
+
+  app.delete<{ Params: { sessionId: string } }>('/v1/sessions/:sessionId', async (request, reply) => {
+    const existing = await storage.getSession(request.params.sessionId);
+    if (!existing) return reply.code(404).send({ error: 'SESSION_NOT_FOUND' });
+    await sessionRunner.cancelSession(existing.id).catch(() => undefined);
+    await storage.deleteSession(existing.id);
+    return { ok: true };
+  });
+
   app.get<{ Params: { projectId: string } }>('/v1/projects/:projectId/git/status', async (request, reply) => {
     const project = await storage.getProject(request.params.projectId);
     if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
@@ -565,6 +597,136 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         }
         throw err;
       }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/stage',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GitPathsInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        await stageFiles(project.rootPath, parsed.data.paths);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.stage',
+          target: `${project.id}:${parsed.data.paths.join(',')}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return getGitStatus(project.rootPath);
+      } catch (err) {
+        if (err instanceof PathSecurityError || err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/unstage',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GitPathsInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        await unstageFiles(project.rootPath, parsed.data.paths);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.unstage',
+          target: `${project.id}:${parsed.data.paths.join(',')}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return getGitStatus(project.rootPath);
+      } catch (err) {
+        if (err instanceof PathSecurityError || err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/discard',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GitPathsInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        await discardFiles(project.rootPath, parsed.data.paths);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.discard',
+          target: `${project.id}:${parsed.data.paths.join(',')}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return getGitStatus(project.rootPath);
+      } catch (err) {
+        if (err instanceof PathSecurityError || err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/commit',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GitCommitInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const commitSha = await commitChanges(project.rootPath, {
+          message: parsed.data.message,
+          ...(parsed.data.paths && parsed.data.paths.length > 0
+            ? { paths: parsed.data.paths }
+            : { onlyStaged: true }),
+          ...(parsed.data.disableHooks !== undefined
+            ? { disableHooks: parsed.data.disableHooks }
+            : {}),
+        });
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.commit',
+          target: `${project.id}:${commitSha}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return reply.code(201).send({ commitSha, message: parsed.data.message });
+      } catch (err) {
+        if (err instanceof PathSecurityError || err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/files/index',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const files = await listWorkspaceFileIndex(project.rootPath);
+      return { files };
     },
   );
 

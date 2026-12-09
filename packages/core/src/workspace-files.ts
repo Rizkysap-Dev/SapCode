@@ -147,3 +147,54 @@ export async function writeWorkspaceFile(
     bytes: Buffer.byteLength(content, 'utf8'),
   };
 }
+
+const SKIPPED_INDEX_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'target',
+  '.turbo',
+  '.next',
+]);
+
+export async function listWorkspaceFileIndex(
+  rootPath: string,
+  maxFiles = 2000,
+): Promise<string[]> {
+  const canonicalRoot = assertPathWithinRoot(rootPath, '.');
+  const queue: string[] = [''];
+  const collected: string[] = [];
+
+  while (queue.length > 0 && collected.length < maxFiles) {
+    const relDir = queue.shift()!;
+    const absDir = relDir ? assertPathWithinRoot(canonicalRoot, relDir) : canonicalRoot;
+    let dirents: fs.Dirent[];
+    try {
+      dirents = await fs.promises.readdir(absDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const dirent of dirents) {
+      if (SKIPPED_INDEX_DIRS.has(dirent.name)) {
+        continue;
+      }
+      const relPath = relDir ? `${relDir}/${dirent.name}` : dirent.name;
+      try {
+        const resolved = assertPathWithinRoot(canonicalRoot, relPath);
+        const stat = await fs.promises.stat(resolved);
+        if (stat.isDirectory()) {
+          queue.push(relPath);
+        } else if (stat.isFile()) {
+          collected.push(relPath.replace(/\\/gu, '/'));
+          if (collected.length >= maxFiles) break;
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  collected.sort((a, b) => a.localeCompare(b));
+  return collected;
+}

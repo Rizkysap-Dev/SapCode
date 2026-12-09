@@ -40,6 +40,7 @@ import type {
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
+  UpdateSessionInput,
   UpdateSkillInput,
   UpdateTelemetryPreferencesInput,
   UpdateWorkflowDefinitionInput,
@@ -62,6 +63,7 @@ export type StorageRpcRequest =
   | { readonly id: string; readonly op: 'createProject'; readonly input: CreateProjectInput }
   | { readonly id: string; readonly op: 'listProjects' }
   | { readonly id: string; readonly op: 'getProject'; readonly projectId: string }
+  | { readonly id: string; readonly op: 'deleteProject'; readonly projectId: string }
   | {
       readonly id: string;
       readonly op: 'createSession';
@@ -70,6 +72,13 @@ export type StorageRpcRequest =
     }
   | { readonly id: string; readonly op: 'listSessions'; readonly projectId: string }
   | { readonly id: string; readonly op: 'getSession'; readonly sessionId: string }
+  | {
+      readonly id: string;
+      readonly op: 'updateSession';
+      readonly sessionId: string;
+      readonly patch: UpdateSessionInput;
+    }
+  | { readonly id: string; readonly op: 'deleteSession'; readonly sessionId: string }
   | {
       readonly id: string;
       readonly op: 'appendEventWithOutbox';
@@ -627,6 +636,10 @@ function handleRequest(req: StorageRpcRequest): unknown {
         | undefined;
       return row ? mapProject(row) : null;
     }
+    case 'deleteProject': {
+      const info = db.prepare('DELETE FROM projects WHERE id = ?').run(req.projectId);
+      return Number(info.changes) > 0;
+    }
     case 'createSession': {
       const now = new Date().toISOString();
       const id = `ses_${crypto.randomUUID()}`;
@@ -668,6 +681,29 @@ function handleRequest(req: StorageRpcRequest): unknown {
         | Record<string, unknown>
         | undefined;
       return row ? mapSession(row) : null;
+    }
+    case 'updateSession': {
+      const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.sessionId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!row) return null;
+      const cur = mapSession(row);
+      const nextTitle = req.patch.title !== undefined ? redactSecrets(req.patch.title) : cur.title;
+      const nextPolicy = req.patch.policyProfile ?? cur.policyProfile;
+      const now = new Date().toISOString();
+      db.prepare(
+        'UPDATE sessions SET title = ?, policy_profile = ?, updated_at = ? WHERE id = ?',
+      ).run(nextTitle, nextPolicy, now, cur.id);
+      return {
+        ...cur,
+        title: nextTitle,
+        policyProfile: nextPolicy,
+        updatedAt: now,
+      } satisfies Session;
+    }
+    case 'deleteSession': {
+      const info = db.prepare('DELETE FROM sessions WHERE id = ?').run(req.sessionId);
+      return Number(info.changes) > 0;
     }
     case 'appendEventWithOutbox': {
       db.exec('BEGIN IMMEDIATE');

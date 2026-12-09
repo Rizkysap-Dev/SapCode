@@ -49,3 +49,9 @@ export const CreateSessionInputSchema = z.object({
   isolationTier: IsolationTierSchema.default('protocol_gated'),
 });
 export type CreateSessionInput = z.infer<typeof CreateSessionInputSchema>;
+
+export const UpdateSessionInputSchema = z.object({
+  title: z.string().min(1).max(200).optional(),
+  policyProfile: PermissionProfileSchema.optional(),
+});
+export type UpdateSessionInput = z.infer<typeof UpdateSessionInputSchema>;

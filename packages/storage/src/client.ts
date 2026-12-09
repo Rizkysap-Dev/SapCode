@@ -37,6 +37,7 @@ import type {
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
+  UpdateSessionInput,
   UpdateSkillInput,
   UpdateTelemetryPreferencesInput,
   UpdateWorkflowDefinitionInput,
@@ -131,6 +132,10 @@ export class StorageClient {
     return this.#call((id) => ({ id, op: 'getProject', projectId }));
   }
 
+  deleteProject(projectId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteProject', projectId }));
+  }
+
   createSession(projectId: string, input: CreateSessionInput): Promise<Session> {
     return this.#call((id) => ({ id, op: 'createSession', projectId, input }));
   }
@@ -141,6 +146,14 @@ export class StorageClient {
 
   getSession(sessionId: string): Promise<Session | null> {
     return this.#call((id) => ({ id, op: 'getSession', sessionId }));
+  }
+
+  updateSession(sessionId: string, patch: UpdateSessionInput): Promise<Session | null> {
+    return this.#call((id) => ({ id, op: 'updateSession', sessionId, patch }));
+  }
+
+  deleteSession(sessionId: string): Promise<boolean> {
+    return this.#call((id) => ({ id, op: 'deleteSession', sessionId }));
   }
 
   appendEventWithOutbox(

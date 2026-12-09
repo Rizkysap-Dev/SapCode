@@ -56,3 +56,21 @@ export const GitCheckpointSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export type GitCheckpoint = z.infer<typeof GitCheckpointSchema>;
+
+export const GitPathsInputSchema = z.object({
+  paths: z.array(z.string().min(1)).min(1),
+});
+export type GitPathsInput = z.infer<typeof GitPathsInputSchema>;
+
+export const GitCommitInputSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  paths: z.array(z.string().min(1)).optional(),
+  disableHooks: z.boolean().optional(),
+});
+export type GitCommitInput = z.infer<typeof GitCommitInputSchema>;
+
+export const GitCommitResultSchema = z.object({
+  commitSha: z.string().min(1),
+  message: z.string().min(1),
+});
+export type GitCommitResult = z.infer<typeof GitCommitResultSchema>;
