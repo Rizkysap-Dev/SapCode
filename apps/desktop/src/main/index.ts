@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 
 interface CoreConnectionInfo {
   readonly ready: true;
@@ -84,7 +84,20 @@ async function boot(): Promise<void> {
     wsBaseUrl: core.wsBaseUrl,
     token: core.token,
     corePid: core.pid,
+    platform: process.platform,
   }));
+
+  ipcMain.handle('sapcode:pick-directory', async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Open Workspace Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0 || !result.filePaths[0]) {
+      return { canceled: true, path: null, name: null };
+    }
+    const chosen = result.filePaths[0];
+    return { canceled: false, path: chosen, name: path.basename(chosen) };
+  });
 
   ipcMain.handle(
     'sapcode:open-external-ide',
@@ -118,10 +131,19 @@ async function boot(): Promise<void> {
   );
 
   const win = new BrowserWindow({
-    width: 1240,
-    height: 820,
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
     show: false,
-    title: 'SapCode',
+    title: 'SapCode Studio',
+    backgroundColor: '#09090b',
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 12 },
+        }
+      : {}),
     webPreferences: {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,

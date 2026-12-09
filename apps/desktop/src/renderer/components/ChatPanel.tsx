@@ -1,14 +1,46 @@
-import React, { useMemo, useState } from 'react';
-import type { AgentDescriptor, EventEnvelopeV1, Session } from '@sapcode/contracts';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AgentDescriptor,
+  EventEnvelopeV1,
+  PermissionProfile,
+  Project,
+  Session,
+} from '@sapcode/contracts';
+import type { SendTurnRequestInput } from '../api.js';
+import {
+  IconArrowUp,
+  IconChevronDown,
+  IconChevronRight,
+  IconFileCode,
+  IconShield,
+  IconStop,
+  IconTerminal,
+  IconWorkflow,
+  IconWrench,
+} from './Icons.js';
+import { MarkdownRenderer } from './MarkdownRenderer.js';
+import { OnboardingLauncher } from './OnboardingLauncher.js';
 
 interface ChatPanelProps {
+  readonly project: Project | null;
+  readonly projects: readonly Project[];
   readonly session: Session | null;
+  readonly branchName: string | null;
   readonly events: readonly EventEnvelopeV1[];
   readonly agents: readonly AgentDescriptor[];
-  readonly onSendTurn: (prompt: string) => Promise<void>;
-  readonly onRespondApproval: (approvalId: string, actionDigest: string, decision: 'allow' | 'deny') => Promise<void>;
+  readonly onPickProjectFolder: () => Promise<void>;
+  readonly onSelectProject: (projectId: string) => void;
+  readonly onQuickStartSession: (runtimeId: string, initialPrompt?: string) => Promise<void>;
+  readonly onOpenExtensions: () => void;
+  readonly onSendTurn: (input: SendTurnRequestInput) => Promise<void>;
+  readonly onRespondApproval: (
+    approvalId: string,
+    actionDigest: string,
+    decision: 'allow' | 'deny',
+  ) => Promise<void>;
   readonly onCancelSession: () => Promise<void>;
   readonly onRecoverSession: () => Promise<void>;
+  readonly onUpdateSessionPolicy: (policyProfile: PermissionProfile) => Promise<void>;
   readonly onHandoffSession: (targetRuntimeId: string) => Promise<void>;
 }
 
@@ -18,15 +50,195 @@ interface PendingApprovalView {
   readonly target?: string;
 }
 
+type TimelineItem =
+  | { readonly kind: 'user'; readonly id: string; readonly seq: number; readonly text: string }
+  | {
+      readonly kind: 'assistant';
+      readonly id: string;
+      readonly startSeq: number;
+      readonly endSeq: number;
+      readonly text: string;
+      readonly streaming: boolean;
+    }
+  | {
+      readonly kind: 'tool';
+      readonly id: string;
+      readonly seq: number;
+      readonly label: string;
+      readonly completed: boolean;
+      readonly payload: Record<string, unknown>;
+    }
+  | { readonly kind: 'error'; readonly id: string; readonly seq: number; readonly text: string };
+
+function extractTextFromEvent(ev: EventEnvelopeV1): string {
+  if (typeof ev.payload.text === 'string' && ev.payload.text.length > 0) {
+    return ev.payload.text;
+  }
+  if (typeof ev.payload.delta === 'string' && ev.payload.delta.length > 0) {
+    return ev.payload.delta;
+  }
+  return '';
+}
+
+function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boolean): TimelineItem[] {
+  const items: TimelineItem[] = [];
+
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i]!;
+    if (ev.type === 'session.status' || ev.type === 'approval.requested' || ev.type === 'approval.resolved') {
+      continue;
+    }
+
+    if (ev.type === 'message.completed' && ev.payload.role === 'user') {
+      const text = extractTextFromEvent(ev) || JSON.stringify(ev.payload);
+      items.push({ kind: 'user', id: ev.eventId, seq: ev.seq, text });
+      continue;
+    }
+
+    if (ev.type === 'error') {
+      const msg =
+        typeof ev.payload.message === 'string'
+          ? ev.payload.message
+          : extractTextFromEvent(ev) || JSON.stringify(ev.payload);
+      items.push({ kind: 'error', id: ev.eventId, seq: ev.seq, text: msg });
+      continue;
+    }
+
+    if (ev.type === 'tool.started' || ev.type === 'tool.completed') {
+      const rawName =
+        typeof ev.payload.tool === 'string'
+          ? ev.payload.tool
+          : typeof ev.payload.method === 'string'
+            ? ev.payload.method
+            : ev.type;
+      items.push({
+        kind: 'tool',
+        id: ev.eventId,
+        seq: ev.seq,
+        label: rawName,
+        completed: ev.type === 'tool.completed',
+        payload: ev.payload,
+      });
+      continue;
+    }
+
+    if (ev.type === 'message.delta' || ev.type === 'message.completed') {
+      const text = extractTextFromEvent(ev);
+      const last = items[items.length - 1];
+
+      if (ev.type === 'message.delta') {
+        if (last && last.kind === 'assistant' && last.streaming) {
+          items[items.length - 1] = {
+            ...last,
+            endSeq: ev.seq,
+            text: last.text + text,
+          };
+        } else {
+          items.push({
+            kind: 'assistant',
+            id: ev.eventId,
+            startSeq: ev.seq,
+            endSeq: ev.seq,
+            text,
+            streaming: true,
+          });
+        }
+        continue;
+      }
+
+      // message.completed for assistant
+      if (last && last.kind === 'assistant' && last.streaming) {
+        const finalText = text.length > 0 ? text : last.text;
+        items[items.length - 1] = {
+          ...last,
+          endSeq: ev.seq,
+          text: finalText,
+          streaming: false,
+        };
+      } else {
+        items.push({
+          kind: 'assistant',
+          id: ev.eventId,
+          startSeq: ev.seq,
+          endSeq: ev.seq,
+          text: text || JSON.stringify(ev.payload),
+          streaming: false,
+        });
+      }
+    }
+  }
+
+  // Only the very last assistant block remains pulsing if session is actively running
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx]!;
+    if (item.kind === 'assistant') {
+      const isLast = idx === items.length - 1;
+      items[idx] = { ...item, streaming: item.streaming && isLast && isRunning };
+    }
+  }
+
+  return items;
+}
+
+function ToolCallAccordion({
+  item,
+}: {
+  readonly item: Extract<TimelineItem, { readonly kind: 'tool' }>;
+}): React.ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="tool-card">
+      <button
+        type="button"
+        className="tool-summary-btn"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <span className="header-actions" style={{ gap: '6px' }}>
+          {expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+          <IconWrench size={13} />
+          <span>{item.label}</span>
+        </span>
+        <span className={`status-pill ${item.completed ? 'status-succeeded' : 'status-running'}`}>
+          {item.completed ? 'done' : 'running'} · #{item.seq}
+        </span>
+      </button>
+      {expanded ? (
+        <pre className="tool-payload-pre">{JSON.stringify(item.payload, null, 2)}</pre>
+      ) : null}
+    </div>
+  );
+}
+
+const MODEL_PRESETS = [
+  { label: 'Default Model', value: '' },
+  { label: 'gpt-5.3-codex', value: 'gpt-5.3-codex' },
+  { label: 'o3', value: 'o3' },
+  { label: 'claude-sonnet-4-5', value: 'claude-sonnet-4-5' },
+  { label: 'claude-opus-4-1', value: 'claude-opus-4-1' },
+];
+
 export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   const [prompt, setPrompt] = useState('');
   const [sending, setSending] = useState(false);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [includeContext, setIncludeContext] = useState(true);
   const [handoffRuntime, setHandoffRuntime] = useState('claude');
+  const [userScrolledUp, setUserScrolledUp] = useState(false);
+  const streamRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveHandoffTarget =
     props.agents.some((a) => a.runtimeId === handoffRuntime)
       ? handoffRuntime
       : (props.agents[0]?.runtimeId ?? handoffRuntime);
+
+  const isRunning =
+    props.session?.status === 'running' || props.session?.status === 'awaiting_approval';
+
+  const timeline = useMemo(
+    () => groupSessionEvents(props.events, isRunning),
+    [props.events, isRunning],
+  );
 
   const pendingApprovals = useMemo<PendingApprovalView[]>(() => {
     const resolvedIds = new Set<string>();
@@ -39,7 +251,8 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     for (const ev of props.events) {
       if (ev.type === 'approval.requested') {
         const approvalId = typeof ev.payload.approvalId === 'string' ? ev.payload.approvalId : '';
-        const actionDigest = typeof ev.payload.actionDigest === 'string' ? ev.payload.actionDigest : '';
+        const actionDigest =
+          typeof ev.payload.actionDigest === 'string' ? ev.payload.actionDigest : '';
         const target = typeof ev.payload.target === 'string' ? ev.payload.target : undefined;
         if (approvalId && actionDigest && !resolvedIds.has(approvalId)) {
           pending.push({
@@ -53,114 +266,193 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     return pending;
   }, [props.events]);
 
-  const isRunning =
-    props.session?.status === 'running' || props.session?.status === 'awaiting_approval';
+  useEffect(() => {
+    setUserScrolledUp(false);
+  }, [props.session?.id]);
 
-  async function handleSubmit(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || userScrolledUp) return;
+    el.scrollTop = el.scrollHeight;
+  }, [timeline, pendingApprovals.length, userScrolledUp]);
+
+  function handleStreamScroll(): void {
+    const el = streamRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setUserScrolledUp(distanceFromBottom > 60);
+  }
+
+  function scrollToBottom(): void {
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    setUserScrolledUp(false);
+  }
+
+  async function handleSubmit(e?: React.FormEvent): Promise<void> {
+    if (e) e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || !props.session || sending) return;
     setSending(true);
     try {
-      await props.onSendTurn(trimmed);
+      await props.onSendTurn({
+        prompt: trimmed,
+        includeProjectContext: includeContext,
+        ...(selectedModel ? { model: selectedModel } : {}),
+      });
       setPrompt('');
+      setUserScrolledUp(false);
     } finally {
       setSending(false);
     }
   }
 
   return (
-    <main className="panel chat-panel" aria-label="Agent session chat">
-      <div className="panel-header">
-        <div>
-          <h2 className="panel-title">
-            {props.session ? props.session.title : 'Select or create a session'}
-          </h2>
-          {props.session ? (
-            <div className="item-sub">
-              Runtime: {props.session.runtimeId} · Policy: {props.session.policyProfile} ·{' '}
-              {props.session.isolationTier}
-            </div>
-          ) : null}
-        </div>
-        <div className="header-actions">
-          {props.session ? (
+    <main className="editorial-chat-panel" aria-label="Agent session chat">
+      {props.session ? (
+        <div className="thread-subbar">
+          <div className="header-actions" style={{ gap: '8px' }}>
+            <span className="mono muted" style={{ fontSize: '11px' }}>
+              {props.session.runtimeId} · {props.session.isolationTier}
+            </span>
             <span className={`status-pill status-${props.session.status}`}>
               {props.session.status}
             </span>
-          ) : null}
-          {props.session ? (
-            <>
+          </div>
+
+          <div className="header-actions">
+            <label className="header-actions" style={{ gap: '4px' }} title="Session permission policy">
+              <IconShield size={12} />
               <select
-                aria-label="Handoff target agent"
-                value={effectiveHandoffTarget}
-                onChange={(e) => setHandoffRuntime(e.target.value)}
+                aria-label="Session policy profile"
+                className="ghost-select"
+                value={props.session.policyProfile}
+                onChange={(e) =>
+                  void props.onUpdateSessionPolicy(e.target.value as PermissionProfile)
+                }
               >
-                {props.agents.length === 0 ? (
-                  <option value="claude">claude</option>
-                ) : (
-                  props.agents.map((a) => (
-                    <option key={a.runtimeId} value={a.runtimeId}>
-                      {a.runtimeId}
-                    </option>
-                  ))
-                )}
+                <option value="strict">strict</option>
+                <option value="balanced">balanced</option>
+                <option value="trusted">trusted</option>
+                <option value="unrestricted">unrestricted</option>
               </select>
-              <button
-                type="button"
-                className="btn-secondary btn-xs"
-                onClick={() => void props.onHandoffSession(effectiveHandoffTarget)}
-              >
-                Handoff
-              </button>
-            </>
-          ) : null}
-          {isRunning ? (
+            </label>
+
+            <select
+              aria-label="Handoff target agent"
+              className="ghost-select"
+              value={effectiveHandoffTarget}
+              onChange={(e) => setHandoffRuntime(e.target.value)}
+            >
+              {props.agents.length === 0 ? (
+                <option value="claude">claude</option>
+              ) : (
+                props.agents.map((a) => (
+                  <option key={a.runtimeId} value={a.runtimeId}>
+                    Handoff → {a.runtimeId}
+                  </option>
+                ))
+              )}
+            </select>
             <button
               type="button"
-              className="btn-secondary"
-              onClick={() => void props.onCancelSession()}
+              className="btn-secondary btn-xs"
+              onClick={() => void props.onHandoffSession(effectiveHandoffTarget)}
             >
-              Cancel Turn
+              Handoff
             </button>
-          ) : null}
-        </div>
-      </div>
 
-      <div className="event-stream">
-        {props.events.length === 0 ? (
-          <div className="empty-state">
-            {props.session
-              ? 'No events yet. Send a prompt below to start a turn.'
-              : 'Pick a project and session on the left to begin.'}
+            {isRunning ? (
+              <button
+                type="button"
+                className="btn-danger btn-xs"
+                onClick={() => void props.onCancelSession()}
+              >
+                <IconStop size={11} />
+                <span>Stop</span>
+              </button>
+            ) : null}
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {props.events.map((ev) => {
-          const isUserMsg = ev.type === 'message.completed' && ev.payload.role === 'user';
-          const text =
-            typeof ev.payload.text === 'string'
-              ? ev.payload.text
-              : typeof ev.payload.delta === 'string'
-                ? ev.payload.delta
-                : JSON.stringify(ev.payload);
-
-          return (
-            <div key={ev.eventId} className={`event-card event-${ev.type.replace('.', '-')} ${isUserMsg ? 'event-user' : ''}`}>
-              <div className="event-meta">
-                <span>{isUserMsg ? 'you' : ev.type}</span>
-                <span>#{ev.seq}</span>
+      <div ref={streamRef} className="event-stream" onScroll={handleStreamScroll}>
+        {!props.project || !props.session ? (
+          <OnboardingLauncher
+            project={props.project}
+            projects={props.projects}
+            agents={props.agents}
+            branchName={props.branchName}
+            onPickProjectFolder={props.onPickProjectFolder}
+            onSelectProject={props.onSelectProject}
+            onQuickStartPrompt={props.onQuickStartSession}
+            onOpenExtensions={props.onOpenExtensions}
+          />
+        ) : timeline.length === 0 ? (
+          <div className="empty-thread-state">
+            <h2 className="panel-title">Ready in {props.project.name}</h2>
+            <p className="welcome-sub">
+              Ask <strong>{props.session.runtimeId}</strong> to inspect files, edit code, run tests, or stage git changes. Project Context injection is {includeContext ? 'ON' : 'OFF'}.
+            </p>
+          </div>
+        ) : (
+          timeline.map((item) => {
+            if (item.kind === 'user') {
+              return (
+                <div key={item.id} className="msg-row">
+                  <div className="msg-user">
+                    <div className="msg-header">
+                      <span>You</span>
+                      <span>#{item.seq}</span>
+                    </div>
+                    <div className="md-p">{item.text}</div>
+                  </div>
+                </div>
+              );
+            }
+            if (item.kind === 'tool') {
+              return <ToolCallAccordion key={item.id} item={item} />;
+            }
+            if (item.kind === 'error') {
+              return (
+                <div key={item.id} className="msg-row">
+                  <div className="msg-error">
+                    <div className="msg-header">
+                      <span>Runtime Error</span>
+                      <span>#{item.seq}</span>
+                    </div>
+                    <div className="md-p">{item.text}</div>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div key={item.id} className="msg-row">
+                <div className="msg-assistant">
+                  <div className="msg-header">
+                    <span className="header-actions" style={{ gap: '6px' }}>
+                      <span>{props.session?.runtimeId ?? 'Assistant'}</span>
+                      {item.streaming ? <span className="msg-streaming-dot" title="Streaming" /> : null}
+                    </span>
+                    <span>
+                      {item.startSeq === item.endSeq
+                        ? `#${item.endSeq}`
+                        : `#${item.startSeq}-${item.endSeq}`}
+                    </span>
+                  </div>
+                  <MarkdownRenderer content={item.text} />
+                </div>
               </div>
-              <div className="event-body">{text}</div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
 
         {props.session?.status === 'interrupted_unknown' ? (
           <div className="approval-card" role="alert">
             <div className="approval-title">Session Interrupted by Daemon Restart</div>
             <div className="item-sub">
-              This session was active when the Core daemon stopped unexpectedly. Review recent events, mark it paused, or send a new prompt to continue.
+              This session was active when the Core daemon stopped unexpectedly. Mark it paused or send a new prompt to continue.
             </div>
             <div className="approval-actions">
               <button
@@ -203,29 +495,90 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
         ))}
       </div>
 
-      <form className="composer" onSubmit={(e) => void handleSubmit(e)}>
-        <textarea
-          aria-label="Agent prompt"
-          rows={3}
-          placeholder={
-            props.session
-              ? 'Ask the agent to inspect, edit, or run commands... (Ctrl/Cmd+Enter to send)'
-              : 'Select a session first'
-          }
-          disabled={!props.session || sending}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-              e.preventDefault();
-              void handleSubmit(e);
-            }
-          }}
-        />
-        <button type="submit" className="btn-primary" disabled={!props.session || sending || !prompt.trim()}>
-          {sending ? 'Sending...' : 'Send'}
+      {userScrolledUp ? (
+        <button type="button" className="btn-secondary jump-bottom-btn" onClick={scrollToBottom}>
+          ↓ Jump to latest
         </button>
-      </form>
+      ) : null}
+
+      {props.session ? (
+        <form className="zen-composer-dock" onSubmit={(e) => void handleSubmit(e)}>
+          <div className="zen-composer">
+            <textarea
+              aria-label="Agent prompt"
+              rows={2}
+              placeholder="Ask SapCode to inspect, refactor, debug, or write tests... (Enter to send)"
+              disabled={!props.session || sending}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleSubmit();
+                }
+              }}
+            />
+            <div className="zen-composer-bar">
+              <div className="zen-composer-icons">
+                <IconFileCode size={13} />
+                <IconWorkflow size={13} />
+                <IconTerminal size={13} />
+              </div>
+
+              <div className="zen-composer-controls">
+                <button
+                  type="button"
+                  className={`pill-toggle ${includeContext ? 'active' : ''}`}
+                  onClick={() => setIncludeContext((prev) => !prev)}
+                  title="Inject pinned project facts & decisions into prompt"
+                >
+                  Context: {includeContext ? 'ON' : 'OFF'}
+                </button>
+                <select
+                  aria-label="Model override"
+                  className="zen-select-ghost"
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                >
+                  {MODEL_PRESETS.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+                {isRunning ? (
+                  <button
+                    type="button"
+                    className="btn-danger-ghost btn-xs"
+                    onClick={() => void props.onCancelSession()}
+                  >
+                    <IconStop size={11} />
+                    <span>Stop</span>
+                  </button>
+                ) : null}
+                <button
+                  type="submit"
+                  className="zen-send-circle"
+                  disabled={!props.session || sending || !prompt.trim()}
+                  title="Send prompt (Enter)"
+                  aria-label="Send prompt"
+                >
+                  <IconArrowUp size={13} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="zen-quiet-strip">
+            <span className="mono muted">
+              {props.project?.name ?? 'workspace'} / {props.branchName ?? 'main'}
+            </span>
+            <span className="mono muted">
+              {props.session.policyProfile} policy · ⌘P Quick File · ⌘K Commands
+            </span>
+          </div>
+        </form>
+      ) : null}
     </main>
   );
 }

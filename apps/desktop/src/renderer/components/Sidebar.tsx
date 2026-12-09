@@ -1,12 +1,49 @@
 import React, { useState } from 'react';
 import type { AgentDescriptor, Project, Session, WorktreeInfo } from '@sapcode/contracts';
+import {
+  IconBlocks,
+  IconBot,
+  IconChevronDown,
+  IconChevronRight,
+  IconDatabase,
+  IconFolder,
+  IconFolderPlus,
+  IconGitBranch,
+  IconMoon,
+  IconPanelLeft,
+  IconPencil,
+  IconPlus,
+  IconSearch,
+  IconSettings,
+  IconStop,
+  IconSun,
+  IconTrash,
+  IconWorkflow,
+  IconX,
+  IconCheck,
+  SapCodeMark,
+} from './Icons.js';
+
+export type StudioSection =
+  | 'workspace'
+  | 'workflows'
+  | 'agents'
+  | 'memory'
+  | 'extensions'
+  | 'system';
 
 interface SidebarProps {
+  readonly width: number;
+  readonly isDarwin: boolean;
+  readonly section: StudioSection;
+  readonly theme: 'dark' | 'light';
   readonly projects: readonly Project[];
   readonly selectedProjectId: string;
   readonly selectedProjectRootPath: string;
   readonly onSelectProject: (projectId: string) => void;
+  readonly onPickProjectFolder: () => Promise<void>;
   readonly onCreateProject: (name: string, rootPath: string) => Promise<void>;
+  readonly onDeleteProject: (projectId: string) => Promise<void>;
   readonly worktrees: readonly WorktreeInfo[];
   readonly onCreateWorktree: (branchName: string, worktreePath: string) => Promise<void>;
   readonly onRemoveWorktree: (worktreePath: string, force: boolean) => Promise<void>;
@@ -14,16 +51,30 @@ interface SidebarProps {
   readonly selectedSessionId: string;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onCreateSession: (title: string, runtimeId: string) => Promise<void>;
+  readonly onRenameSession: (sessionId: string, title: string) => Promise<void>;
+  readonly onDeleteSession: (sessionId: string) => Promise<void>;
+  readonly onSelectSection: (section: StudioSection) => void;
+  readonly onOpenPalette: () => void;
+  readonly onToggleSidebar: () => void;
+  readonly onToggleTheme: () => void;
+  readonly onEmergencyStop: () => void;
   readonly agents: readonly AgentDescriptor[];
 }
 
 export function Sidebar(props: SidebarProps): React.ReactElement {
+  const [showManualPath, setShowManualPath] = useState(false);
+  const [showNewSessionForm, setShowNewSessionForm] = useState(false);
   const [projName, setProjName] = useState('Local Workspace');
   const [projPath, setProjPath] = useState('');
-  const [sessionTitle, setSessionTitle] = useState('New Session');
+  const [sessionTitle, setSessionTitle] = useState('');
   const [selectedRuntime, setSelectedRuntime] = useState(
-    props.agents[0]?.runtimeId ?? 'codex',
+    props.agents.find((a) => a.health.status === 'ready')?.runtimeId ??
+      props.agents[0]?.runtimeId ??
+      'codex',
   );
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const [worktreesOpen, setWorktreesOpen] = useState(false);
   const [wtBranch, setWtBranch] = useState('');
   const [wtPath, setWtPath] = useState('');
   const [dirtyConfirmPath, setDirtyConfirmPath] = useState<string | null>(null);
@@ -33,209 +84,468 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
       ? selectedRuntime
       : (props.agents[0]?.runtimeId ?? selectedRuntime);
 
+  function submitRename(sessionId: string): void {
+    const trimmed = editingTitle.trim();
+    if (!trimmed) {
+      setEditingSessionId(null);
+      return;
+    }
+    void props.onRenameSession(sessionId, trimmed).finally(() => {
+      setEditingSessionId(null);
+    });
+  }
+
   return (
-    <aside className="panel sidebar" aria-label="Workspace navigation">
-      <section className="sidebar-section">
-        <div className="section-header">Projects</div>
-        <form
-          className="stack-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!projPath.trim()) return;
-            void props.onCreateProject(projName.trim() || 'Workspace', projPath.trim()).then(() => {
-              setProjPath('');
-            });
+    <aside
+      className={`quiet-sidebar ${props.isDarwin ? 'darwin' : ''}`}
+      style={{ width: `${props.width}px` }}
+      aria-label="Workspace navigation"
+    >
+      <div className="sb-chrome">
+        <div className="sb-brand">
+          <SapCodeMark size={15} />
+          <span className="sb-brand-name">sapcode</span>
+        </div>
+
+        <div className="sb-chrome-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            title="Command Palette (⌘K)"
+            aria-label="Open command palette"
+            onClick={props.onOpenPalette}
+          >
+            <IconSearch size={13} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Collapse Sidebar (⌘B)"
+            aria-label="Collapse sidebar"
+            onClick={props.onToggleSidebar}
+          >
+            <IconPanelLeft size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="sb-cta-wrap">
+        <button
+          type="button"
+          className="new-thread-btn"
+          onClick={() => {
+            if (!props.selectedProjectId) {
+              void props.onPickProjectFolder();
+              return;
+            }
+            if (showNewSessionForm) {
+              setShowNewSessionForm(false);
+            } else {
+              void props.onCreateSession(`${effectiveRuntime.toUpperCase()} Thread`, effectiveRuntime);
+            }
           }}
         >
-          <input
-            aria-label="Project name"
-            placeholder="Name"
-            value={projName}
-            onChange={(e) => setProjName(e.target.value)}
-          />
-          <input
-            aria-label="Project root path"
-            placeholder="/path/to/repo"
-            value={projPath}
-            onChange={(e) => setProjPath(e.target.value)}
-          />
-          <button type="submit" className="btn-primary">
-            Add Project
-          </button>
-        </form>
-        <div className="item-list">
-          {props.projects.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`list-item ${p.id === props.selectedProjectId ? 'active' : ''}`}
-              onClick={() => props.onSelectProject(p.id)}
-            >
-              <div className="item-title">{p.name}</div>
-              <div className="item-sub">{p.rootPath}</div>
-            </button>
-          ))}
-        </div>
-      </section>
+          <span className="new-thread-left">
+            <IconPlus size={13} className="brand-ico" />
+            <span>{props.selectedProjectId ? 'New thread' : 'Open repository'}</span>
+          </span>
+          <kbd className="quiet-kbd">⌘N</kbd>
+        </button>
+      </div>
 
-      {props.selectedProjectId ? (
-        <>
-          <section className="sidebar-section">
-            <div className="section-header">Sessions</div>
-            <form
-              className="stack-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!sessionTitle.trim()) return;
-                void props.onCreateSession(sessionTitle.trim(), effectiveRuntime);
-              }}
-            >
-              <input
-                aria-label="Session title"
-                placeholder="Session title"
-                value={sessionTitle}
-                onChange={(e) => setSessionTitle(e.target.value)}
-              />
-              <select
-                aria-label="Agent runtime"
-                value={effectiveRuntime}
-                onChange={(e) => setSelectedRuntime(e.target.value)}
+      <div className="sb-scroll-tree">
+        <section className="sb-group">
+          <div className="sb-group-hdr">
+            <span className="section-label">PROJECTS</span>
+            <div className="header-actions" style={{ gap: '2px' }}>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Open repository folder..."
+                aria-label="Open repository folder"
+                onClick={() => void props.onPickProjectFolder()}
               >
-                {props.agents.length === 0 ? (
-                  <option value="codex">codex</option>
-                ) : (
-                  props.agents.map((a) => (
-                    <option key={a.runtimeId} value={a.runtimeId}>
-                      {a.displayName} ({a.health.status})
-                    </option>
-                  ))
-                )}
-              </select>
-              <button type="submit" className="btn-secondary">
-                New Session
+                <IconFolderPlus size={12} />
               </button>
-            </form>
-            <div className="item-list">
-              {props.sessions.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`list-item ${s.id === props.selectedSessionId ? 'active' : ''}`}
-                  onClick={() => props.onSelectSession(s.id)}
-                >
-                  <div className="item-row">
-                    <span className="item-title">{s.title}</span>
-                    <span className={`status-pill status-${s.status}`}>{s.status}</span>
-                  </div>
-                  <div className="item-sub">
-                    {s.runtimeId} · seq {s.lastSeq}
-                  </div>
-                </button>
-              ))}
+              <button
+                type="button"
+                className="icon-btn"
+                title="Add repository by path"
+                aria-label="Toggle manual project path entry"
+                onClick={() => setShowManualPath((prev) => !prev)}
+              >
+                <IconPencil size={11} />
+              </button>
             </div>
-          </section>
+          </div>
 
-          <section className="sidebar-section">
-            <div className="section-header">Worktrees ({props.worktrees.length})</div>
+          {showManualPath ? (
             <form
               className="stack-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!wtBranch.trim() || !wtPath.trim()) return;
-                void props.onCreateWorktree(wtBranch.trim(), wtPath.trim()).then(() => {
-                  setWtBranch('');
-                  setWtPath('');
-                });
+                if (!projPath.trim()) return;
+                void props
+                  .onCreateProject(projName.trim() || 'Workspace', projPath.trim())
+                  .then(() => {
+                    setProjPath('');
+                    setShowManualPath(false);
+                  });
               }}
             >
               <input
-                aria-label="Worktree branch"
-                placeholder="feat/new-branch"
-                value={wtBranch}
-                onChange={(e) => setWtBranch(e.target.value)}
+                aria-label="Project name"
+                placeholder="Workspace name"
+                value={projName}
+                onChange={(e) => setProjName(e.target.value)}
               />
               <input
-                aria-label="Worktree path"
-                placeholder="/tmp/wt-branch"
-                value={wtPath}
-                onChange={(e) => setWtPath(e.target.value)}
+                aria-label="Project root path"
+                placeholder="/path/to/repo"
+                value={projPath}
+                onChange={(e) => setProjPath(e.target.value)}
               />
-              <button type="submit" className="btn-secondary">
-                Create Worktree
+              <button type="submit" className="btn-secondary btn-xs">
+                Add Workspace
               </button>
             </form>
-            <div className="item-list">
-              {props.worktrees.map((wt) => {
-                const isMain = wt.path === props.selectedProjectRootPath;
+          ) : null}
+
+          <div className="sb-items">
+            {props.projects.length === 0 ? (
+              <div className="sb-empty-hint">No workspaces yet. Open a local folder.</div>
+            ) : (
+              props.projects.map((p) => {
+                const isProjAct = p.id === props.selectedProjectId;
                 return (
-                  <div key={wt.path} className="worktree-card">
-                    <div className="item-row">
-                      <span className="item-title">{wt.branch ?? 'detached'}</span>
-                      {wt.locked ? (
-                        <span className="status-pill status-awaiting_approval">locked</span>
-                      ) : isMain ? (
-                        <span className="status-pill">main</span>
-                      ) : null}
+                  <div key={p.id} className="sb-project-block">
+                    <div className={`sb-row-wrap ${isProjAct ? 'active' : ''}`}>
+                      <button
+                        type="button"
+                        className={`sb-proj-btn ${isProjAct ? 'active' : ''}`}
+                        title={p.rootPath}
+                        onClick={() => props.onSelectProject(p.id)}
+                      >
+                        <IconFolder size={13} className={isProjAct ? 'brand-ico' : ''} />
+                        <span className="sb-row-title">{p.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn sb-hover-btn"
+                        title="Remove workspace"
+                        aria-label={`Remove workspace ${p.name}`}
+                        onClick={() => void props.onDeleteProject(p.id)}
+                      >
+                        <IconTrash size={11} />
+                      </button>
                     </div>
-                    <div className="item-sub">{wt.path}</div>
-                    {!isMain ? (
-                      <div className="wt-actions">
-                        {dirtyConfirmPath === wt.path ? (
-                          <>
-                            <span className="warn-text">Dirty! Force remove?</span>
-                            <button
-                              type="button"
-                              className="btn-danger btn-xs"
-                              onClick={() => {
-                                setDirtyConfirmPath(null);
-                                void props.onRemoveWorktree(wt.path, true);
-                              }}
-                            >
-                              Force
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-secondary btn-xs"
-                              onClick={() => setDirtyConfirmPath(null)}
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
+
+                    {isProjAct ? (
+                      <div className="sb-nested-threads">
+                        <div className="sb-sub-hdr">
+                          <span>Threads ({props.sessions.length})</span>
                           <button
                             type="button"
-                            className="btn-secondary btn-xs"
-                            onClick={() => {
-                              void props.onRemoveWorktree(wt.path, false).catch(() => {
-                                setDirtyConfirmPath(wt.path);
+                            className="icon-btn"
+                            title="Configure new thread"
+                            aria-label="Toggle custom new thread form"
+                            onClick={() => setShowNewSessionForm((prev) => !prev)}
+                          >
+                            <IconPlus size={11} />
+                          </button>
+                        </div>
+
+                        {showNewSessionForm ? (
+                          <form
+                            className="stack-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const title =
+                                sessionTitle.trim() || `${effectiveRuntime.toUpperCase()} Thread`;
+                              void props.onCreateSession(title, effectiveRuntime).then(() => {
+                                setSessionTitle('');
+                                setShowNewSessionForm(false);
                               });
                             }}
                           >
-                            Remove
-                          </button>
-                        )}
+                            <input
+                              aria-label="Session title"
+                              placeholder="Thread title..."
+                              value={sessionTitle}
+                              onChange={(e) => setSessionTitle(e.target.value)}
+                            />
+                            <div className="header-actions">
+                              <select
+                                aria-label="Agent runtime"
+                                style={{ flex: 1, minWidth: 0 }}
+                                value={effectiveRuntime}
+                                onChange={(e) => setSelectedRuntime(e.target.value)}
+                              >
+                                {props.agents.length === 0 ? (
+                                  <option value="codex">codex</option>
+                                ) : (
+                                  props.agents.map((a) => (
+                                    <option key={a.runtimeId} value={a.runtimeId}>
+                                      {a.runtimeId} ({a.health.status})
+                                    </option>
+                                  ))
+                                )}
+                              </select>
+                              <button type="submit" className="btn-cta btn-xs">
+                                Create
+                              </button>
+                            </div>
+                          </form>
+                        ) : null}
+
+                        {props.sessions.map((s) => {
+                          const isSessAct =
+                            props.section === 'workspace' && s.id === props.selectedSessionId;
+                          return (
+                            <div
+                              key={s.id}
+                              className={`sb-thread-wrap ${isSessAct ? 'active' : ''}`}
+                            >
+                              {editingSessionId === s.id ? (
+                                <form
+                                  className="header-actions"
+                                  style={{ flex: 1, padding: '2px 4px' }}
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    submitRename(s.id);
+                                  }}
+                                >
+                                  <input
+                                    aria-label="Edit session title"
+                                    value={editingTitle}
+                                    autoFocus
+                                    style={{ flex: 1, minWidth: 0 }}
+                                    onChange={(e) => setEditingTitle(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') setEditingSessionId(null);
+                                    }}
+                                  />
+                                  <button type="submit" className="icon-btn" aria-label="Save title">
+                                    <IconCheck size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    aria-label="Cancel rename"
+                                    onClick={() => setEditingSessionId(null)}
+                                  >
+                                    <IconX size={12} />
+                                  </button>
+                                </form>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={`sb-thread-btn ${isSessAct ? 'active' : ''}`}
+                                    onClick={() => props.onSelectSession(s.id)}
+                                  >
+                                    {isSessAct ? (
+                                      <span className="sb-active-bar" />
+                                    ) : (
+                                      <span className={`sb-status-dot st-${s.status}`} />
+                                    )}
+                                    <span className="sb-thread-col">
+                                      <span className="sb-thread-title">{s.title}</span>
+                                      <span className="sb-thread-meta">
+                                        {s.runtimeId} · {s.status}
+                                      </span>
+                                    </span>
+                                  </button>
+                                  <div className="sb-hover-actions">
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title="Rename thread"
+                                      aria-label={`Rename session ${s.title}`}
+                                      onClick={() => {
+                                        setEditingSessionId(s.id);
+                                        setEditingTitle(s.title);
+                                      }}
+                                    >
+                                      <IconPencil size={11} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title="Delete thread"
+                                      aria-label={`Delete session ${s.title}`}
+                                      onClick={() => void props.onDeleteSession(s.id)}
+                                    >
+                                      <IconTrash size={11} />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          className="sb-wt-toggle"
+                          onClick={() => setWorktreesOpen((prev) => !prev)}
+                        >
+                          <span className="header-actions" style={{ gap: '6px' }}>
+                            <IconGitBranch size={11} />
+                            <span>Worktrees ({props.worktrees.length})</span>
+                          </span>
+                          {worktreesOpen ? (
+                            <IconChevronDown size={12} />
+                          ) : (
+                            <IconChevronRight size={12} />
+                          )}
+                        </button>
+
+                        {worktreesOpen ? (
+                          <div className="sb-wt-list">
+                            <form
+                              className="stack-form"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (!wtBranch.trim() || !wtPath.trim()) return;
+                                void props
+                                  .onCreateWorktree(wtBranch.trim(), wtPath.trim())
+                                  .then(() => {
+                                    setWtBranch('');
+                                    setWtPath('');
+                                  });
+                              }}
+                            >
+                              <input
+                                aria-label="Worktree branch"
+                                placeholder="wt/feature-branch"
+                                value={wtBranch}
+                                onChange={(e) => setWtBranch(e.target.value)}
+                              />
+                              <input
+                                aria-label="Worktree path"
+                                placeholder="/tmp/wt-feature"
+                                value={wtPath}
+                                onChange={(e) => setWtPath(e.target.value)}
+                              />
+                              <button type="submit" className="btn-secondary btn-xs">
+                                Create Worktree
+                              </button>
+                            </form>
+
+                            {props.worktrees.map((wt) => {
+                              const isMain = wt.path === props.selectedProjectRootPath;
+                              return (
+                                <div key={wt.path} className="sb-wt-card">
+                                  <div className="item-row">
+                                    <span className="mono" style={{ fontSize: '11px' }}>
+                                      {wt.branch ?? 'detached'}
+                                    </span>
+                                    {isMain ? (
+                                      <span className="muted" style={{ fontSize: '10px' }}>
+                                        root
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {!isMain ? (
+                                    <div className="wt-actions">
+                                      {dirtyConfirmPath === wt.path ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className="btn-danger btn-xs"
+                                            onClick={() => {
+                                              setDirtyConfirmPath(null);
+                                              void props.onRemoveWorktree(wt.path, true);
+                                            }}
+                                          >
+                                            Force
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn-ghost btn-xs"
+                                            onClick={() => setDirtyConfirmPath(null)}
+                                          >
+                                            Cancel
+                                          </button>
+                                        </>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="btn-ghost btn-xs"
+                                          onClick={() => {
+                                            void props.onRemoveWorktree(wt.path, false).catch(() => {
+                                              setDirtyConfirmPath(wt.path);
+                                            });
+                                          }}
+                                        >
+                                          Remove
+                                        </button>
+                                      )}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
                 );
-              })}
-            </div>
-          </section>
-        </>
-      ) : null}
+              })
+            )}
+          </div>
+        </section>
+      </div>
 
-      <section className="sidebar-section">
-        <div className="section-header">Agents Health</div>
-        <div className="item-list">
-          {props.agents.map((a) => (
-            <div key={a.runtimeId} className="agent-row" title={a.health.diagnostic ?? a.health.status}>
-              <span className={`health-dot health-${a.health.status}`} />
-              <span className="agent-name">{a.runtimeId}</span>
-              <span className="item-sub">{a.health.version ?? a.health.status}</span>
-            </div>
-          ))}
+      <nav className="quiet-utility-nav" aria-label="Studio views">
+        {(
+          [
+            ['workflows', 'Workflows', IconWorkflow],
+            ['agents', 'Bots & Swarm', IconBot],
+            ['memory', 'Scoped Memory', IconDatabase],
+            ['extensions', 'MCP & Models', IconBlocks],
+            ['system', 'Settings & Vault', IconSettings],
+          ] as const
+        ).map(([id, label, IconComp]) => {
+          const isA = props.section === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`quiet-nav-btn ${isA ? 'active' : ''}`}
+              onClick={() => props.onSelectSection(id)}
+            >
+              {isA ? <span className="sb-active-bar" /> : null}
+              <IconComp size={13} className={isA ? 'brand-ico' : ''} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+
+        <div className="sb-bottom-tools">
+          <button
+            type="button"
+            className="icon-btn"
+            title={props.theme === 'dark' ? 'Switch to Light Porcelain' : 'Switch to Dark Obsidian'}
+            aria-label="Toggle color theme"
+            onClick={props.onToggleTheme}
+          >
+            {props.theme === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+          </button>
+
+          <button
+            type="button"
+            className="btn-danger-ghost btn-xs"
+            title="Emergency Stop all sessions & PTYs"
+            onClick={props.onEmergencyStop}
+          >
+            <IconStop size={11} />
+            <span>Stop All</span>
+          </button>
         </div>
-      </section>
+      </nav>
     </aside>
   );
 }

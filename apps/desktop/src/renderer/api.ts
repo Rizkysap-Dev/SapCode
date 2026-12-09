@@ -15,6 +15,8 @@ import type {
   EventEnvelopeV1,
   FileEntry,
   GitCheckpoint,
+  GitCommitInput,
+  GitCommitResult,
   GitDiffResult,
   GitStatus,
   HandoffBundle,
@@ -42,6 +44,7 @@ import type {
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateMemoryEntryInput,
+  UpdateSessionInput,
   UpdateSkillInput,
   UpdateTelemetryPreferencesInput,
   WorkflowDefinition,
@@ -65,6 +68,13 @@ export interface DesktopCoreConnection {
   readonly wsBaseUrl: string;
   readonly token: string;
   readonly corePid: number;
+  readonly platform?: string;
+}
+
+export interface DirectoryPickerResult {
+  readonly canceled: boolean;
+  readonly path: string | null;
+  readonly name: string | null;
 }
 
 declare global {
@@ -72,6 +82,7 @@ declare global {
     sapcodeDesktop?: {
       getCoreConnection(): Promise<DesktopCoreConnection>;
       notifyReady(payload: { readonly healthOk: boolean }): void;
+      pickDirectory(): Promise<DirectoryPickerResult>;
       openExternalIde(payload: {
         readonly targetPath: string;
         readonly ide: ExternalIdeKind;
@@ -119,12 +130,24 @@ export class CoreApiClient {
     return this.#request<Project>('POST', '/v1/projects', { name, rootPath });
   }
 
+  async deleteProject(projectId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>('DELETE', `/v1/projects/${encodeURIComponent(projectId)}`);
+  }
+
   async listSessions(projectId: string): Promise<Session[]> {
     return this.#request<Session[]>('GET', `/v1/projects/${encodeURIComponent(projectId)}/sessions`);
   }
 
   async createSession(projectId: string, input: Partial<CreateSessionInput> & { readonly title: string }): Promise<Session> {
     return this.#request<Session>('POST', `/v1/projects/${encodeURIComponent(projectId)}/sessions`, input);
+  }
+
+  async updateSession(sessionId: string, patch: UpdateSessionInput): Promise<Session> {
+    return this.#request<Session>('PATCH', `/v1/sessions/${encodeURIComponent(sessionId)}`, patch);
+  }
+
+  async deleteSession(sessionId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}`);
   }
 
   async listEvents(sessionId: string, afterSeq = 0): Promise<EventEnvelopeV1[]> {
@@ -416,6 +439,14 @@ export class CoreApiClient {
     );
   }
 
+  async listFileIndex(projectId: string): Promise<string[]> {
+    const res = await this.#request<{ readonly files: string[] }>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/files/index`,
+    );
+    return res.files;
+  }
+
   async listFiles(projectId: string, dir = '.'): Promise<FileEntry[]> {
     return this.#request<FileEntry[]>(
       'GET',
@@ -442,10 +473,44 @@ export class CoreApiClient {
     return this.#request<GitStatus>('GET', `/v1/projects/${encodeURIComponent(projectId)}/git/status`);
   }
 
-  async getGitDiff(projectId: string, staged = false): Promise<GitDiffResult> {
+  async getGitDiff(projectId: string, staged = false, filePath?: string): Promise<GitDiffResult> {
+    const q = new URLSearchParams({ staged: staged ? 'true' : 'false' });
+    if (filePath) q.set('filePath', filePath);
     return this.#request<GitDiffResult>(
       'GET',
-      `/v1/projects/${encodeURIComponent(projectId)}/git/diff?staged=${staged ? 'true' : 'false'}`,
+      `/v1/projects/${encodeURIComponent(projectId)}/git/diff?${q.toString()}`,
+    );
+  }
+
+  async stageGitFiles(projectId: string, paths: readonly string[]): Promise<GitStatus> {
+    return this.#request<GitStatus>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/stage`,
+      { paths },
+    );
+  }
+
+  async unstageGitFiles(projectId: string, paths: readonly string[]): Promise<GitStatus> {
+    return this.#request<GitStatus>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/unstage`,
+      { paths },
+    );
+  }
+
+  async discardGitFiles(projectId: string, paths: readonly string[]): Promise<GitStatus> {
+    return this.#request<GitStatus>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/discard`,
+      { paths },
+    );
+  }
+
+  async commitGitChanges(projectId: string, input: GitCommitInput): Promise<GitCommitResult> {
+    return this.#request<GitCommitResult>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
+      input,
     );
   }
 
