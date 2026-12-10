@@ -102,6 +102,17 @@ if (!hasSingleInstance) {
 }
 
 function resolveCoreDaemonPath(): string {
+  const envDaemon = process.env.SAPCODE_CORE_DAEMON_PATH;
+  if (envDaemon && fs.existsSync(envDaemon)) {
+    return envDaemon;
+  }
+  if (app.isPackaged) {
+    const packagedDaemon = path.join(process.resourcesPath, 'core-runtime', 'dist', 'daemon.js');
+    if (!fs.existsSync(packagedDaemon)) {
+      throw new Error(`Packaged Core daemon not found at ${packagedDaemon}`);
+    }
+    return packagedDaemon;
+  }
   const coreEntry = fileURLToPath(import.meta.resolve('@sapcode/core'));
   const daemonPath = path.join(path.dirname(coreEntry), 'daemon.js');
   if (!fs.existsSync(daemonPath)) {
@@ -110,18 +121,38 @@ function resolveCoreDaemonPath(): string {
   return daemonPath;
 }
 
+function resolvePtyHostPath(): string | undefined {
+  const envBin = process.env.SAPCODE_PTY_HOST_BIN;
+  if (envBin && fs.existsSync(envBin)) {
+    return envBin;
+  }
+  if (app.isPackaged) {
+    const exeName = process.platform === 'win32' ? 'sapcode-pty-host.exe' : 'sapcode-pty-host';
+    const packagedBin = path.join(process.resourcesPath, 'bin', exeName);
+    if (fs.existsSync(packagedBin)) {
+      return packagedBin;
+    }
+  }
+  return undefined;
+}
+
 function spawnDetachedCore(targetDbPath: string): Promise<CoreConnectionInfo> {
   if (targetDbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
   }
   const daemonPath = resolveCoreDaemonPath();
-  const nodeBin = process.env.SAPCODE_NODE_BIN ?? 'node';
+  const ptyHostPath = resolvePtyHostPath();
+  const explicitNode = process.env.SAPCODE_NODE_BIN;
+  const usePackagedElectronNode = !explicitNode && app.isPackaged;
+  const nodeBin = explicitNode ?? (app.isPackaged ? process.execPath : 'node');
 
   const child = spawn(nodeBin, [daemonPath], {
     detached: true,
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     env: {
       ...process.env,
+      ...(usePackagedElectronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+      ...(ptyHostPath ? { SAPCODE_PTY_HOST_BIN: ptyHostPath } : {}),
       SAPCODE_DB_PATH: targetDbPath,
       SAPCODE_PORT: '0',
     },
@@ -277,6 +308,7 @@ async function boot(): Promise<void> {
             baseUrl: core.baseUrl,
             token: core.token,
             healthOk: payload.healthOk,
+            packaged: app.isPackaged,
           }),
       );
       app.quit();

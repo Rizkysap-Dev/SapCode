@@ -16,11 +16,15 @@ pnpm install
 pnpm check
 pnpm check:release
 pnpm --filter @sapcode/desktop smoke
+pnpm package:mac
+pnpm smoke:packaged
 ```
 
 - `pnpm check` validates repo boundaries, `oxlint --deny-warnings`, Strict TypeScript builds & `tsc --noEmit` across all workspace packages/apps, Rust unit tests + release binary build, and all Vitest suites.
 - `pnpm check:release` validates public governance notices, `Apache-2.0` package metadata consistency, compiled workspace artifacts, and computes SHA-256 digests for key release outputs.
-- `pnpm --filter @sapcode/desktop smoke` launches the packaged Electron shell, verifies Core daemon detachment across Electron exit, and validates health, projects, agents, context, FTS5 memory, custom agents, OS sandboxing, node pairing/revocation, deterministic workflows, and redacted system diagnostics.
+- `pnpm --filter @sapcode/desktop smoke` launches the Electron shell, verifies Core daemon detachment across Electron exit, and validates health, projects, agents, context, FTS5 memory, custom agents, OS sandboxing, node pairing/revocation, deterministic workflows, and redacted system diagnostics.
+- `pnpm package:mac` builds a standalone macOS application bundle (`apps/desktop/release/SapCode.app`), compressed installer image (`apps/desktop/release/SapCode-0.1.0-<arch>.dmg`), and `apps/desktop/release/SHA256SUMS.txt` containing the bundled `core-runtime` and native `sapcode-pty-host` binary. By default builds are ad-hoc signed for local distribution; sign with your Apple Developer ID certificate and notarize via `xcrun notarytool` before public release.
+- `pnpm smoke:packaged` launches the packaged `SapCode.app/Contents/MacOS/SapCode` executable directly (with system `node` stripped from `PATH`) to verify standalone Electron-as-Node daemon spawning, bundled `sapcode-pty-host` execution, SQLite schema v8, and redacted diagnostics.
 
 ---
 

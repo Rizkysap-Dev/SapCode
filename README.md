@@ -26,7 +26,12 @@ pnpm install
 pnpm check
 pnpm check:release
 pnpm --filter @sapcode/desktop smoke
+pnpm test:e2e
+pnpm package:mac
+pnpm smoke:packaged
 ```
+
+On macOS, `pnpm package:mac` produces `apps/desktop/release/SapCode.app`, `apps/desktop/release/SapCode-0.1.0-<arch>.dmg`, and `SHA256SUMS.txt` with standalone bundled Core daemon and native Rust PTY host.
 
 See [docs/OPERATIONS_AND_RECOVERY.md](./docs/OPERATIONS_AND_RECOVERY.md) for installation, SQLite migration rollback/recovery, redacted diagnostics export, and opt-in telemetry guarantees.
 

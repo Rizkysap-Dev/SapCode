@@ -23,6 +23,7 @@ Thumbs.db
 node_modules/
 dist/
 out/
+release/
 target/
 *.tsbuildinfo
 coverage/
