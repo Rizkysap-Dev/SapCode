@@ -16,6 +16,7 @@ import {
   listWorktrees,
   mergeBranch,
   removeWorktree,
+  restoreHiddenCheckpoint,
   runGit,
   stageFiles,
   unstageFiles,
@@ -148,5 +149,30 @@ describe('@sapcode/git worktrees, checkpoints & safety', () => {
     expect(sha.length).toBeGreaterThanOrEqual(7);
     status = await getGitStatus(repoDir);
     expect(status.clean).toBe(true);
+  });
+
+  it('synthesizes unified diff for untracked files and restores hidden checkpoints cleanly', async () => {
+    const repoDir = await initRepo();
+    fs.writeFileSync(path.join(repoDir, 'new-feature.ts'), 'export const feature = "alpha";\n');
+
+    const allDiff = await getGitDiff(repoDir);
+    expect(allDiff.diff).toContain('--- /dev/null');
+    expect(allDiff.diff).toContain('+++ b/new-feature.ts');
+    expect(allDiff.diff).toContain('+export const feature = "alpha";');
+
+    const singleDiff = await getGitDiff(repoDir, { filePath: 'new-feature.ts' });
+    expect(singleDiff.diff).toContain('+export const feature = "alpha";');
+
+    // Capture checkpoint before modifying app.ts, modify app.ts, then restore checkpoint
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const value = "checkpoint-state";\n');
+    await createHiddenCheckpoint(repoDir, 'cp-restore-1');
+
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const value = "later-edit";\n');
+    const restoreRes = await restoreHiddenCheckpoint(repoDir, 'cp-restore-1');
+    expect(restoreRes.restored).toBe(true);
+    expect(fs.readFileSync(path.join(repoDir, 'app.ts'), 'utf8')).toBe(
+      'export const value = "checkpoint-state";\n',
+    );
+    await expect(restoreHiddenCheckpoint(repoDir, '../bad')).rejects.toBeInstanceOf(GitOperationError);
   });
 });

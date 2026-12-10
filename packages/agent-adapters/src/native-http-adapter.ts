@@ -430,6 +430,50 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     return headers;
   }
 
+  async listModels(): Promise<string[]> {
+    const resolved = await this.#resolveApiKey(true);
+    const endpoint = buildProviderEndpoint(this.#config.baseUrl, this.#config.kind, 'models');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(this.#config.timeoutMs, 10_000));
+    try {
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers: this.#buildHeaders(resolved.apiKey),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        const safeDetail = redactSecrets(errBody.slice(0, 300));
+        throw new Error(
+          `Failed to list models from ${this.#config.displayName} (HTTP ${res.status})${safeDetail ? `: ${safeDetail}` : ''}`,
+        );
+      }
+      const payload = (await res.json()) as {
+        data?: ReadonlyArray<{ id?: unknown }>;
+        models?: ReadonlyArray<{ name?: unknown; id?: unknown }>;
+      };
+      const ids = new Set<string>();
+      if (Array.isArray(payload.data)) {
+        for (const item of payload.data) {
+          if (item && typeof item.id === 'string' && item.id.trim().length > 0) {
+            ids.add(item.id.trim());
+          }
+        }
+      }
+      if (Array.isArray(payload.models)) {
+        for (const item of payload.models) {
+          const val = typeof item?.id === 'string' ? item.id : item?.name;
+          if (typeof val === 'string' && val.trim().length > 0) {
+            ids.add(val.trim());
+          }
+        }
+      }
+      return Array.from(ids).sort((a, b) => a.localeCompare(b));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async healthCheck(): Promise<AgentHealth> {
     if (!this.#config.enabled) {
       return {
@@ -518,18 +562,53 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     model: string,
     ctx: { readonly sessionId: string; readonly runId: string; readonly correlationId: string },
     onEvent: AgentEventListener,
-  ): Promise<{ readonly text: string; readonly toolCalls: ParsedToolCall[] }> {
+  ): Promise<{
+    readonly text: string;
+    readonly toolCalls: ParsedToolCall[];
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  }> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.#config.timeoutMs);
     state.abortController = controller;
 
     let accumulatedText = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
     const openAiToolAcc = new Map<number, { id: string; name: string; arguments: string }>();
     const anthropicToolAcc = new Map<
       number,
       { id: string; name: string; inputJson: string; parsedInput?: Record<string, unknown> }
     >();
     const finalizedJsonCalls: ParsedToolCall[] = [];
+
+    const recordUsage = (raw: Record<string, unknown>) => {
+      const msgUsage =
+        raw.message && typeof raw.message === 'object'
+          ? (raw.message as { usage?: unknown }).usage
+          : undefined;
+      const usageObj =
+        raw.usage && typeof raw.usage === 'object'
+          ? (raw.usage as Record<string, unknown>)
+          : msgUsage && typeof msgUsage === 'object'
+            ? (msgUsage as Record<string, unknown>)
+            : null;
+      if (!usageObj) return;
+      const promptTok =
+        typeof usageObj.prompt_tokens === 'number'
+          ? usageObj.prompt_tokens
+          : typeof usageObj.input_tokens === 'number'
+            ? usageObj.input_tokens
+            : 0;
+      const compTok =
+        typeof usageObj.completion_tokens === 'number'
+          ? usageObj.completion_tokens
+          : typeof usageObj.output_tokens === 'number'
+            ? usageObj.output_tokens
+            : 0;
+      if (promptTok > 0) inputTokens = Math.max(inputTokens, promptTok);
+      if (compTok > 0) outputTokens = Math.max(outputTokens, compTok);
+    };
 
     try {
       let response: Response | null = null;
@@ -615,6 +694,7 @@ export class NativeHttpModelAdapter implements AgentAdapter {
             }
 
             if (this.#config.kind === 'openai-compatible') {
+              recordUsage(parsed);
               const deltaText = extractOpenAiDeltaText(parsed);
               if (deltaText.length > 0) {
                 const safeDelta = redactSecrets(deltaText);
@@ -630,6 +710,7 @@ export class NativeHttpModelAdapter implements AgentAdapter {
               }
               accumulateOpenAiDeltaToolCalls(parsed, openAiToolAcc);
             } else {
+              recordUsage(parsed);
               const deltaText = extractAnthropicDeltaText(parsed);
               if (deltaText.length > 0) {
                 const safeDelta = redactSecrets(deltaText);
@@ -649,6 +730,7 @@ export class NativeHttpModelAdapter implements AgentAdapter {
         }
       } else {
         const json = (await response.json()) as Record<string, unknown>;
+        recordUsage(json);
         const text =
           this.#config.kind === 'openai-compatible'
             ? extractOpenAiDeltaText(json)
@@ -699,7 +781,7 @@ export class NativeHttpModelAdapter implements AgentAdapter {
       }
     }
 
-    return { text: accumulatedText, toolCalls };
+    return { text: accumulatedText, toolCalls, inputTokens, outputTokens };
   }
 
   async #requestUserApproval(
@@ -765,6 +847,9 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     const runId = `run_${crypto.randomUUID()}`;
     const correlationId = `cor_${sessionId}`;
     const ctx = { sessionId, runId, correlationId };
+    const turnStartedAt = Date.now();
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
 
     let externalTools: readonly NativeExternalToolSpec[] = [];
     if (this.#mcpBridge && state.config.projectId) {
@@ -809,6 +894,8 @@ export class NativeHttpModelAdapter implements AgentAdapter {
           onEvent,
         );
         if (state.cancelled) return;
+        totalInputTokens += response.inputTokens;
+        totalOutputTokens += response.outputTokens;
 
         if (response.toolCalls.length === 0) {
           workingOpenAi.push({ role: 'assistant', content: response.text });
@@ -821,7 +908,15 @@ export class NativeHttpModelAdapter implements AgentAdapter {
             makeEnvelope(
               { ...ctx, seq: state.seq },
               'message.completed',
-              { text: response.text, model },
+              {
+                text: response.text,
+                model,
+                usage: {
+                  inputTokens: totalInputTokens,
+                  outputTokens: totalOutputTokens,
+                  latencyMs: Math.max(0, Date.now() - turnStartedAt),
+                },
+              },
             ),
           );
           return;

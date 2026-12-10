@@ -152,6 +152,34 @@ export async function getGitStatus(repoPath: string): Promise<GitStatus> {
   };
 }
 
+const MAX_UNTRACKED_DIFF_BYTES = 128 * 1024;
+const MAX_UNTRACKED_DIFF_FILES = 20;
+
+function buildUntrackedUnifiedDiff(repoPath: string, relPath: string): string {
+  try {
+    const absPath = assertPathWithinRoot(repoPath, relPath, { allowGitMetadata: false });
+    const stat = fs.statSync(absPath);
+    if (!stat.isFile()) return '';
+    if (stat.size > MAX_UNTRACKED_DIFF_BYTES) {
+      return `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,1 @@\n+[File exceeds 128 KB diff preview limit (${stat.size} bytes)]\n`;
+    }
+    const buf = fs.readFileSync(absPath);
+    if (buf.includes(0)) {
+      return `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\nBinary files /dev/null and b/${relPath} differ\n`;
+    }
+    const text = buf.toString('utf8');
+    const rawLines = text.split(/\r?\n/);
+    if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
+      rawLines.pop();
+    }
+    const lineCount = rawLines.length;
+    const plusLines = rawLines.map((l) => `+${l}`).join('\n');
+    return `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lineCount} @@\n${plusLines}\n`;
+  } catch {
+    return '';
+  }
+}
+
 export async function getGitDiff(
   repoPath: string,
   options: { readonly staged?: boolean; readonly filePath?: string } = {},
@@ -168,8 +196,34 @@ export async function getGitDiff(
   }
 
   const res = await runGit(repoPath, args);
+  let diffText = res.stdout;
+
+  if (!staged) {
+    const status = await getGitStatus(repoPath);
+    if (safeFilePath !== undefined) {
+      if (diffText.trim().length === 0) {
+        const isUntracked = status.files.some(
+          (f) => f.path === safeFilePath && f.indexStatus === '?' && f.worktreeStatus === '?',
+        );
+        if (isUntracked) {
+          diffText = buildUntrackedUnifiedDiff(repoPath, safeFilePath);
+        }
+      }
+    } else {
+      const untracked = status.files
+        .filter((f) => f.indexStatus === '?' && f.worktreeStatus === '?')
+        .slice(0, MAX_UNTRACKED_DIFF_FILES);
+      const chunks = untracked
+        .map((f) => buildUntrackedUnifiedDiff(repoPath, f.path))
+        .filter(Boolean);
+      if (chunks.length > 0) {
+        diffText = diffText ? `${diffText.replace(/\s+$/u, '')}\n${chunks.join('')}` : chunks.join('');
+      }
+    }
+  }
+
   return {
-    diff: res.stdout,
+    diff: diffText,
     staged,
     ...(safeFilePath !== undefined ? { filePath: safeFilePath } : {}),
   };
@@ -375,6 +429,24 @@ export async function listHiddenCheckpoints(repoPath: string): Promise<GitCheckp
     const id = refName.replace(/^refs\/sapcode\/checkpoints\//, '');
     return { id, refName, commitSha, createdAt };
   });
+}
+
+export async function restoreHiddenCheckpoint(
+  repoPath: string,
+  checkpointId: string,
+): Promise<{ readonly restored: true; readonly checkpointId: string; readonly commitSha: string }> {
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(checkpointId)) {
+    throw new GitOperationError(
+      'INVALID_CHECKPOINT_ID',
+      'Checkpoint ID must match ^[A-Za-z0-9._-]{1,80}$',
+    );
+  }
+  const refName = `refs/sapcode/checkpoints/${checkpointId}`;
+  const rev = await runGit(repoPath, ['rev-parse', '--verify', refName]);
+  const commitSha = rev.stdout.trim();
+  await runGit(repoPath, ['checkout', commitSha, '--', '.']);
+  await runGit(repoPath, ['reset']);
+  return { restored: true, checkpointId, commitSha };
 }
 
 export async function mergeBranch(

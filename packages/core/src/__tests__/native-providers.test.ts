@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runGit } from '@sapcode/git';
 import { FailClosedUnavailableVault, InMemoryTestVault } from '@sapcode/security';
 import { startCoreServer, type CoreServerHandle } from '../index.js';
 
@@ -371,6 +372,12 @@ describe('@sapcode/core AGT-05 Native Providers & OS Keychain Vault API', () => 
     const dir = makeTempDir('sapcode-sprint-a-core-');
     const repoDir = path.join(dir, 'repo');
     fs.mkdirSync(repoDir);
+    await runGit(repoDir, ['init', '-b', 'main']);
+    await runGit(repoDir, ['config', 'user.name', 'SapCode']);
+    await runGit(repoDir, ['config', 'user.email', 'sapcode@local']);
+    fs.writeFileSync(path.join(repoDir, 'README.md'), '# Repo\n', 'utf8');
+    await runGit(repoDir, ['add', '.']);
+    await runGit(repoDir, ['commit', '-m', 'init']);
     const dbPath = path.join(dir, 'core.sqlite');
     const vault = new InMemoryTestVault();
     await vault.setSecret('mcp_env_secret', 'sk-mcp-decrypted-token-888888');
@@ -512,5 +519,74 @@ rl.on('line', (line) => {
       { role: 'assistant', content: 'First remembered answer' },
       { role: 'user', content: 'What did I ask earlier?' },
     ]);
+
+    // Verify Sprint B Core APIs: fetch models, session fork, file search/rename/delete, and checkpoint restore
+    const modelsRes = await fetch(`${srv2.baseUrl}/v1/providers/native/hist-native/models`, {
+      headers: headers2,
+    });
+    expect(modelsRes.status).toBe(200);
+    expect(await modelsRes.json()).toEqual({ providerId: 'hist-native', models: ['hist-model'] });
+
+    const forkRes = await fetch(`${srv2.baseUrl}/v1/sessions/${session.id}/fork`, {
+      method: 'POST',
+      headers: headers2,
+      body: '{}',
+    });
+    expect(forkRes.status).toBe(201);
+    const forked = (await forkRes.json()) as { id: string; title: string };
+    expect(forked.title).toContain('(Fork)');
+    const forkedEvents = (await (
+      await fetch(`${srv2.baseUrl}/v1/sessions/${forked.id}/events`, { headers: headers2 })
+    ).json()) as Array<{ type: string; payload: { text?: string } }>;
+    expect(forkedEvents.filter((e) => e.type === 'message.completed').length).toBeGreaterThanOrEqual(4);
+
+    // File write -> search -> rename -> delete
+    await fetch(`${srv2.baseUrl}/v1/projects/${project.id}/file`, {
+      method: 'PUT',
+      headers: headers2,
+      body: JSON.stringify({
+        relativePath: 'src/searchable.ts',
+        content: 'export const sprintMarker = "sapcode-search-hit";\n',
+      }),
+    });
+    const searchRes = await fetch(
+      `${srv2.baseUrl}/v1/projects/${project.id}/files/search?q=sapcode-search-hit`,
+      { headers: headers2 },
+    );
+    expect(searchRes.status).toBe(200);
+    const searchJson = (await searchRes.json()) as {
+      matches: Array<{ file: string; line: number; text: string }>;
+    };
+    expect(searchJson.matches[0]?.file).toBe('src/searchable.ts');
+
+    const renameRes = await fetch(`${srv2.baseUrl}/v1/projects/${project.id}/files/rename`, {
+      method: 'POST',
+      headers: headers2,
+      body: JSON.stringify({ fromPath: 'src/searchable.ts', toPath: 'src/renamed.ts' }),
+    });
+    expect(renameRes.status).toBe(200);
+    expect(fs.existsSync(path.join(repoDir, 'src/renamed.ts'))).toBe(true);
+
+    const delFileRes = await fetch(
+      `${srv2.baseUrl}/v1/projects/${project.id}/files?path=${encodeURIComponent('src/renamed.ts')}`,
+      { method: 'DELETE', headers: { authorization: headers2.authorization } },
+    );
+    expect(delFileRes.status).toBe(200);
+    expect(fs.existsSync(path.join(repoDir, 'src/renamed.ts'))).toBe(false);
+
+    // Git checkpoint create + restore
+    fs.writeFileSync(path.join(repoDir, 'cp.txt'), 'v1\n', 'utf8');
+    await fetch(`${srv2.baseUrl}/v1/projects/${project.id}/git/checkpoints`, {
+      method: 'POST',
+      headers: headers2,
+      body: JSON.stringify({ id: 'sprintb-cp1' }),
+    });
+    fs.writeFileSync(path.join(repoDir, 'cp.txt'), 'v2\n', 'utf8');
+    const restoreRes = await fetch(
+      `${srv2.baseUrl}/v1/projects/${project.id}/git/checkpoints/sprintb-cp1/restore`,
+      { method: 'POST', headers: headers2, body: '{}' },
+    );
+    expect(restoreRes.status).toBe(200);
+    expect(fs.readFileSync(path.join(repoDir, 'cp.txt'), 'utf8')).toBe('v1\n');
   });
 });

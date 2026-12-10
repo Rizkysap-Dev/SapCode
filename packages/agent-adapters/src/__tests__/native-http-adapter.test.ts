@@ -554,6 +554,16 @@ describe('NativeHttpModelAdapter', () => {
     const seenMessages: Array<unknown> = [];
 
     const retryServer = await startMockServer((req, res) => {
+      if (req.url === '/v1/models' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: [{ id: 'zeta-model' }, { id: 'alpha-model' }],
+            models: [{ name: 'ollama-qwen' }],
+          }),
+        );
+        return;
+      }
       let raw = '';
       req.on('data', (c) => {
         raw += c.toString('utf8');
@@ -568,6 +578,7 @@ describe('NativeHttpModelAdapter', () => {
         }
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.write('data: {"choices":[{"delta":{"content":"Recovered after 429"}}]}\n\n');
+        res.write('data: {"usage":{"prompt_tokens":42,"completion_tokens":11}}\n\n');
         res.write('data: [DONE]\n\n');
         res.end();
       });
@@ -579,6 +590,8 @@ describe('NativeHttpModelAdapter', () => {
       maxRetries: 2,
       retryBaseDelayMs: 5,
     });
+
+    expect(await adapter.listModels()).toEqual(['alpha-model', 'ollama-qwen', 'zeta-model']);
 
     await adapter.createSession({
       sessionId: 'sess_hydrate',
@@ -598,7 +611,12 @@ describe('NativeHttpModelAdapter', () => {
       { role: 'assistant', content: 'Prior answer' },
       { role: 'user', content: 'New question' },
     ]);
-    expect(events.at(-1)?.payload.text).toBe('Recovered after 429');
+    const lastEv = events.at(-1);
+    expect(lastEv?.payload.text).toBe('Recovered after 429');
+    expect(lastEv?.payload.usage).toMatchObject({ inputTokens: 42, outputTokens: 11 });
+    expect(
+      (lastEv?.payload.usage as { latencyMs?: number } | undefined)?.latencyMs,
+    ).toBeGreaterThanOrEqual(0);
 
     // Now verify cancel(sessionId) aborts an in-flight long-running run_command quickly
     const cmdServer = await startMockServer((_req, res) => {

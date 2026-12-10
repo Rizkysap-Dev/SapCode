@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AgentHistoryMessage, AgentRegistry } from '@sapcode/agent-core';
+import { createHiddenCheckpoint } from '@sapcode/git';
 import type {
   ApprovalDecisionInput,
   EventEnvelopeV1,
@@ -102,6 +105,11 @@ export class SessionRunner {
 
     const runId = `run_${crypto.randomUUID()}`;
     const correlationId = `cor_${crypto.randomUUID()}`;
+
+    if (fs.existsSync(path.join(project.rootPath, '.git'))) {
+      const checkpointId = `auto-${runId.slice(4, 16)}`;
+      await createHiddenCheckpoint(project.rootPath, checkpointId).catch(() => undefined);
+    }
 
     const ensureKey = `${sessionId}:${adapter.runtimeId}`;
     if (!this.#ensuredSessions.has(ensureKey)) {

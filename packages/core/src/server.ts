@@ -62,6 +62,7 @@ import { AgentRegistry } from '@sapcode/agent-core';
 import {
   ClaudeCodeCliAdapter,
   CodexAppServerAdapter,
+  NativeHttpModelAdapter,
   StrictAcpAdapter,
 } from '@sapcode/agent-adapters';
 import {
@@ -73,6 +74,7 @@ import {
   listHiddenCheckpoints,
   listWorktrees,
   removeWorktree,
+  restoreHiddenCheckpoint,
   stageFiles,
   unstageFiles,
   discardFiles,
@@ -129,9 +131,12 @@ import {
   WorkflowError,
 } from './workflow-engine.js';
 import {
+  deleteWorkspaceEntry,
   listWorkspaceEntries,
   listWorkspaceFileIndex,
   readWorkspaceFile,
+  renameWorkspaceEntry,
+  searchWorkspaceText,
   WorkspaceFileError,
   writeWorkspaceFile,
 } from './workspace-files.js';
@@ -582,6 +587,29 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.get<{ Params: { providerId: string } }>(
+    '/v1/providers/native/:providerId/models',
+    async (request, reply) => {
+      const idCheck = NativeProviderIdSchema.safeParse(request.params.providerId);
+      if (!idCheck.success) {
+        return reply.code(400).send({ error: 'INVALID_PROVIDER_ID' });
+      }
+      const adapter = agentRegistry.get(idCheck.data);
+      if (!adapter || !(adapter instanceof NativeHttpModelAdapter)) {
+        return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
+      }
+      try {
+        const models = await adapter.listModels();
+        return { providerId: idCheck.data, models };
+      } catch (err) {
+        return reply.code(502).send({
+          error: 'MODEL_FETCH_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
+
   app.get('/v1/vault/secrets', async (): Promise<VaultStatus> => {
     const keys = await loadVaultKeyIndex(storage);
     return {
@@ -823,6 +851,33 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.post<{ Params: { projectId: string; checkpointId: string } }>(
+    '/v1/projects/:projectId/git/checkpoints/:checkpointId/restore',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      try {
+        const restored = await restoreHiddenCheckpoint(
+          project.rootPath,
+          request.params.checkpointId,
+        );
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.checkpoint.restore',
+          target: `${project.id}:${request.params.checkpointId}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return restored;
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
   app.post<{ Params: { projectId: string } }>(
     '/v1/projects/:projectId/git/stage',
     async (request, reply) => {
@@ -950,6 +1005,81 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
       const files = await listWorkspaceFileIndex(project.rootPath);
       return { files };
+    },
+  );
+
+  app.get<{ Params: { projectId: string }; Querystring: { q?: string; limit?: string } }>(
+    '/v1/projects/:projectId/files/search',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const query = request.query.q ?? '';
+      const rawLimit = Number(request.query.limit ?? '80');
+      const maxMatches = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 80;
+      const matches = await searchWorkspaceText(project.rootPath, query, { maxMatches });
+      return { query, matches };
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/files/rename',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const body = (request.body ?? {}) as { fromPath?: unknown; toPath?: unknown };
+      if (typeof body.fromPath !== 'string' || typeof body.toPath !== 'string') {
+        return reply.code(400).send({ error: 'INVALID_INPUT', message: 'fromPath and toPath strings are required' });
+      }
+      try {
+        const renamed = await renameWorkspaceEntry(project.rootPath, body.fromPath, body.toPath);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'file.rename',
+          target: `${project.id}:${renamed.fromPath}->${renamed.toPath}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return renamed;
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        if (err instanceof WorkspaceFileError) {
+          return reply.code(err.code === 'NOT_FOUND' ? 404 : 400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete<{ Params: { projectId: string }; Querystring: { path?: string } }>(
+    '/v1/projects/:projectId/files',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const targetPath = request.query.path;
+      if (!targetPath) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', message: 'Query parameter "path" is required' });
+      }
+      try {
+        const res = await deleteWorkspaceEntry(project.rootPath, targetPath);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'file.delete',
+          target: `${project.id}:${res.relativePath}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return res;
+      } catch (err) {
+        if (err instanceof PathSecurityError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        if (err instanceof WorkspaceFileError) {
+          return reply.code(err.code === 'NOT_FOUND' ? 404 : 400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
     },
   );
 
@@ -1147,6 +1277,51 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         }
         throw err;
       }
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/fork',
+    async (request, reply) => {
+      const source = await storage.getSession(request.params.sessionId);
+      if (!source) {
+        return reply.code(404).send({ error: 'SESSION_NOT_FOUND' });
+      }
+      const forked = await storage.createSession(source.projectId, {
+        title: `${source.title} (Fork)`,
+        runtimeId: source.runtimeId,
+        policyProfile: source.policyProfile,
+        isolationTier: source.isolationTier,
+      });
+      const priorEvents = await storage.listEventsAfter(source.id, 0);
+      const replayMsgs = priorEvents.filter((e) => e.type === 'message.completed').slice(-40);
+      for (const ev of replayMsgs) {
+        await storage.appendEventWithOutbox(forked.id, {
+          correlationId: `cor_fork_${forked.id}`,
+          runId: `run_fork_${forked.id}`,
+          type: 'message.completed',
+          payload: ev.payload,
+        });
+      }
+      await storage.appendEventWithOutbox(
+        forked.id,
+        {
+          correlationId: `cor_fork_${forked.id}`,
+          runId: `run_fork_${forked.id}`,
+          type: 'session.status',
+          payload: { status: 'paused', forkedFromSessionId: source.id },
+        },
+        { nextStatus: 'paused' },
+      );
+      const updated = await storage.getSession(forked.id);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'session.fork',
+        target: `${source.id}->${forked.id}`,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return reply.code(201).send(updated ?? forked);
     },
   );
 
