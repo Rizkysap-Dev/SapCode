@@ -5,6 +5,8 @@ import type {
   PairedNode,
   PairingTokenResponse,
   Project,
+  ProjectConfigResponse,
+  ProjectScript,
   TelemetryPreferences,
   VaultStatus,
 } from '@sapcode/contracts';
@@ -13,7 +15,10 @@ import {
   IconActivity,
   IconCopy,
   IconExternalLink,
+  IconFileCode,
   IconMoon,
+  IconPlay,
+  IconPlus,
   IconRefresh,
   IconServer,
   IconShield,
@@ -26,13 +31,16 @@ import {
 interface SystemSettingsViewProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
+  readonly projectConfig?: ProjectConfigResponse | null;
+  readonly onProjectConfigSaved?: (cfg: ProjectConfigResponse) => void;
+  readonly onRunProjectScript?: (script: ProjectScript) => Promise<void>;
   readonly theme: 'dark' | 'light';
   readonly onToggleTheme: () => void;
   readonly onEmergencyStop: () => void;
   readonly onError: (msg: string) => void;
 }
 
-type SettingsCategory = 'general' | 'sandbox' | 'nodes' | 'telemetry' | 'diagnostics';
+type SettingsCategory = 'general' | 'repo' | 'sandbox' | 'nodes' | 'telemetry' | 'diagnostics';
 
 const KEYBOARD_SHORTCUTS: ReadonlyArray<{ readonly keys: string; readonly label: string }> = [
   { keys: '⌘K', label: 'Open 2-Pane Spotlight Command Palette' },
@@ -58,6 +66,67 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
   const [vaultKeyInput, setVaultKeyInput] = useState('');
   const [vaultSecretInput, setVaultSecretInput] = useState('');
   const [vaultBusy, setVaultBusy] = useState(false);
+
+  const [copyFilesDraft, setCopyFilesDraft] = useState<string[]>([]);
+  const [setupCmdsDraft, setSetupCmdsDraft] = useState<string[]>([]);
+  const [scriptsDraft, setScriptsDraft] = useState<ProjectScript[]>([]);
+  const [newCopyFile, setNewCopyFile] = useState('');
+  const [newSetupCmd, setNewSetupCmd] = useState('');
+  const [newScriptName, setNewScriptName] = useState('');
+  const [newScriptCmd, setNewScriptCmd] = useState('');
+  const [newScriptOnWorktree, setNewScriptOnWorktree] = useState(false);
+  const [repoCfgExists, setRepoCfgExists] = useState(false);
+  const [savingRepoCfg, setSavingRepoCfg] = useState(false);
+
+  useEffect(() => {
+    const cfg = props.projectConfig;
+    if (cfg) {
+      setRepoCfgExists(cfg.exists);
+      setCopyFilesDraft([...cfg.config.copyFiles]);
+      setSetupCmdsDraft([...cfg.config.worktreeSetupCommands]);
+      setScriptsDraft([...cfg.config.scripts]);
+      return;
+    }
+    if (!props.api || !props.project) {
+      setRepoCfgExists(false);
+      setCopyFilesDraft([]);
+      setSetupCmdsDraft([]);
+      setScriptsDraft([]);
+      return;
+    }
+    let active = true;
+    void props.api
+      .getProjectConfig(props.project.id)
+      .then((res) => {
+        if (!active) return;
+        setRepoCfgExists(res.exists);
+        setCopyFilesDraft([...res.config.copyFiles]);
+        setSetupCmdsDraft([...res.config.worktreeSetupCommands]);
+        setScriptsDraft([...res.config.scripts]);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [props.api, props.project?.id, props.projectConfig]);
+
+  async function handleSaveRepoConfig(): Promise<void> {
+    if (!props.api || !props.project) return;
+    setSavingRepoCfg(true);
+    try {
+      const saved = await props.api.saveProjectConfig(props.project.id, {
+        copyFiles: copyFilesDraft,
+        worktreeSetupCommands: setupCmdsDraft,
+        scripts: scriptsDraft,
+      });
+      setRepoCfgExists(saved.exists);
+      props.onProjectConfigSaved?.(saved);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingRepoCfg(false);
+    }
+  }
 
   async function refreshSettingsData(): Promise<void> {
     if (!props.api) return;
@@ -114,6 +183,14 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
         >
           <IconSliders size={13} />
           <span>General</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'repo' ? 'active' : ''}`}
+          onClick={() => setCategory('repo')}
+        >
+          <IconFileCode size={13} />
+          <span>Repo Config</span>
         </button>
         <button
           type="button"
@@ -251,6 +328,232 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                 </tbody>
               </table>
             </div>
+          </div>
+        ) : category === 'repo' ? (
+          <div className="studio-stack-list">
+            {!props.project ? (
+              <div className="studio-card">
+                <div className="item-sub">
+                  Open or select a repository to configure <code className="md-inline-code">sapcode.json</code>{' '}
+                  worktree hooks and project scripts.
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="studio-card">
+                  <div className="item-row">
+                    <div>
+                      <strong>sapcode.json · {props.project.name}</strong>
+                      <div className="item-sub mono">{props.project.rootPath}/sapcode.json</div>
+                    </div>
+                    <div className="header-actions">
+                      <span
+                        className={`status-pill ${repoCfgExists ? 'status-running' : 'status-queued'}`}
+                      >
+                        {repoCfgExists ? 'configured' : 'unsaved'}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-cta btn-xs"
+                        disabled={!props.api || savingRepoCfg}
+                        onClick={() => void handleSaveRepoConfig()}
+                      >
+                        {savingRepoCfg ? 'Saving…' : 'Save sapcode.json'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="studio-card stack-form">
+                  <strong>Copy Files on Worktree Create</strong>
+                  <div className="item-sub">
+                    Relative files safely copied into each newly isolated Git worktree (path traversal blocked).
+                  </div>
+                  <div className="swarm-config-row">
+                    <input
+                      aria-label="Copy file path"
+                      className="mono"
+                      placeholder=".env.local or .npmrc"
+                      value={newCopyFile}
+                      onChange={(e) => setNewCopyFile(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={!newCopyFile.trim()}
+                      onClick={() => {
+                        const rel = newCopyFile.trim();
+                        if (!rel || copyFilesDraft.includes(rel)) return;
+                        setCopyFilesDraft((prev) => [...prev, rel]);
+                        setNewCopyFile('');
+                      }}
+                    >
+                      <IconPlus size={11} />
+                      <span>Add File</span>
+                    </button>
+                  </div>
+                  {copyFilesDraft.length > 0 ? (
+                    <div className="studio-stack-list">
+                      {copyFilesDraft.map((file) => (
+                        <div key={file} className="item-row">
+                          <span className="mono item-sub">{file}</span>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`Remove copy file ${file}`}
+                            onClick={() =>
+                              setCopyFilesDraft((prev) => prev.filter((item) => item !== file))
+                            }
+                          >
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="studio-card stack-form">
+                  <strong>Worktree Setup Commands</strong>
+                  <div className="item-sub">
+                    Shell commands run automatically inside the newly created worktree directory.
+                  </div>
+                  <div className="swarm-config-row">
+                    <input
+                      aria-label="Worktree setup command"
+                      className="mono"
+                      placeholder="pnpm install --frozen-lockfile"
+                      value={newSetupCmd}
+                      onChange={(e) => setNewSetupCmd(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={!newSetupCmd.trim()}
+                      onClick={() => {
+                        const cmd = newSetupCmd.trim();
+                        if (!cmd) return;
+                        setSetupCmdsDraft((prev) => [...prev, cmd]);
+                        setNewSetupCmd('');
+                      }}
+                    >
+                      <IconPlus size={11} />
+                      <span>Add Command</span>
+                    </button>
+                  </div>
+                  {setupCmdsDraft.length > 0 ? (
+                    <div className="studio-stack-list">
+                      {setupCmdsDraft.map((cmd, idx) => (
+                        <div key={`${cmd}:${idx}`} className="item-row">
+                          <span className="mono item-sub">{cmd}</span>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`Remove setup command ${cmd}`}
+                            onClick={() =>
+                              setSetupCmdsDraft((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="studio-card stack-form">
+                  <strong>Quick Project Scripts</strong>
+                  <div className="item-sub">
+                    Pinned in the workspace header, Preview drawer, and ⌘K Command Palette for 1-click PTY launch.
+                  </div>
+                  <div className="swarm-config-row">
+                    <input
+                      aria-label="Script name"
+                      placeholder="Name (e.g. Dev)"
+                      value={newScriptName}
+                      onChange={(e) => setNewScriptName(e.target.value)}
+                      style={{ width: '140px' }}
+                    />
+                    <input
+                      aria-label="Script command"
+                      className="mono"
+                      placeholder="pnpm dev"
+                      value={newScriptCmd}
+                      onChange={(e) => setNewScriptCmd(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <label className="header-actions item-sub" style={{ gap: '6px' }}>
+                      <input
+                        type="checkbox"
+                        checked={newScriptOnWorktree}
+                        onChange={(e) => setNewScriptOnWorktree(e.target.checked)}
+                      />
+                      <span>On worktree</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      disabled={!newScriptName.trim() || !newScriptCmd.trim()}
+                      onClick={() => {
+                        const name = newScriptName.trim();
+                        const command = newScriptCmd.trim();
+                        if (!name || !command) return;
+                        setScriptsDraft((prev) => [
+                          ...prev,
+                          { name, command, runOnWorktreeCreate: newScriptOnWorktree },
+                        ]);
+                        setNewScriptName('');
+                        setNewScriptCmd('');
+                        setNewScriptOnWorktree(false);
+                      }}
+                    >
+                      <IconPlus size={11} />
+                      <span>Add Script</span>
+                    </button>
+                  </div>
+                  {scriptsDraft.length > 0 ? (
+                    <div className="studio-stack-list">
+                      {scriptsDraft.map((sc, idx) => (
+                        <div key={`${sc.name}:${idx}`} className="item-row">
+                          <div className="header-actions">
+                            <strong>{sc.name}</strong>
+                            <span className="mono item-sub">{sc.command}</span>
+                            {sc.runOnWorktreeCreate ? (
+                              <span className="tool-chip mono">auto-worktree</span>
+                            ) : null}
+                          </div>
+                          <div className="header-actions">
+                            {props.onRunProjectScript ? (
+                              <button
+                                type="button"
+                                className="btn-secondary btn-xs"
+                                onClick={() => void props.onRunProjectScript?.(sc)}
+                              >
+                                <IconPlay size={10} />
+                                <span>Run</span>
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Remove script ${sc.name}`}
+                              onClick={() =>
+                                setScriptsDraft((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                            >
+                              <IconTrash size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            )}
           </div>
         ) : category === 'sandbox' ? (
           <div className="studio-stack-list">

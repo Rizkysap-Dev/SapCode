@@ -9,6 +9,8 @@ import type {
   PermissionProfile,
   Project,
   Session,
+  SubscriptionAccountProfile,
+  SubscriptionProviderKind,
 } from '@sapcode/contracts';
 import type { SendTurnRequestInput } from '../api.js';
 import {
@@ -60,6 +62,12 @@ interface ChatPanelProps {
   readonly onStartProviderLogin?: (runtimeId: string) => Promise<void>;
   readonly onSteerSession?: (prompt: string) => Promise<void>;
   readonly onRestoreCheckpoint?: (checkpointId: string) => Promise<void>;
+  readonly subscriptionAccounts?: readonly SubscriptionAccountProfile[];
+  readonly onSwitchSubscriptionAccount?: (
+    provider: SubscriptionProviderKind,
+    accountId: string | null,
+  ) => Promise<void>;
+  readonly onOpenFileInEditor?: (relativePath: string) => void;
 }
 
 interface PendingApprovalView {
@@ -300,38 +308,83 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
   return items;
 }
 
+function extractToolFilePath(item: Extract<TimelineItem, { readonly kind: 'tool' }>): string | null {
+  const candidates = [
+    item.payload.path,
+    item.payload.filePath,
+    item.resultPayload?.path,
+    item.resultPayload?.filePath,
+    typeof item.payload.args === 'object' && item.payload.args !== null
+      ? (item.payload.args as Record<string, unknown>).path
+      : undefined,
+    item.payload.target,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand !== 'string') continue;
+    const trimmed = cand.trim();
+    if (
+      !trimmed ||
+      trimmed.startsWith('/') ||
+      trimmed.startsWith('..') ||
+      trimmed.includes('\\') ||
+      /\s/u.test(trimmed) ||
+      (!trimmed.includes('/') && !trimmed.includes('.'))
+    ) {
+      continue;
+    }
+    return trimmed;
+  }
+  return null;
+}
+
 function ToolCallAccordion({
   item,
+  onOpenFile,
 }: {
   readonly item: Extract<TimelineItem, { readonly kind: 'tool' }>;
+  readonly onOpenFile?: (relativePath: string) => void;
 }): React.ReactElement {
   const [expanded, setExpanded] = useState(false);
   const failed = item.completed && (item.resultPayload?.ok === false || item.payload.ok === false);
   const detailsPayload = item.resultPayload
     ? { request: item.payload, result: item.resultPayload }
     : item.payload;
+  const targetFile = extractToolFilePath(item);
   return (
     <div className="tool-card">
-      <button
-        type="button"
-        className="tool-summary-btn"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        <span className="header-actions" style={{ gap: '6px' }}>
-          {expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-          <IconWrench size={13} />
-          <span className="mono">{item.label}</span>
-        </span>
-        <span
-          className={`status-pill ${
-            failed ? 'status-failed' : item.completed ? 'status-succeeded' : 'status-running'
-          }`}
+      <div className="tool-header-row">
+        <button
+          type="button"
+          className="tool-summary-btn"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
         >
-          {failed ? 'failed' : item.completed ? 'done' : 'running'}
-          {item.durationMs !== undefined ? ` · ${formatDuration(item.durationMs)}` : ''} · #{item.seq}
-        </span>
-      </button>
+          <span className="header-actions" style={{ gap: '6px' }}>
+            {expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+            <IconWrench size={13} />
+            <span className="mono">{item.label}</span>
+          </span>
+          <span
+            className={`status-pill ${
+              failed ? 'status-failed' : item.completed ? 'status-succeeded' : 'status-running'
+            }`}
+          >
+            {failed ? 'failed' : item.completed ? 'done' : 'running'}
+            {item.durationMs !== undefined ? ` · ${formatDuration(item.durationMs)}` : ''} · #{item.seq}
+          </span>
+        </button>
+        {targetFile && onOpenFile ? (
+          <button
+            type="button"
+            className="btn-secondary btn-xs"
+            title={`Open ${targetFile} in editor`}
+            onClick={() => onOpenFile(targetFile)}
+          >
+            <IconFileCode size={11} />
+            <span>Open</span>
+          </button>
+        ) : null}
+      </div>
       {expanded ? (
         <pre className="tool-payload-pre">{JSON.stringify(detailsPayload, null, 2)}</pre>
       ) : null}
@@ -540,6 +593,22 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     [props.events, isRunning],
   );
 
+  const sessionTelemetry = useMemo(() => {
+    let turns = 0;
+    let totalIn = 0;
+    let totalOut = 0;
+    for (const item of timeline) {
+      if (item.kind === 'assistant') {
+        turns += 1;
+        if (item.usage) {
+          totalIn += item.usage.inputTokens ?? 0;
+          totalOut += item.usage.outputTokens ?? 0;
+        }
+      }
+    }
+    return { turns, totalIn, totalOut };
+  }, [timeline]);
+
   const pendingApprovals = useMemo<PendingApprovalView[]>(() => {
     const resolvedIds = new Set<string>();
     for (const ev of props.events) {
@@ -663,6 +732,12 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             <span className={`status-pill status-${props.session.status}`}>
               {props.session.status}
             </span>
+            {sessionTelemetry.turns > 0 &&
+            (sessionTelemetry.totalIn > 0 || sessionTelemetry.totalOut > 0) ? (
+              <span className="msg-usage-pill mono" title="Cumulative session token usage">
+                {sessionTelemetry.turns}t · {sessionTelemetry.totalIn} in / {sessionTelemetry.totalOut} out
+              </span>
+            ) : null}
           </div>
 
           <div className="header-actions">
@@ -817,7 +892,15 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
               );
             }
             if (item.kind === 'tool') {
-              return <ToolCallAccordion key={item.id} item={item} />;
+              return (
+                <ToolCallAccordion
+                  key={item.id}
+                  item={item}
+                  {...(props.onOpenFileInEditor !== undefined
+                    ? { onOpenFile: props.onOpenFileInEditor }
+                    : {})}
+                />
+              );
             }
             if (item.kind === 'error') {
               return (
@@ -1108,6 +1191,32 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 >
                   Context: {includeContext ? 'ON' : 'OFF'}
                 </button>
+                {(() => {
+                  const rt = props.session?.runtimeId;
+                  if (rt !== 'antigravity' && rt !== 'codex' && rt !== 'claude') return null;
+                  const matching = (props.subscriptionAccounts ?? []).filter(
+                    (a) => a.provider === rt,
+                  );
+                  if (matching.length === 0 || !props.onSwitchSubscriptionAccount) return null;
+                  const activeId = matching.find((a) => a.active)?.id ?? '';
+                  return (
+                    <select
+                      aria-label="Subscription account profile"
+                      className="zen-select-ghost"
+                      value={activeId}
+                      onChange={(e) =>
+                        void props.onSwitchSubscriptionAccount?.(rt, e.target.value || null)
+                      }
+                    >
+                      <option value="">Account: Host Default</option>
+                      {matching.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          Account: {acc.label}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
                 <select
                   aria-label="Model override"
                   className="zen-select-ghost"

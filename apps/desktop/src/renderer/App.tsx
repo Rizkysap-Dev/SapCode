@@ -9,6 +9,8 @@ import type {
   ProjectConfigResponse,
   ProjectScript,
   Session,
+  SubscriptionAccountProfile,
+  SubscriptionProviderKind,
   WorktreeInfo,
 } from '@sapcode/contracts';
 import { CoreApiClient, type DesktopCoreConnection, type SendTurnRequestInput } from './api.js';
@@ -33,6 +35,7 @@ export function App(): React.ReactElement {
   const [conn, setConn] = useState<DesktopCoreConnection | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
+  const [subscriptionAccounts, setSubscriptionAccounts] = useState<SubscriptionAccountProfile[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
@@ -103,15 +106,17 @@ export function App(): React.ReactElement {
       setConn(c);
       const client = new CoreApiClient(c);
 
-      const [healthData, agentList, projectList] = await Promise.all([
+      const [healthData, agentList, projectList, accountList] = await Promise.all([
         client.getHealth(),
         client.listAgents(),
         client.listProjects(),
+        client.listSubscriptionAccounts().catch(() => []),
       ]);
       if (!active) return;
 
       setHealth(healthData);
       setAgents(agentList);
+      setSubscriptionAccounts(accountList);
       setProjects(projectList);
       if (projectList[0]) {
         setSelectedProjectId(projectList[0].id);
@@ -372,11 +377,39 @@ export function App(): React.ReactElement {
 
   const refreshAgents = useCallback((): void => {
     if (!api) return;
-    void api
-      .listAgents()
-      .then(setAgents)
+    void Promise.all([
+      api.listAgents(),
+      api.listSubscriptionAccounts().catch(() => []),
+    ])
+      .then(([agentList, accountList]) => {
+        setAgents(agentList);
+        setSubscriptionAccounts(accountList);
+      })
       .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
   }, [api]);
+
+  const handleSwitchSubscriptionAccount = useCallback(
+    async (provider: SubscriptionProviderKind, accountId: string | null): Promise<void> => {
+      if (!api) return;
+      setErrorMsg(null);
+      try {
+        if (accountId) {
+          await api.activateSubscriptionAccount(accountId);
+        } else {
+          await api.resetSubscriptionAccountDefault(provider);
+        }
+        const [agentList, accountList] = await Promise.all([
+          api.listAgents(),
+          api.listSubscriptionAccounts().catch(() => []),
+        ]);
+        setAgents(agentList);
+        setSubscriptionAccounts(accountList);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [api],
+  );
 
   const handleEmergencyStop = useCallback((): void => {
     if (!api) return;
@@ -584,6 +617,13 @@ export function App(): React.ReactElement {
                   },
                 ]
               : []),
+            {
+              id: 'cmd-edit-sapcode-json',
+              category: 'Workspace',
+              label: 'Edit sapcode.json Repo Config',
+              description: 'Open visual editor for copyFiles, worktree setup hooks, and quick scripts.',
+              action: () => setSection('system'),
+            },
           ]
         : []),
       {
@@ -967,6 +1007,9 @@ export function App(): React.ReactElement {
                         branchName={currentBranch}
                         events={events}
                         agents={agents}
+                        subscriptionAccounts={subscriptionAccounts}
+                        onSwitchSubscriptionAccount={handleSwitchSubscriptionAccount}
+                        onOpenFileInEditor={openFileInEditor}
                         onPickProjectFolder={handlePickProjectFolder}
                         onSelectProject={(id) => setSelectedProjectId(id)}
                         onQuickStartSession={handleQuickStartSession}
@@ -1101,6 +1144,9 @@ export function App(): React.ReactElement {
                           project={activeProject}
                           agents={agents}
                           worktrees={worktrees}
+                          projectConfig={projectConfig}
+                          onProjectConfigSaved={setProjectConfig}
+                          onRunProjectScript={handleRunProjectScript}
                           ptyId={activePtyId}
                           onPtyCreated={handlePtyCreated}
                           onPtyClosed={() => handlePtyClosed()}
@@ -1125,6 +1171,9 @@ export function App(): React.ReactElement {
                     project={activeProject}
                     agents={agents}
                     worktrees={worktrees}
+                    projectConfig={projectConfig}
+                    onProjectConfigSaved={setProjectConfig}
+                    onRunProjectScript={handleRunProjectScript}
                     ptyId={activePtyId}
                     onPtyCreated={handlePtyCreated}
                     onPtyClosed={() => handlePtyClosed()}

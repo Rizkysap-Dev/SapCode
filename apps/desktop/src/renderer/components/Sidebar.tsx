@@ -13,6 +13,7 @@ import {
   IconMoon,
   IconPanelLeft,
   IconPencil,
+  IconPin,
   IconPlus,
   IconSearch,
   IconSettings,
@@ -80,6 +81,32 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
   const [wtBranch, setWtBranch] = useState('');
   const [wtPath, setWtPath] = useState('');
   const [dirtyConfirmPath, setDirtyConfirmPath] = useState<string | null>(null);
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('sapcode:pinned-sessions');
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showThreadFilter, setShowThreadFilter] = useState(false);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [threadFilter, setThreadFilter] = useState<'all' | 'pinned' | 'active'>('all');
+
+  function togglePinSession(sessionId: string): void {
+    setPinnedSessionIds((prev) => {
+      const next = prev.includes(sessionId)
+        ? prev.filter((id) => id !== sessionId)
+        : [sessionId, ...prev];
+      try {
+        localStorage.setItem('sapcode:pinned-sessions', JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }
 
   const effectiveRuntime =
     props.agents.some((a) => a.runtimeId === selectedRuntime)
@@ -247,6 +274,17 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                         <div className="sb-sub-hdr">
                           <span>Threads ({props.sessions.length})</span>
                           <span className="header-actions" style={{ gap: '4px' }}>
+                            {props.sessions.length > 0 ? (
+                              <button
+                                type="button"
+                                className={`icon-btn ${showThreadFilter ? 'active' : ''}`}
+                                title="Search & filter threads"
+                                aria-label="Filter threads"
+                                onClick={() => setShowThreadFilter((prev) => !prev)}
+                              >
+                                <IconSearch size={11} />
+                              </button>
+                            ) : null}
                             {props.onOpenImportExternal ? (
                               <button
                                 type="button"
@@ -313,6 +351,29 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                           </form>
                         ) : null}
 
+                        {showThreadFilter || props.sessions.length > 4 ? (
+                          <div className="sb-filter-box">
+                            <input
+                              aria-label="Filter workspace threads"
+                              placeholder="Filter threads..."
+                              value={threadSearch}
+                              onChange={(e) => setThreadSearch(e.target.value)}
+                            />
+                            <div className="sb-filter-pills" role="group" aria-label="Thread filter">
+                              {(['all', 'pinned', 'active'] as const).map((mode) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  className={`sb-filter-pill ${threadFilter === mode ? 'active' : ''}`}
+                                  onClick={() => setThreadFilter(mode)}
+                                >
+                                  {mode === 'all' ? 'All' : mode === 'pinned' ? 'Pinned' : 'Active'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+
                         {(() => {
                           const attentionSessions = props.sessions.filter(
                             (s) => s.status === 'awaiting_approval',
@@ -339,95 +400,140 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                           ) : null;
                         })()}
 
-                        {props.sessions.map((s) => {
-                          const isSessAct =
-                            props.section === 'workspace' && s.id === props.selectedSessionId;
-                          return (
-                            <div
-                              key={s.id}
-                              className={`sb-thread-wrap ${isSessAct ? 'active' : ''}`}
-                            >
-                              {editingSessionId === s.id ? (
-                                <form
-                                  className="header-actions"
-                                  style={{ flex: 1, padding: '2px 4px' }}
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    submitRename(s.id);
-                                  }}
-                                >
-                                  <input
-                                    aria-label="Edit session title"
-                                    value={editingTitle}
-                                    autoFocus
-                                    style={{ flex: 1, minWidth: 0 }}
-                                    onChange={(e) => setEditingTitle(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Escape') setEditingSessionId(null);
+                        {(() => {
+                          const q = threadSearch.trim().toLowerCase();
+                          const filtered = props.sessions.filter((s) => {
+                            if (threadFilter === 'pinned' && !pinnedSessionIds.includes(s.id)) {
+                              return false;
+                            }
+                            if (
+                              threadFilter === 'active' &&
+                              s.status !== 'running' &&
+                              s.status !== 'awaiting_approval' &&
+                              s.status !== 'queued'
+                            ) {
+                              return false;
+                            }
+                            if (q) {
+                              return (
+                                s.title.toLowerCase().includes(q) ||
+                                s.runtimeId.toLowerCase().includes(q)
+                              );
+                            }
+                            return true;
+                          });
+                          const ordered = [...filtered].sort((a, b) => {
+                            const ap = pinnedSessionIds.includes(a.id) ? 0 : 1;
+                            const bp = pinnedSessionIds.includes(b.id) ? 0 : 1;
+                            return ap - bp;
+                          });
+                          return ordered.map((s) => {
+                            const isSessAct =
+                              props.section === 'workspace' && s.id === props.selectedSessionId;
+                            const isPinned = pinnedSessionIds.includes(s.id);
+                            return (
+                              <div
+                                key={s.id}
+                                className={`sb-thread-wrap ${isSessAct ? 'active' : ''}`}
+                              >
+                                {editingSessionId === s.id ? (
+                                  <form
+                                    className="header-actions"
+                                    style={{ flex: 1, padding: '2px 4px' }}
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      submitRename(s.id);
                                     }}
-                                  />
-                                  <button type="submit" className="icon-btn" aria-label="Save title">
-                                    <IconCheck size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    aria-label="Cancel rename"
-                                    onClick={() => setEditingSessionId(null)}
                                   >
-                                    <IconX size={12} />
-                                  </button>
-                                </form>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={`sb-thread-btn ${isSessAct ? 'active' : ''}`}
-                                    onClick={() => props.onSelectSession(s.id)}
-                                  >
-                                    {isSessAct ? (
-                                      <span className="sb-active-bar" />
-                                    ) : (
-                                      <span className={`sb-status-dot st-${s.status}`} />
-                                    )}
-                                    <span className="sb-thread-col">
-                                      <span className="sb-thread-title">{s.title}</span>
-                                      <span className="sb-thread-meta">
-                                        {s.runtimeId} · {s.status}
-                                        {s.status === 'awaiting_approval' ? (
-                                          <span className="sb-attention-pill">Approval</span>
-                                        ) : null}
-                                      </span>
-                                    </span>
-                                  </button>
-                                  <div className="sb-hover-actions">
-                                    <button
-                                      type="button"
-                                      className="icon-btn"
-                                      title="Rename thread"
-                                      aria-label={`Rename session ${s.title}`}
-                                      onClick={() => {
-                                        setEditingSessionId(s.id);
-                                        setEditingTitle(s.title);
+                                    <input
+                                      aria-label="Edit session title"
+                                      value={editingTitle}
+                                      autoFocus
+                                      style={{ flex: 1, minWidth: 0 }}
+                                      onChange={(e) => setEditingTitle(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') setEditingSessionId(null);
                                       }}
-                                    >
-                                      <IconPencil size={11} />
+                                    />
+                                    <button type="submit" className="icon-btn" aria-label="Save title">
+                                      <IconCheck size={12} />
                                     </button>
                                     <button
                                       type="button"
                                       className="icon-btn"
-                                      title="Delete thread"
-                                      aria-label={`Delete session ${s.title}`}
-                                      onClick={() => void props.onDeleteSession(s.id)}
+                                      aria-label="Cancel rename"
+                                      onClick={() => setEditingSessionId(null)}
                                     >
-                                      <IconTrash size={11} />
+                                      <IconX size={12} />
                                     </button>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })}
+                                  </form>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className={`sb-thread-btn ${isSessAct ? 'active' : ''}`}
+                                      onClick={() => props.onSelectSession(s.id)}
+                                    >
+                                      {isSessAct ? (
+                                        <span className="sb-active-bar" />
+                                      ) : (
+                                        <span className={`sb-status-dot st-${s.status}`} />
+                                      )}
+                                      <span className="sb-thread-col">
+                                        <span className="sb-thread-title">
+                                          {isPinned ? (
+                                            <span className="sb-pin-indicator" title="Pinned thread">
+                                              <IconPin size={10} />
+                                            </span>
+                                          ) : null}
+                                          {s.title}
+                                        </span>
+                                        <span className="sb-thread-meta">
+                                          {s.runtimeId} · {s.status}
+                                          {s.status === 'awaiting_approval' ? (
+                                            <span className="sb-attention-pill">Approval</span>
+                                          ) : null}
+                                        </span>
+                                      </span>
+                                    </button>
+                                    <div className="sb-hover-actions">
+                                      <button
+                                        type="button"
+                                        className={`icon-btn ${isPinned ? 'active' : ''}`}
+                                        title={isPinned ? 'Unpin thread' : 'Pin thread'}
+                                        aria-label={isPinned ? `Unpin session ${s.title}` : `Pin session ${s.title}`}
+                                        onClick={() => togglePinSession(s.id)}
+                                      >
+                                        <IconPin size={11} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="icon-btn"
+                                        title="Rename thread"
+                                        aria-label={`Rename session ${s.title}`}
+                                        onClick={() => {
+                                          setEditingSessionId(s.id);
+                                          setEditingTitle(s.title);
+                                        }}
+                                      >
+                                        <IconPencil size={11} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="icon-btn"
+                                        title="Delete thread"
+                                        aria-label={`Delete session ${s.title}`}
+                                        onClick={() => void props.onDeleteSession(s.id)}
+                                      >
+                                        <IconTrash size={11} />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          });
+                        })()}
 
                         <button
                           type="button"

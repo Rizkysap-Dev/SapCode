@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import type { AgentDescriptor, GitStatus, Project, WorktreeInfo } from '@sapcode/contracts';
+import type {
+  AgentDescriptor,
+  GitStatus,
+  Project,
+  ProjectConfigResponse,
+  ProjectScript,
+  WorktreeInfo,
+} from '@sapcode/contracts';
 import type { CoreApiClient, ExternalIdeKind } from '../api.js';
 import { ExtensionsHubView } from './ExtensionsHubView.js';
 import { FileExplorerEditor } from './FileExplorerEditor.js';
@@ -27,6 +34,9 @@ interface WorkspaceDrawerProps {
   readonly project: Project | null;
   readonly agents: readonly AgentDescriptor[];
   readonly worktrees?: readonly WorktreeInfo[];
+  readonly projectConfig?: ProjectConfigResponse | null;
+  readonly onProjectConfigSaved?: (cfg: ProjectConfigResponse) => void;
+  readonly onRunProjectScript?: (script: ProjectScript) => Promise<void>;
   readonly ptyId: string | null;
   readonly onPtyCreated: (ptyId: string) => void;
   readonly onPtyClosed: () => void;
@@ -173,7 +183,16 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
       ) : null}
 
       {activeTab === 'preview' ? (
-        <WebPreviewPanel project={props.project} onError={props.onError} />
+        <WebPreviewPanel
+          project={props.project}
+          {...(props.projectConfig?.config?.scripts !== undefined
+            ? { scripts: props.projectConfig.config.scripts }
+            : {})}
+          {...(props.onRunProjectScript !== undefined
+            ? { onRunProjectScript: props.onRunProjectScript }
+            : {})}
+          onError={props.onError}
+        />
       ) : null}
 
       {activeTab === 'workflows' ? (
@@ -222,6 +241,13 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
         <SystemSettingsView
           api={props.api}
           project={props.project}
+          {...(props.projectConfig !== undefined ? { projectConfig: props.projectConfig } : {})}
+          {...(props.onProjectConfigSaved !== undefined
+            ? { onProjectConfigSaved: props.onProjectConfigSaved }
+            : {})}
+          {...(props.onRunProjectScript !== undefined
+            ? { onRunProjectScript: props.onRunProjectScript }
+            : {})}
           theme={props.theme ?? 'dark'}
           onToggleTheme={props.onToggleTheme ?? (() => undefined)}
           onEmergencyStop={props.onEmergencyStop ?? (() => undefined)}

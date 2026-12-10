@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import type { Project } from '@sapcode/contracts';
-import { IconGlobe, IconRefresh, IconShield } from './Icons.js';
+import type { Project, ProjectScript } from '@sapcode/contracts';
+import { IconGlobe, IconPlay, IconRefresh, IconShield } from './Icons.js';
 
 interface WebPreviewPanelProps {
   readonly project: Project | null;
+  readonly scripts?: readonly ProjectScript[];
+  readonly onRunProjectScript?: (script: ProjectScript) => Promise<void>;
   readonly onError: (msg: string) => void;
 }
 
@@ -112,6 +114,23 @@ export function WebPreviewPanel(props: WebPreviewPanelProps): React.ReactElement
               );
             })}
           </div>
+
+          {props.scripts && props.scripts.length > 0 && props.onRunProjectScript ? (
+            <div className="preview-port-strip" aria-label="Launch project scripts">
+              {props.scripts.slice(0, 3).map((sc) => (
+                <button
+                  key={`${sc.name}:${sc.command}`}
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  title={`Run ${sc.name}: ${sc.command}`}
+                  onClick={() => void props.onRunProjectScript?.(sc)}
+                >
+                  <IconPlay size={10} />
+                  <span>{sc.name}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <div className="segmented-mini" role="tablist" aria-label="Viewport preset">
             {(['full', 'desktop', 'tablet', 'mobile'] as const).map((preset) => (
