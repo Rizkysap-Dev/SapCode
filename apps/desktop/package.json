@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@codemirror/lang-javascript": "^6.2.2",
+    "@codemirror/language": "^6.13.1",
+    "@lezer/highlight": "^1.2.5",
     "@sapcode/contracts": "workspace:*",
     "@sapcode/core": "workspace:*",
     "@vitejs/plugin-react": "^4.3.4",

@@ -19,6 +19,7 @@ interface MultiTabTerminalDockProps {
   readonly onTabCreated: (ptyId: string) => void;
   readonly onTabClosed: (ptyId: string) => void;
   readonly onHideDock: () => void;
+  readonly theme?: 'dark' | 'light';
 }
 
 export function MultiTabTerminalDock(props: MultiTabTerminalDockProps): React.ReactElement {
@@ -136,6 +137,7 @@ export function MultiTabTerminalDock(props: MultiTabTerminalDockProps): React.Re
             ptyId={props.activeTabId}
             projectId={props.projectId}
             embedded
+            {...(props.theme !== undefined ? { theme: props.theme } : {})}
             onPtyCreated={props.onTabCreated}
             onPtyClosed={() => {
               if (props.activeTabId) props.onTabClosed(props.activeTabId);

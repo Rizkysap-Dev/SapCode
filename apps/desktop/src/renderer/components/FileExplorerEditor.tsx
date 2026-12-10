@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 import type { FileEntry, Project } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
 import {
@@ -23,12 +25,35 @@ interface OpenEditorTab {
   readonly isBinary: boolean;
 }
 
+const obsidianHighlightStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#60a5fa' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#6ee7b7' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#fbbf24' },
+  { tag: [tags.propertyName, tags.attributeName], color: '#93c5fd' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#f4f4f5' },
+  { tag: [tags.typeName, tags.className], color: '#38bdf8' },
+  { tag: tags.comment, color: '#71717a', fontStyle: 'italic' },
+  { tag: [tags.punctuation, tags.bracket], color: '#a1a1aa' },
+]);
+
+const porcelainHighlightStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#1d4ed8' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#047857' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#b45309' },
+  { tag: [tags.propertyName, tags.attributeName], color: '#1e40af' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#09090b' },
+  { tag: [tags.typeName, tags.className], color: '#0369a1' },
+  { tag: tags.comment, color: '#71717a', fontStyle: 'italic' },
+  { tag: [tags.punctuation, tags.bracket], color: '#52525b' },
+]);
+
 interface FileExplorerEditorProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
   readonly externalOpenRequest: { readonly path: string; readonly nonce: number } | null;
   readonly onError: (msg: string) => void;
   readonly onFileSaved?: () => void;
+  readonly theme?: 'dark' | 'light';
 }
 
 export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactElement {
@@ -180,12 +205,15 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
         : currentTab.draftContent
       : '// Select a file in the tree or press ⌘P to quick-open\n';
     const isReadOnly = !currentTab || currentTab.isBinary || currentTab.truncated;
+    const isDark = props.theme !== 'light';
 
     const view = new EditorView({
       doc: initialDoc,
       extensions: [
         basicSetup,
         javascript({ typescript: true }),
+        EditorView.theme({}, { dark: isDark }),
+        syntaxHighlighting(isDark ? obsidianHighlightStyle : porcelainHighlightStyle),
         EditorView.editable.of(!isReadOnly),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && currentTab && !isReadOnly) {
@@ -206,7 +234,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
       editorViewRef.current = null;
       view.destroy();
     };
-  }, [activeTab?.relativePath, activeTab?.isBinary, activeTab?.truncated]);
+  }, [activeTab?.relativePath, activeTab?.isBinary, activeTab?.truncated, props.theme]);
 
   function renderTreeRows(dirPath: string, depth: number): React.ReactNode {
     const list = dirCache[dirPath] ?? [];

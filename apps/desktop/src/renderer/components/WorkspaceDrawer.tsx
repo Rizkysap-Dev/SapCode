@@ -144,6 +144,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
           api={props.api}
           project={props.project}
           externalOpenRequest={props.externalOpenRequest ?? null}
+          {...(props.theme !== undefined ? { theme: props.theme } : {})}
           onError={props.onError}
         />
       ) : null}
@@ -223,6 +224,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
           api={props.api}
           ptyId={props.ptyId}
           projectId={props.project?.id ?? ''}
+          {...(props.theme !== undefined ? { theme: props.theme } : {})}
           onPtyCreated={props.onPtyCreated}
           onPtyClosed={props.onPtyClosed}
         />

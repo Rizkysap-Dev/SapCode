@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron';
 
 interface CoreConnectionInfo {
   readonly ready: true;
@@ -77,6 +77,11 @@ function spawnDetachedCore(targetDbPath: string): Promise<CoreConnectionInfo> {
 
 async function boot(): Promise<void> {
   await app.whenReady();
+  const iconPath = path.resolve(__dirname, '../../assets/icon.png');
+  const appIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+  if (process.platform === 'darwin' && appIcon && !appIcon.isEmpty()) {
+    app.dock?.setIcon(appIcon);
+  }
   const core = await spawnDetachedCore(dbPath);
 
   ipcMain.handle('sapcode:get-core-connection', () => ({
@@ -138,6 +143,7 @@ async function boot(): Promise<void> {
     show: false,
     title: 'SapCode Studio',
     backgroundColor: '#09090b',
+    ...(appIcon && !appIcon.isEmpty() ? { icon: appIcon } : {}),
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,

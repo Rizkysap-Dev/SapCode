@@ -865,6 +865,7 @@ export function App(): React.ReactElement {
                           onError={setErrorMsg}
                           width={inspectorWidth}
                           inspectorOnly
+                          theme={theme}
                           forcedTab={drawerTab}
                           externalOpenRequest={externalOpenReq}
                           onOpenFileInEditor={openFileInEditor}
@@ -909,6 +910,7 @@ export function App(): React.ReactElement {
                   tabs={ptyTabs}
                   activeTabId={activePtyId}
                   height={ptyDockHeight}
+                  theme={theme}
                   onHeightChange={setPtyDockHeight}
                   onSelectTab={setActivePtyId}
                   onTabCreated={handlePtyCreated}
