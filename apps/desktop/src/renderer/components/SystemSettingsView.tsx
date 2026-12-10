@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import type {
+  AgentDescriptor,
+  AgentUsageWindow,
   DiagnosticsBundle,
+  GlobalUsageSummaryResponse,
   OsSandboxCapabilities,
   PairedNode,
   PairingTokenResponse,
@@ -31,6 +34,7 @@ import {
 interface SystemSettingsViewProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
+  readonly agents?: readonly AgentDescriptor[];
   readonly projectConfig?: ProjectConfigResponse | null;
   readonly onProjectConfigSaved?: (cfg: ProjectConfigResponse) => void;
   readonly onRunProjectScript?: (script: ProjectScript) => Promise<void>;
@@ -40,7 +44,14 @@ interface SystemSettingsViewProps {
   readonly onError: (msg: string) => void;
 }
 
-type SettingsCategory = 'general' | 'repo' | 'sandbox' | 'nodes' | 'telemetry' | 'diagnostics';
+type SettingsCategory =
+  | 'general'
+  | 'repo'
+  | 'usage'
+  | 'sandbox'
+  | 'nodes'
+  | 'telemetry'
+  | 'diagnostics';
 
 const KEYBOARD_SHORTCUTS: ReadonlyArray<{ readonly keys: string; readonly label: string }> = [
   { keys: '⌘K', label: 'Open 2-Pane Spotlight Command Palette' },
@@ -77,6 +88,9 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
   const [newScriptOnWorktree, setNewScriptOnWorktree] = useState(false);
   const [repoCfgExists, setRepoCfgExists] = useState(false);
   const [savingRepoCfg, setSavingRepoCfg] = useState(false);
+  const [usageSummary, setUsageSummary] = useState<GlobalUsageSummaryResponse | null>(null);
+  const [liveQuotas, setLiveQuotas] = useState<Record<string, AgentUsageWindow[]>>({});
+  const [probingQuotas, setProbingQuotas] = useState(false);
 
   useEffect(() => {
     const cfg = props.projectConfig;
@@ -131,18 +145,45 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
   async function refreshSettingsData(): Promise<void> {
     if (!props.api) return;
     try {
-      const [caps, nodeList, tel, vault] = await Promise.all([
+      const [caps, nodeList, tel, vault, usage] = await Promise.all([
         props.api.getSandboxCapabilities(),
         props.api.listPairedNodes(),
         props.api.getTelemetryPreferences(),
         props.api.getVaultStatus(),
+        props.api.getGlobalUsageSummary().catch(() => null),
       ]);
       setSandboxCaps(caps);
       setNodes(nodeList);
       setTelemetry(tel);
       setVaultStatus(vault);
+      setUsageSummary(usage);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRefreshQuotas(): Promise<void> {
+    if (!props.api) return;
+    setProbingQuotas(true);
+    try {
+      const subscriptionAgents = (props.agents ?? []).filter(
+        (a) => a.subscriptionSupported && a.health.status === 'ready',
+      );
+      const results = await Promise.all(
+        subscriptionAgents.map(async (ag) => {
+          const res = await props.api!.getAgentUsage(ag.runtimeId).catch(() => null);
+          return res ? ([ag.runtimeId, res.windows] as const) : null;
+        }),
+      );
+      const next: Record<string, AgentUsageWindow[]> = {};
+      for (const item of results) {
+        if (item) {
+          next[item[0]] = item[1];
+        }
+      }
+      setLiveQuotas(next);
+    } finally {
+      setProbingQuotas(false);
     }
   }
 
@@ -191,6 +232,14 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
         >
           <IconFileCode size={13} />
           <span>Repo Config</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'usage' ? 'active' : ''}`}
+          onClick={() => setCategory('usage')}
+        >
+          <IconActivity size={13} />
+          <span>Usage &amp; Quota</span>
         </button>
         <button
           type="button"
@@ -554,6 +603,148 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                 </div>
               </>
             )}
+          </div>
+        ) : category === 'usage' ? (
+          <div className="studio-stack-list">
+            <div className="kpi-grid-4">
+              <div className="kpi-card">
+                <span className="item-sub mono">SESSIONS</span>
+                <span className="kpi-value mono">{usageSummary?.totalSessions ?? 0}</span>
+              </div>
+              <div className="kpi-card">
+                <span className="item-sub mono">ASSISTANT TURNS</span>
+                <span className="kpi-value mono">{usageSummary?.totalTurns ?? 0}</span>
+              </div>
+              <div className="kpi-card">
+                <span className="item-sub mono">INPUT TOKENS</span>
+                <span className="kpi-value mono">
+                  {(usageSummary?.totalInputTokens ?? 0).toLocaleString()}
+                </span>
+              </div>
+              <div className="kpi-card">
+                <span className="item-sub mono">OUTPUT TOKENS</span>
+                <span className="kpi-value mono">
+                  {(usageSummary?.totalOutputTokens ?? 0).toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <div className="studio-card stack-form">
+              <div className="item-row">
+                <div>
+                  <strong>Live Subscription Quotas</strong>
+                  <div className="item-sub">
+                    Reads live usage windows reported by ready subscription CLIs (AGY, Codex, Claude).
+                  </div>
+                </div>
+                <div className="header-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!props.api || probingQuotas}
+                    onClick={() => void handleRefreshQuotas()}
+                  >
+                    <IconRefresh size={11} />
+                    <span>{probingQuotas ? 'Probing…' : 'Refresh Live Quotas'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Refresh token summary"
+                    onClick={() => void refreshSettingsData()}
+                  >
+                    <IconRefresh size={12} />
+                  </button>
+                </div>
+              </div>
+              {Object.keys(liveQuotas).length === 0 ? (
+                <div className="item-sub">
+                  Click &ldquo;Refresh Live Quotas&rdquo; to query ready subscription CLIs.
+                </div>
+              ) : (
+                <div className="studio-stack-list">
+                  {Object.entries(liveQuotas).map(([rtId, windows]) => (
+                    <div key={rtId} className="item-row">
+                      <strong className="mono">{rtId}</strong>
+                      <div className="header-actions">
+                        {windows.length === 0 ? (
+                          <span className="item-sub mono">no usage window reported</span>
+                        ) : (
+                          windows.map((w) => (
+                            <span key={w.id} className="tool-chip mono">
+                              {w.label}: {Math.max(0, Math.round(100 - w.usedPercent))}% left
+                              {w.resetsAt ? ` (resets ${w.resetsAt})` : ''}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="studio-card stack-form">
+              <strong>Usage by Runtime</strong>
+              {!usageSummary || usageSummary.byRuntime.length === 0 ? (
+                <div className="item-sub">No runtime turns recorded in SQLite yet.</div>
+              ) : (
+                <table className="kbd-table">
+                  <thead>
+                    <tr>
+                      <th>Runtime</th>
+                      <th>Sessions</th>
+                      <th>Turns</th>
+                      <th>Input Tokens</th>
+                      <th>Output Tokens</th>
+                      <th>Avg Latency</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usageSummary.byRuntime.map((rt) => (
+                      <tr key={rt.runtimeId}>
+                        <td className="mono">{rt.runtimeId}</td>
+                        <td className="mono">{rt.sessions}</td>
+                        <td className="mono">{rt.turns}</td>
+                        <td className="mono">{rt.inputTokens.toLocaleString()}</td>
+                        <td className="mono">{rt.outputTokens.toLocaleString()}</td>
+                        <td className="mono">{rt.avgLatencyMs}ms</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="studio-card stack-form">
+              <strong>Usage by Project</strong>
+              {!usageSummary || usageSummary.byProject.length === 0 ? (
+                <div className="item-sub">No project sessions recorded yet.</div>
+              ) : (
+                <table className="kbd-table">
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th>Sessions</th>
+                      <th>Turns</th>
+                      <th>Input Tokens</th>
+                      <th>Output Tokens</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usageSummary.byProject.map((pr) => (
+                      <tr key={pr.projectId}>
+                        <td>{pr.projectName}</td>
+                        <td className="mono">{pr.sessions}</td>
+                        <td className="mono">{pr.turns}</td>
+                        <td className="mono">{pr.inputTokens.toLocaleString()}</td>
+                        <td className="mono">{pr.outputTokens.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         ) : category === 'sandbox' ? (
           <div className="studio-stack-list">

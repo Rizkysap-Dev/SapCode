@@ -164,3 +164,46 @@ export const GeneratePrDraftResponseSchema = z.object({
   filesChanged: z.number().int().nonnegative(),
 });
 export type GeneratePrDraftResponse = z.infer<typeof GeneratePrDraftResponseSchema>;
+
+export const GitHubItemKindSchema = z.enum(['issue', 'pr']);
+export type GitHubItemKind = z.infer<typeof GitHubItemKindSchema>;
+
+export const GitHubIssueSummarySchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string().min(1),
+  state: z.string().min(1),
+  url: z.string().url(),
+  author: z.string().min(1),
+  labels: z.array(z.string()),
+  kind: GitHubItemKindSchema,
+  updatedAt: z.string().min(1),
+});
+export type GitHubIssueSummary = z.infer<typeof GitHubIssueSummarySchema>;
+
+export const GitHubIssueCommentSchema = z.object({
+  author: z.string().min(1),
+  body: z.string(),
+  createdAt: z.string().min(1),
+});
+export type GitHubIssueComment = z.infer<typeof GitHubIssueCommentSchema>;
+
+export const GitHubIssueDetailSchema = GitHubIssueSummarySchema.extend({
+  body: z.string(),
+  comments: z.array(GitHubIssueCommentSchema),
+});
+export type GitHubIssueDetail = z.infer<typeof GitHubIssueDetailSchema>;
+
+export const GitHubIssuesListResponseSchema = z.object({
+  ghAvailable: z.boolean(),
+  authenticated: z.boolean(),
+  items: z.array(GitHubIssueSummarySchema),
+  diagnostic: z.string().optional(),
+});
+export type GitHubIssuesListResponse = z.infer<typeof GitHubIssuesListResponseSchema>;
+
+export const ImportGitHubContextInputSchema = z.object({
+  number: z.number().int().positive(),
+  kind: GitHubItemKindSchema,
+  pinned: z.boolean().optional(),
+});
+export type ImportGitHubContextInput = z.infer<typeof ImportGitHubContextInputSchema>;

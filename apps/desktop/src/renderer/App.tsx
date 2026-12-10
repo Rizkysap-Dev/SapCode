@@ -664,6 +664,13 @@ export function App(): React.ReactElement {
         action: () => setSection('agents'),
       },
       {
+        id: 'cmd-view-arena',
+        category: 'View',
+        label: 'Open Compare Arena (Multi-Agent)',
+        description: 'Run 1 prompt across 2 runtimes in isolated worktrees and apply winner.',
+        action: () => setSection('agents'),
+      },
+      {
         id: 'cmd-view-memory',
         category: 'View',
         label: 'Scoped Memory Center (SQLite FTS5)',
@@ -679,6 +686,13 @@ export function App(): React.ReactElement {
         id: 'cmd-view-system',
         category: 'View',
         label: 'Settings, Telemetry & Redacted Diagnostics',
+        action: () => setSection('system'),
+      },
+      {
+        id: 'cmd-view-usage',
+        category: 'View',
+        label: 'View Global Usage & Quota Dashboard',
+        description: 'Inspect SQLite token metrics and live subscription CLI quotas.',
         action: () => setSection('system'),
       },
       {

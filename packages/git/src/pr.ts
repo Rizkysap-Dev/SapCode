@@ -2,6 +2,11 @@ import { spawn } from 'node:child_process';
 import type {
   CreateGitPrInput,
   GeneratePrDraftResponse,
+  GitHubIssueComment,
+  GitHubIssueDetail,
+  GitHubIssuesListResponse,
+  GitHubIssueSummary,
+  GitHubItemKind,
   GitPrCheck,
   GitPrStatusResponse,
   GitPullRequestInfo,
@@ -375,4 +380,254 @@ export async function synthesizePrDraft(repoRoot: string): Promise<GeneratePrDra
     commits: logs.length,
     filesChanged: status.files.length,
   };
+}
+
+function extractGhAuthorLogin(raw: unknown): string {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const login = (raw as { login?: unknown }).login;
+    if (typeof login === 'string' && login.trim()) return login.trim();
+  }
+  return 'unknown';
+}
+
+function extractGhLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const labels: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      labels.push(item.trim());
+    } else if (item && typeof item === 'object') {
+      const name = (item as { name?: unknown }).name;
+      if (typeof name === 'string' && name.trim()) {
+        labels.push(name.trim());
+      }
+    }
+  }
+  return labels;
+}
+
+export function parseGhIssueListJson(raw: string, kind: GitHubItemKind): GitHubIssueSummary[] {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[')) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const items: GitHubIssueSummary[] = [];
+  for (const row of parsed) {
+    if (!row || typeof row !== 'object') continue;
+    const obj = row as Record<string, unknown>;
+    const number = typeof obj.number === 'number' ? obj.number : Number(obj.number);
+    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const url = typeof obj.url === 'string' ? obj.url.trim() : '';
+    const state = typeof obj.state === 'string' ? obj.state.trim() : 'OPEN';
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt.trim()
+        : new Date(0).toISOString();
+    if (!Number.isInteger(number) || number <= 0 || !title || !url) continue;
+    items.push({
+      number,
+      title,
+      state,
+      url,
+      author: extractGhAuthorLogin(obj.author),
+      labels: extractGhLabels(obj.labels),
+      kind,
+      updatedAt,
+    });
+  }
+  return items;
+}
+
+export function parseGhIssueDetailJson(raw: string, kind: GitHubItemKind): GitHubIssueDetail | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  const number = typeof obj.number === 'number' ? obj.number : Number(obj.number);
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const url = typeof obj.url === 'string' ? obj.url.trim() : '';
+  const state = typeof obj.state === 'string' ? obj.state.trim() : 'OPEN';
+  const body = typeof obj.body === 'string' ? obj.body : '';
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+      ? obj.updatedAt.trim()
+      : new Date(0).toISOString();
+  if (!Number.isInteger(number) || number <= 0 || !title || !url) return null;
+
+  const comments: GitHubIssueComment[] = [];
+  if (Array.isArray(obj.comments)) {
+    for (const c of obj.comments) {
+      if (!c || typeof c !== 'object') continue;
+      const cObj = c as Record<string, unknown>;
+      const cBody = typeof cObj.body === 'string' ? cObj.body.trim() : '';
+      if (!cBody) continue;
+      comments.push({
+        author: extractGhAuthorLogin(cObj.author),
+        body: cBody,
+        createdAt:
+          typeof cObj.createdAt === 'string' && cObj.createdAt.trim()
+            ? cObj.createdAt.trim()
+            : updatedAt,
+      });
+    }
+  }
+
+  return {
+    number,
+    title,
+    state,
+    url,
+    author: extractGhAuthorLogin(obj.author),
+    labels: extractGhLabels(obj.labels),
+    kind,
+    updatedAt,
+    body,
+    comments,
+  };
+}
+
+export function formatGitHubDetailAsContext(detail: GitHubIssueDetail): string {
+  const lines = [
+    `GitHub ${detail.kind === 'pr' ? 'Pull Request' : 'Issue'} #${detail.number}: ${detail.title}`,
+    `URL: ${detail.url}`,
+    `Author: @${detail.author} · State: ${detail.state}`,
+    ...(detail.labels.length > 0 ? [`Labels: ${detail.labels.join(', ')}`] : []),
+    '',
+    detail.body.trim() || '(No description provided.)',
+  ];
+  if (detail.comments.length > 0) {
+    lines.push('', '--- Recent Discussion ---');
+    for (const c of detail.comments.slice(-6)) {
+      lines.push(`@${c.author}: ${c.body.slice(0, 600)}`);
+    }
+  }
+  return lines.join('\n').slice(0, 14_000);
+}
+
+export async function listGitHubIssuesAndPrs(
+  repoRoot: string,
+  limit = 15,
+  ghCommand = 'gh',
+): Promise<GitHubIssuesListResponse> {
+  const ver = await execGh(repoRoot, ghCommand, ['--version'], 3_000);
+  if (ver.errorCode === 'ENOENT' || ver.exitCode === null) {
+    return {
+      ghAvailable: false,
+      authenticated: false,
+      items: [],
+      diagnostic: 'GitHub CLI (gh) not found on PATH.',
+    };
+  }
+
+  const perKindLimit = Math.max(1, Math.min(25, Math.ceil(limit / 2)));
+  const [issuesRes, prsRes] = await Promise.all([
+    execGh(
+      repoRoot,
+      ghCommand,
+      [
+        'issue',
+        'list',
+        '--limit',
+        String(perKindLimit),
+        '--json',
+        'number,title,state,url,author,labels,updatedAt',
+      ],
+      5_000,
+    ),
+    execGh(
+      repoRoot,
+      ghCommand,
+      [
+        'pr',
+        'list',
+        '--limit',
+        String(perKindLimit),
+        '--json',
+        'number,title,state,url,author,labels,updatedAt',
+      ],
+      5_000,
+    ),
+  ]);
+
+  const combinedErr = `${issuesRes.stderr}\n${prsRes.stderr}`.trim();
+  if (/not logged into|gh auth login|authentication/iu.test(combinedErr)) {
+    return {
+      ghAvailable: true,
+      authenticated: false,
+      items: [],
+      diagnostic: 'Run `gh auth login` to browse GitHub issues & PRs.',
+    };
+  }
+
+  const items = [
+    ...(issuesRes.exitCode === 0 ? parseGhIssueListJson(issuesRes.stdout, 'issue') : []),
+    ...(prsRes.exitCode === 0 ? parseGhIssueListJson(prsRes.stdout, 'pr') : []),
+  ]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, limit);
+
+  const diagnostic =
+    issuesRes.exitCode !== 0 && prsRes.exitCode !== 0 && combinedErr
+      ? combinedErr.split(/\r?\n/u)[0]
+      : undefined;
+
+  return {
+    ghAvailable: true,
+    authenticated: true,
+    items,
+    ...(diagnostic ? { diagnostic } : {}),
+  };
+}
+
+export async function getGitHubIssueOrPrDetail(
+  repoRoot: string,
+  number: number,
+  kind: GitHubItemKind,
+  ghCommand = 'gh',
+): Promise<{
+  readonly ok: true;
+  readonly detail: GitHubIssueDetail;
+} | {
+  readonly ok: false;
+  readonly diagnostic: string;
+}> {
+  const subcmd = kind === 'pr' ? 'pr' : 'issue';
+  const res = await execGh(
+    repoRoot,
+    ghCommand,
+    [
+      subcmd,
+      'view',
+      String(number),
+      '--json',
+      'number,title,state,url,author,labels,updatedAt,body,comments',
+    ],
+    6_000,
+  );
+  if (res.errorCode === 'ENOENT' || res.exitCode === null) {
+    return { ok: false, diagnostic: 'GitHub CLI (gh) not found on PATH.' };
+  }
+  if (res.exitCode !== 0) {
+    return {
+      ok: false,
+      diagnostic: (res.stderr || res.stdout || res.errorMessage || `gh ${subcmd} view failed`).trim(),
+    };
+  }
+  const parsed = parseGhIssueDetailJson(res.stdout, kind);
+  if (!parsed) {
+    return { ok: false, diagnostic: `Failed to parse gh ${subcmd} view output.` };
+  }
+  return { ok: true, detail: parsed };
 }

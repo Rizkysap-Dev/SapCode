@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type {
   ContextEntry,
   ContextEntryKind,
+  GitHubIssuesListResponse,
   HandoffBundle,
   MemoryEntryView,
   MemoryScope,
@@ -11,6 +12,7 @@ import type { CoreApiClient } from '../api.js';
 import {
   IconCopy,
   IconDatabase,
+  IconDownload,
   IconFileCode,
   IconLock,
   IconPin,
@@ -63,6 +65,9 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
   const [ctxPinned, setCtxPinned] = useState(true);
 
   const [exportedJson, setExportedJson] = useState<string | null>(null);
+  const [ghItemsResp, setGhItemsResp] = useState<GitHubIssuesListResponse | null>(null);
+  const [ghLoading, setGhLoading] = useState(false);
+  const [importingGhNumber, setImportingGhNumber] = useState<number | null>(null);
 
   async function refreshAll(): Promise<void> {
     if (!props.api || !props.project) return;
@@ -85,6 +90,7 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
     setContextEntries([]);
     setHandoffs([]);
     setExportedJson(null);
+    setGhItemsResp(null);
     if (props.api && props.project) {
       void refreshAll();
     }
@@ -543,6 +549,86 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                 onChange={(e) => setCtxContent(e.target.value)}
               />
             </form>
+
+            <div className="studio-card stack-form">
+              <div className="item-row">
+                <div>
+                  <strong>GitHub Issues &amp; PRs (gh)</strong>
+                  <div className="item-sub">
+                    Import issue descriptions and discussion directly as pinned project context.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  disabled={!props.api || !props.project || ghLoading}
+                  onClick={() => {
+                    if (!props.api || !props.project) return;
+                    setGhLoading(true);
+                    void props.api
+                      .listGitHubItems(props.project.id, 12)
+                      .then(setGhItemsResp)
+                      .catch((err: unknown) =>
+                        props.onError(err instanceof Error ? err.message : String(err)),
+                      )
+                      .finally(() => setGhLoading(false));
+                  }}
+                >
+                  <IconRefresh size={11} />
+                  <span>{ghLoading ? 'Loading…' : 'Load from GitHub'}</span>
+                </button>
+              </div>
+              {ghItemsResp ? (
+                ghItemsResp.items.length === 0 ? (
+                  <div className="item-sub">
+                    {ghItemsResp.diagnostic ?? 'No open GitHub issues or PRs found for this repository.'}
+                  </div>
+                ) : (
+                  <div className="studio-stack-list">
+                    {ghItemsResp.items.map((item) => (
+                      <div key={`${item.kind}:${item.number}`} className="item-row">
+                        <div className="header-actions" style={{ minWidth: 0, flex: 1 }}>
+                          <span className="tool-chip mono">
+                            {item.kind === 'pr' ? `PR #${item.number}` : `#${item.number}`}
+                          </span>
+                          <span className="sb-thread-title" title={item.title}>
+                            {item.title}
+                          </span>
+                          <span className="item-sub mono">@{item.author}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs"
+                          disabled={importingGhNumber === item.number}
+                          onClick={() => {
+                            if (!props.api || !props.project) return;
+                            setImportingGhNumber(item.number);
+                            void props.api
+                              .importGitHubContext(props.project.id, {
+                                number: item.number,
+                                kind: item.kind,
+                                pinned: true,
+                              })
+                              .then((res) => {
+                                setContextEntries((prev) => [res.entry, ...prev]);
+                              })
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              )
+                              .finally(() => setImportingGhNumber(null));
+                          }}
+                        >
+                          <IconDownload size={11} />
+                          <span>
+                            {importingGhNumber === item.number ? 'Importing…' : 'Import as Context'}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+            </div>
 
             <div className="studio-stack-list">
               {contextEntries.length === 0 ? (

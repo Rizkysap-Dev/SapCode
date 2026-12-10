@@ -241,6 +241,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
         <SystemSettingsView
           api={props.api}
           project={props.project}
+          agents={props.agents}
           {...(props.projectConfig !== undefined ? { projectConfig: props.projectConfig } : {})}
           {...(props.onProjectConfigSaved !== undefined
             ? { onProjectConfigSaved: props.onProjectConfigSaved }

@@ -131,3 +131,22 @@ export const OrchestrationRunSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 export type OrchestrationRun = z.infer<typeof OrchestrationRunSchema>;
+
+export const OrchestrationTaskDiffResponseSchema = z.object({
+  taskId: z.string().min(1),
+  taskKey: z.string().min(1),
+  runtimeId: z.string().min(1),
+  worktreePath: z.string().min(1),
+  changedFiles: z.array(z.string()),
+  diff: z.string(),
+  summary: z.string().optional(),
+});
+export type OrchestrationTaskDiffResponse = z.infer<typeof OrchestrationTaskDiffResponseSchema>;
+
+export const ApplyOrchestrationTaskResponseSchema = z.object({
+  taskId: z.string().min(1),
+  appliedFiles: z.array(z.string()),
+  deletedFiles: z.array(z.string()),
+  checkpointId: z.string().min(1).optional(),
+});
+export type ApplyOrchestrationTaskResponse = z.infer<typeof ApplyOrchestrationTaskResponseSchema>;

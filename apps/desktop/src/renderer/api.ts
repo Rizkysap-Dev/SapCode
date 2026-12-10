@@ -4,6 +4,7 @@ import type {
   AgentModelOption,
   AgentReasoningEffort,
   AgentUsageWindow,
+  ApplyOrchestrationTaskResponse,
   ApprovalDecisionInput,
   ContextEntry,
   ContextEntryKind,
@@ -32,15 +33,19 @@ import type {
   GitCommitInput,
   GitCommitResult,
   GitDiffResult,
+  GitHubIssueDetail,
+  GitHubIssuesListResponse,
   GitLogEntry,
   GitPrStatusResponse,
   GitPullRequestInfo,
   GitStatus,
+  GlobalUsageSummaryResponse,
   HandoffBundle,
   HealthResponse,
   ImageAttachment,
   ImportExternalSessionInput,
   ImportExternalSessionResponse,
+  ImportGitHubContextInput,
   McpHealthResult,
   McpServer,
   MemoryEntryView,
@@ -49,6 +54,7 @@ import type {
   MemorySearchHit,
   NativeProviderConfig,
   OrchestrationRun,
+  OrchestrationTaskDiffResponse,
   OsSandboxCapabilities,
   PairedNode,
   PairingTokenResponse,
@@ -1021,6 +1027,49 @@ export class CoreApiClient {
       'DELETE',
       `/v1/vault/secrets/${encodeURIComponent(key)}`,
     );
+  }
+
+  async getOrchestrationTaskDiff(
+    runId: string,
+    taskId: string,
+  ): Promise<OrchestrationTaskDiffResponse> {
+    return this.#request<OrchestrationTaskDiffResponse>(
+      'GET',
+      `/v1/orchestrations/${encodeURIComponent(runId)}/tasks/${encodeURIComponent(taskId)}/diff`,
+    );
+  }
+
+  async applyOrchestrationTask(
+    runId: string,
+    taskId: string,
+  ): Promise<ApplyOrchestrationTaskResponse> {
+    return this.#request<ApplyOrchestrationTaskResponse>(
+      'POST',
+      `/v1/orchestrations/${encodeURIComponent(runId)}/tasks/${encodeURIComponent(taskId)}/apply`,
+      {},
+    );
+  }
+
+  async listGitHubItems(projectId: string, limit = 15): Promise<GitHubIssuesListResponse> {
+    return this.#request<GitHubIssuesListResponse>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/github/items?limit=${limit}`,
+    );
+  }
+
+  async importGitHubContext(
+    projectId: string,
+    input: ImportGitHubContextInput,
+  ): Promise<{ readonly entry: ContextEntry; readonly detail: GitHubIssueDetail }> {
+    return this.#request<{ readonly entry: ContextEntry; readonly detail: GitHubIssueDetail }>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/github/import-context`,
+      input,
+    );
+  }
+
+  async getGlobalUsageSummary(): Promise<GlobalUsageSummaryResponse> {
+    return this.#request<GlobalUsageSummaryResponse>('GET', '/v1/usage/summary');
   }
 
   async #request<T>(method: string, reqPath: string, body?: unknown): Promise<T> {

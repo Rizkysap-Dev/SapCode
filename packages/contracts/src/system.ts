@@ -74,3 +74,33 @@ export const DiagnosticsBundleSchema = z.object({
   recentAuditEntries: z.array(DiagnosticsAuditEntrySchema),
 });
 export type DiagnosticsBundle = z.infer<typeof DiagnosticsBundleSchema>;
+
+export const RuntimeUsageSummarySchema = z.object({
+  runtimeId: z.string().min(1),
+  sessions: z.number().int().nonnegative(),
+  turns: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  avgLatencyMs: z.number().nonnegative(),
+});
+export type RuntimeUsageSummary = z.infer<typeof RuntimeUsageSummarySchema>;
+
+export const ProjectUsageSummarySchema = z.object({
+  projectId: z.string().min(1),
+  projectName: z.string().min(1),
+  sessions: z.number().int().nonnegative(),
+  turns: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+});
+export type ProjectUsageSummary = z.infer<typeof ProjectUsageSummarySchema>;
+
+export const GlobalUsageSummaryResponseSchema = z.object({
+  totalSessions: z.number().int().nonnegative(),
+  totalTurns: z.number().int().nonnegative(),
+  totalInputTokens: z.number().int().nonnegative(),
+  totalOutputTokens: z.number().int().nonnegative(),
+  byRuntime: z.array(RuntimeUsageSummarySchema),
+  byProject: z.array(ProjectUsageSummarySchema),
+});
+export type GlobalUsageSummaryResponse = z.infer<typeof GlobalUsageSummaryResponseSchema>;

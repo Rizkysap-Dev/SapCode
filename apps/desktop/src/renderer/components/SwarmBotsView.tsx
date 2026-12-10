@@ -4,6 +4,7 @@ import type {
   CustomAgent,
   IsolationTier,
   OrchestrationRun,
+  OrchestrationTaskDiffResponse,
   PermissionProfile,
   Project,
 } from '@sapcode/contracts';
@@ -11,8 +12,10 @@ import type { CoreApiClient } from '../api.js';
 import {
   AgentMarkBadge,
   IconBot,
+  IconCheck,
   IconCopy,
   IconGitBranch,
+  IconGitCompare,
   IconPlay,
   IconPlus,
   IconRefresh,
@@ -79,9 +82,26 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
     props.agents[0]?.runtimeId ??
     'codex';
 
-  const [tab, setTab] = useState<'swarm' | 'agents'>('swarm');
+  const secondRuntime =
+    props.agents.find((a) => a.runtimeId !== defaultRuntime && a.health.status === 'ready')?.runtimeId ??
+    props.agents.find((a) => a.runtimeId !== defaultRuntime)?.runtimeId ??
+    defaultRuntime;
+
+  const [tab, setTab] = useState<'swarm' | 'arena' | 'agents'>('swarm');
   const [runs, setRuns] = useState<OrchestrationRun[]>([]);
   const [customAgents, setCustomAgents] = useState<CustomAgent[]>([]);
+
+  const [arenaTitle, setArenaTitle] = useState('Compare Solution Approaches');
+  const [arenaRuntimeA, setArenaRuntimeA] = useState(defaultRuntime);
+  const [arenaRuntimeB, setArenaRuntimeB] = useState(secondRuntime);
+  const [arenaPolicy, setArenaPolicy] = useState<PermissionProfile>('balanced');
+  const [arenaPrompt, setArenaPrompt] = useState(
+    'Implement the requested change cleanly and leave modified files in the repository.',
+  );
+  const [arenaLaunching, setArenaLaunching] = useState(false);
+  const [arenaDiffs, setArenaDiffs] = useState<Record<string, OrchestrationTaskDiffResponse>>({});
+  const [arenaBusyTaskId, setArenaBusyTaskId] = useState<string | null>(null);
+  const [arenaBanner, setArenaBanner] = useState<string | null>(null);
 
   const [runTitle, setRunTitle] = useState('Parallel Inspection');
   const [policyCeiling, setPolicyCeiling] = useState<PermissionProfile>('balanced');
@@ -181,6 +201,74 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
     }
   }
 
+  async function handleLaunchArena(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !props.project || !arenaPrompt.trim()) return;
+    setArenaLaunching(true);
+    setArenaBanner(null);
+    try {
+      const created = await props.api.startOrchestration(props.project.id, {
+        title: `[Arena] ${arenaTitle.trim() || `${arenaRuntimeA} vs ${arenaRuntimeB}`}`,
+        parentPolicyProfile: arenaPolicy,
+        maxConcurrency: 2,
+        tasks: [
+          {
+            taskKey: 'contender_a',
+            title: `Contender A (${arenaRuntimeA})`,
+            prompt: arenaPrompt.trim(),
+            runtimeId: arenaRuntimeA,
+            dependsOn: [],
+            ownedPaths: ['.'],
+            useIsolatedWorktree: true,
+          },
+          {
+            taskKey: 'contender_b',
+            title: `Contender B (${arenaRuntimeB})`,
+            prompt: arenaPrompt.trim(),
+            runtimeId: arenaRuntimeB,
+            dependsOn: [],
+            ownedPaths: ['.'],
+            useIsolatedWorktree: true,
+          },
+        ],
+      });
+      setRuns((prev) => [created, ...prev]);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setArenaLaunching(false);
+    }
+  }
+
+  async function handleInspectArenaDiff(runId: string, taskId: string): Promise<void> {
+    if (!props.api) return;
+    setArenaBusyTaskId(taskId);
+    try {
+      const diffRes = await props.api.getOrchestrationTaskDiff(runId, taskId);
+      setArenaDiffs((prev) => ({ ...prev, [taskId]: diffRes }));
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setArenaBusyTaskId(null);
+    }
+  }
+
+  async function handleApplyArenaWinner(runId: string, taskId: string, taskKey: string): Promise<void> {
+    if (!props.api) return;
+    setArenaBusyTaskId(taskId);
+    setArenaBanner(null);
+    try {
+      const applied = await props.api.applyOrchestrationTask(runId, taskId);
+      setArenaBanner(
+        `Applied ${taskKey}: ${applied.appliedFiles.length} updated, ${applied.deletedFiles.length} removed${applied.checkpointId ? ` · safety checkpoint ${applied.checkpointId}` : ''}`,
+      );
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setArenaBusyTaskId(null);
+    }
+  }
+
   async function handleCreateCustomAgent(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!props.api || !caName.trim() || !caInstructions.trim()) return;
@@ -218,6 +306,15 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
             onClick={() => setTab('swarm')}
           >
             Swarm Runs ({runs.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'arena'}
+            className={`seg-btn ${tab === 'arena' ? 'active' : ''}`}
+            onClick={() => setTab('arena')}
+          >
+            Compare Arena
           </button>
           <button
             type="button"
@@ -530,6 +627,184 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
               </>
             )}
           </>
+        ) : tab === 'arena' ? (
+          !props.project ? (
+            <div className="empty-center">
+              <IconGitCompare size={22} />
+              <span>Select a workspace repository to run 2-runtime Compare Arena battles.</span>
+            </div>
+          ) : (
+            <>
+              <form className="studio-card stack-form" onSubmit={(e) => void handleLaunchArena(e)}>
+                <div className="item-row">
+                  <div>
+                    <span className="section-label">MULTI-AGENT COMPARE ARENA (ISOLATED WORKTREES)</span>
+                    <div className="item-sub">
+                      Run 1 identical prompt across 2 runtimes in parallel isolated worktrees, compare diffs side-by-side, and apply the winner cleanly.
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn-cta btn-xs"
+                    disabled={arenaLaunching || !props.api || !arenaPrompt.trim()}
+                  >
+                    <IconPlay size={11} />
+                    <span>{arenaLaunching ? 'Launching...' : 'Launch 2-Runtime Compare'}</span>
+                  </button>
+                </div>
+
+                <div className="swarm-config-row">
+                  <label className="wf-field" style={{ flex: 2 }}>
+                    <span>Compare Title</span>
+                    <input
+                      aria-label="Arena title"
+                      value={arenaTitle}
+                      onChange={(e) => setArenaTitle(e.target.value)}
+                    />
+                  </label>
+                  <label className="wf-field">
+                    <span>Runtime A</span>
+                    <select
+                      aria-label="Arena runtime A"
+                      value={arenaRuntimeA}
+                      onChange={(e) => setArenaRuntimeA(e.target.value)}
+                    >
+                      {props.agents.map((a) => (
+                        <option key={a.runtimeId} value={a.runtimeId}>
+                          {a.runtimeId} ({a.health.status})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="wf-field">
+                    <span>Runtime B</span>
+                    <select
+                      aria-label="Arena runtime B"
+                      value={arenaRuntimeB}
+                      onChange={(e) => setArenaRuntimeB(e.target.value)}
+                    >
+                      {props.agents.map((a) => (
+                        <option key={a.runtimeId} value={a.runtimeId}>
+                          {a.runtimeId} ({a.health.status})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="wf-field">
+                    <span>Policy Ceiling</span>
+                    <select
+                      aria-label="Arena policy ceiling"
+                      value={arenaPolicy}
+                      onChange={(e) => setArenaPolicy(e.target.value as PermissionProfile)}
+                    >
+                      <option value="strict">strict</option>
+                      <option value="balanced">balanced</option>
+                      <option value="trusted">trusted</option>
+                    </select>
+                  </label>
+                </div>
+
+                <textarea
+                  aria-label="Shared arena prompt"
+                  rows={3}
+                  placeholder="Describe the feature or bugfix both agents will solve in parallel..."
+                  value={arenaPrompt}
+                  onChange={(e) => setArenaPrompt(e.target.value)}
+                />
+              </form>
+
+              {arenaBanner ? (
+                <div className="studio-card item-row">
+                  <span className="status-pill status-running">APPLIED WINNER</span>
+                  <span className="mono item-sub" style={{ flex: 1 }}>
+                    {arenaBanner}
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="studio-stack-list">
+                {runs
+                  .filter((r) => r.tasks.some((t) => t.useIsolatedWorktree))
+                  .map((r) => (
+                    <div key={r.id} className="studio-card stack-form">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <span className={`status-pill status-${r.status}`}>{r.status}</span>
+                          <strong>{r.title}</strong>
+                        </div>
+                        <span className="mono muted">
+                          {r.tasks.length} contenders · {r.parentPolicyProfile}
+                        </span>
+                      </div>
+
+                      <div className="studio-grid-2">
+                        {r.tasks.map((t) => {
+                          const diffObj = arenaDiffs[t.id];
+                          const busy = arenaBusyTaskId === t.id;
+                          return (
+                            <div key={t.id} className="studio-card stack-form">
+                              <div className="item-row">
+                                <div className="header-actions">
+                                  <AgentMarkBadge runtimeId={t.runtimeId} size={18} />
+                                  <strong>{t.runtimeId}</strong>
+                                  <span className={`status-pill status-${t.status}`}>{t.status}</span>
+                                </div>
+                                <div className="header-actions">
+                                  {t.worktreePath ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="btn-secondary btn-xs"
+                                        disabled={busy}
+                                        onClick={() => void handleInspectArenaDiff(r.id, t.id)}
+                                      >
+                                        <IconGitCompare size={11} />
+                                        <span>Inspect Diff</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn-cta btn-xs"
+                                        disabled={busy || t.status === 'running' || t.status === 'pending'}
+                                        onClick={() => void handleApplyArenaWinner(r.id, t.id, t.taskKey)}
+                                      >
+                                        <IconCheck size={11} />
+                                        <span>Apply Winner</span>
+                                      </button>
+                                    </>
+                                  ) : null}
+                                </div>
+                              </div>
+                              {t.worktreePath ? (
+                                <div className="item-sub mono">{t.worktreePath}</div>
+                              ) : null}
+                              {t.outputSummary ? (
+                                <div className="event-body">{t.outputSummary}</div>
+                              ) : null}
+                              {t.error ? (
+                                <div className="item-sub" style={{ color: 'var(--danger)' }}>
+                                  {t.error}
+                                </div>
+                              ) : null}
+                              {diffObj ? (
+                                <div className="stack-form">
+                                  <div className="item-sub mono">
+                                    changed files ({diffObj.changedFiles.length}):{' '}
+                                    {diffObj.changedFiles.join(', ') || 'none'}
+                                  </div>
+                                  {diffObj.diff ? (
+                                    <pre className="arena-diff-pre mono">{diffObj.diff}</pre>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </>
+          )
         ) : (
           <>
             {showAgentForm ? (

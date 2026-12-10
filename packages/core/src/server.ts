@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import {
   AppendEventInputSchema,
+  type ApplyOrchestrationTaskResponse,
   ApprovalDecisionInputSchema,
   ContextEntryKindSchema,
   CreateContextEntryInputSchema,
@@ -29,18 +31,21 @@ import {
   type EventEnvelopeV1,
   ExternalSessionSourceSchema,
   GenerateCommitMessageInputSchema,
+  type GlobalUsageSummaryResponse,
   GitApplyHunkInputSchema,
   GitCommitInputSchema,
   GitPathsInputSchema,
   GitSwitchBranchInputSchema,
   HealthResponseSchema,
   ImportExternalSessionInputSchema,
+  ImportGitHubContextInputSchema,
   McpToolCallInputSchema,
   MemoryExportBundleSchema,
   MemoryScopeSchema,
   NativeProviderIdSchema,
   type NativeProviderConfig,
   NodeHeartbeatInputSchema,
+  type OrchestrationTaskDiffResponse,
   type PairedNode,
   PairNodeInputSchema,
   PtyResizeInputSchema,
@@ -86,12 +91,15 @@ import {
   createPullRequest,
   createWorktree,
   discardFiles,
+  formatGitHubDetailAsContext,
   getCommitLog,
   getGitDiff,
+  getGitHubIssueOrPrDetail,
   getGitStatus,
   getPullRequestStatus,
   GitOperationError,
   listBranches,
+  listGitHubIssuesAndPrs,
   listHiddenCheckpoints,
   listWorktrees,
   removeWorktree,
@@ -348,6 +356,9 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (/^\/v1\/projects\/[^/]+\/git\/pr$/u.test(urlPath) && method === 'POST') return true;
     if (/^\/v1\/projects\/[^/]+\/config$/u.test(urlPath) && method === 'PUT') return true;
     if (urlPath === '/v1/accounts' || urlPath.startsWith('/v1/accounts/')) return true;
+    if (/^\/v1\/orchestrations\/[^/]+\/tasks\/[^/]+\/apply$/u.test(urlPath) && method === 'POST') {
+      return true;
+    }
     return false;
   }
 
@@ -987,6 +998,121 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       return { ok: true };
     },
   );
+
+  app.get('/v1/usage/summary', async (): Promise<GlobalUsageSummaryResponse> => {
+    const projects = await storage.listProjects();
+    let totalSessions = 0;
+    let totalTurns = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+
+    const byRuntimeMap = new Map<
+      string,
+      {
+        readonly sessionIds: Set<string>;
+        turns: number;
+        inputTokens: number;
+        outputTokens: number;
+        latencySum: number;
+        latencyCount: number;
+      }
+    >();
+    const byProject: GlobalUsageSummaryResponse['byProject'] = [];
+
+    for (const proj of projects) {
+      const sessions = await storage.listSessions(proj.id);
+      let projTurns = 0;
+      let projIn = 0;
+      let projOut = 0;
+
+      for (const sess of sessions) {
+        totalSessions += 1;
+        let rtBucket = byRuntimeMap.get(sess.runtimeId);
+        if (!rtBucket) {
+          rtBucket = {
+            sessionIds: new Set<string>(),
+            turns: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            latencySum: 0,
+            latencyCount: 0,
+          };
+          byRuntimeMap.set(sess.runtimeId, rtBucket);
+        }
+        rtBucket.sessionIds.add(sess.id);
+
+        let afterSeq = 0;
+        while (true) {
+          const batch = await storage.listEventsAfter(sess.id, afterSeq, 500);
+          if (batch.length === 0) break;
+          for (const ev of batch) {
+            afterSeq = Math.max(afterSeq, ev.seq);
+            if (ev.type === 'message.completed' && ev.payload.role === 'assistant') {
+              projTurns += 1;
+              totalTurns += 1;
+              rtBucket.turns += 1;
+              const rawUsage = ev.payload.usage;
+              if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
+                const u = rawUsage as Record<string, unknown>;
+                const inTok =
+                  typeof u.inputTokens === 'number' && Number.isFinite(u.inputTokens) && u.inputTokens > 0
+                    ? Math.trunc(u.inputTokens)
+                    : 0;
+                const outTok =
+                  typeof u.outputTokens === 'number' && Number.isFinite(u.outputTokens) && u.outputTokens > 0
+                    ? Math.trunc(u.outputTokens)
+                    : 0;
+                const latMs =
+                  typeof u.latencyMs === 'number' && Number.isFinite(u.latencyMs) && u.latencyMs >= 0
+                    ? u.latencyMs
+                    : undefined;
+                projIn += inTok;
+                projOut += outTok;
+                totalInputTokens += inTok;
+                totalOutputTokens += outTok;
+                rtBucket.inputTokens += inTok;
+                rtBucket.outputTokens += outTok;
+                if (latMs !== undefined) {
+                  rtBucket.latencySum += latMs;
+                  rtBucket.latencyCount += 1;
+                }
+              }
+            }
+          }
+          if (batch.length < 500) break;
+        }
+      }
+
+      byProject.push({
+        projectId: proj.id,
+        projectName: proj.name,
+        sessions: sessions.length,
+        turns: projTurns,
+        inputTokens: projIn,
+        outputTokens: projOut,
+      });
+    }
+
+    const byRuntime = Array.from(byRuntimeMap.entries())
+      .map(([runtimeId, b]) => ({
+        runtimeId,
+        sessions: b.sessionIds.size,
+        turns: b.turns,
+        inputTokens: b.inputTokens,
+        outputTokens: b.outputTokens,
+        avgLatencyMs: b.latencyCount > 0 ? Math.round(b.latencySum / b.latencyCount) : 0,
+      }))
+      .sort((a, b) => b.turns - a.turns || a.runtimeId.localeCompare(b.runtimeId));
+
+    return {
+      totalSessions,
+      totalTurns,
+      totalInputTokens,
+      totalOutputTokens,
+      byRuntime,
+      byProject,
+    };
+  });
 
   app.get('/v1/vault/secrets', async (): Promise<VaultStatus> => {
     const keys = await loadVaultKeyIndex(storage);
@@ -1677,6 +1803,51 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         }
         throw err;
       }
+    },
+  );
+
+  app.get<{ Params: { projectId: string }; Querystring: { limit?: string } }>(
+    '/v1/projects/:projectId/github/items',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const rawLimit = Number(request.query.limit ?? '15');
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(40, Math.trunc(rawLimit)) : 15;
+      return listGitHubIssuesAndPrs(project.rootPath, limit);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/github/import-context',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = ImportGitHubContextInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const fetched = await getGitHubIssueOrPrDetail(
+        project.rootPath,
+        parsed.data.number,
+        parsed.data.kind,
+      );
+      if (!fetched.ok) {
+        return reply.code(400).send({ error: 'GITHUB_FETCH_FAILED', message: fetched.diagnostic });
+      }
+      const entry = await storage.createContextEntry(project.id, {
+        kind: 'summary',
+        title: `GitHub ${parsed.data.kind === 'pr' ? 'PR' : 'Issue'} #${fetched.detail.number}: ${fetched.detail.title}`,
+        content: formatGitHubDetailAsContext(fetched.detail),
+        pinned: parsed.data.pinned ?? true,
+      });
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'github.context.import',
+        target: `${project.id}:${parsed.data.kind}#${fetched.detail.number}`,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return reply.code(201).send({ entry, detail: fetched.detail });
     },
   );
 
@@ -2418,6 +2589,120 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         }
         throw err;
       }
+    },
+  );
+
+  app.get<{ Params: { runId: string; taskId: string } }>(
+    '/v1/orchestrations/:runId/tasks/:taskId/diff',
+    async (request, reply) => {
+      const run = await storage.getOrchestrationRun(request.params.runId);
+      if (!run) return reply.code(404).send({ error: 'RUN_NOT_FOUND' });
+      const task = run.tasks.find((t) => t.id === request.params.taskId);
+      if (!task) return reply.code(404).send({ error: 'TASK_NOT_FOUND' });
+      if (!task.worktreePath || !fs.existsSync(task.worktreePath)) {
+        return reply.code(400).send({
+          error: 'WORKTREE_UNAVAILABLE',
+          message: `Task "${task.taskKey}" has no isolated worktree directory on disk.`,
+        });
+      }
+      const [status, diffRes] = await Promise.all([
+        getGitStatus(task.worktreePath),
+        getGitDiff(task.worktreePath, { staged: false }).catch(() => ({ diff: '', staged: false })),
+      ]);
+
+      const parts: string[] = [];
+      if (diffRes.diff.trim()) {
+        parts.push(diffRes.diff.trimEnd());
+      }
+      for (const file of status.files) {
+        if (file.indexStatus !== '?' && file.worktreeStatus !== '?') continue;
+        try {
+          const abs = assertPathWithinRoot(task.worktreePath, file.path);
+          if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) continue;
+          const content = fs.readFileSync(abs, 'utf8').slice(0, 8_000);
+          const addedLines = content
+            .split(/\r?\n/u)
+            .map((line) => `+${line}`)
+            .join('\n');
+          parts.push(`diff --git a/${file.path} b/${file.path}\nnew file mode 100644\n--- /dev/null\n+++ b/${file.path}\n${addedLines}`);
+        } catch {
+          // Ignore binary/unreadable untracked entries
+        }
+      }
+
+      const resp: OrchestrationTaskDiffResponse = {
+        taskId: task.id,
+        taskKey: task.taskKey,
+        runtimeId: task.runtimeId,
+        worktreePath: task.worktreePath,
+        changedFiles: status.files.map((f) => f.path),
+        diff: parts.join('\n\n'),
+        ...(task.outputSummary ? { summary: task.outputSummary } : {}),
+      };
+      return resp;
+    },
+  );
+
+  app.post<{ Params: { runId: string; taskId: string } }>(
+    '/v1/orchestrations/:runId/tasks/:taskId/apply',
+    async (request, reply) => {
+      const run = await storage.getOrchestrationRun(request.params.runId);
+      if (!run) return reply.code(404).send({ error: 'RUN_NOT_FOUND' });
+      const task = run.tasks.find((t) => t.id === request.params.taskId);
+      if (!task) return reply.code(404).send({ error: 'TASK_NOT_FOUND' });
+      const project = await storage.getProject(run.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      if (!task.worktreePath || !fs.existsSync(task.worktreePath)) {
+        return reply.code(400).send({
+          error: 'WORKTREE_UNAVAILABLE',
+          message: `Task "${task.taskKey}" has no isolated worktree directory on disk.`,
+        });
+      }
+
+      let checkpointId: string | undefined;
+      if (fs.existsSync(path.join(project.rootPath, '.git'))) {
+        const cpName = `pre-arena-${task.id.slice(0, 12)}`;
+        const created = await createHiddenCheckpoint(project.rootPath, cpName).catch(() => null);
+        if (created) {
+          checkpointId = cpName;
+        }
+      }
+
+      const status = await getGitStatus(task.worktreePath);
+      const appliedFiles: string[] = [];
+      const deletedFiles: string[] = [];
+
+      for (const file of status.files) {
+        const dst = assertPathWithinRoot(project.rootPath, file.path);
+        if (file.indexStatus === 'D' || file.worktreeStatus === 'D') {
+          if (fs.existsSync(dst)) {
+            fs.rmSync(dst, { force: true });
+          }
+          deletedFiles.push(file.path);
+        } else {
+          const src = assertPathWithinRoot(task.worktreePath, file.path);
+          if (!fs.existsSync(src) || fs.statSync(src).isDirectory()) continue;
+          fs.mkdirSync(path.dirname(dst), { recursive: true });
+          fs.copyFileSync(src, dst);
+          appliedFiles.push(file.path);
+        }
+      }
+
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'orchestration.task.apply',
+        target: `${project.id}:${run.id}:${task.taskKey}`,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+
+      const resp: ApplyOrchestrationTaskResponse = {
+        taskId: task.id,
+        appliedFiles,
+        deletedFiles,
+        ...(checkpointId !== undefined ? { checkpointId } : {}),
+      };
+      return resp;
     },
   );
 
