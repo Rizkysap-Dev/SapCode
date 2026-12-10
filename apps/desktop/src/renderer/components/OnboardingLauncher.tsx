@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import type { AgentDescriptor, Project } from '@sapcode/contracts';
 import {
+  AgentMarkBadge,
   IconArrowRight,
   IconArrowUp,
   IconBlocks,
-  IconCpu,
   IconFileCode,
   IconFolder,
   IconGitBranch,
@@ -65,10 +65,10 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
         <h1 className="zen-headline">
           {props.project
             ? `Ready in ${props.project.name}.`
-            : 'Hey, start building or open your project.'}
+            : 'Your agents. Your code. Your workspace.'}
         </h1>
         <p className="zen-subtitle">
-          Local-first AI engineering workbench · Seatbelt isolated · Zero default telemetry
+          Local-first multi-agent engineering workbench · Seatbelt confined · Zero telemetry
         </p>
       </div>
 
@@ -183,7 +183,7 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
               onClick={() => void props.onQuickStartPrompt(effectiveRuntime)}
             >
               <span className="zen-card-left">
-                <IconCpu size={15} />
+                <AgentMarkBadge runtimeId={effectiveRuntime} size={20} />
                 <span className="zen-card-copy">
                   <span className="zen-card-title">New {effectiveRuntime} Thread</span>
                   <span className="zen-card-sub">{props.project.rootPath}</span>
@@ -229,6 +229,7 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
         {props.agents.length > 0 ? (
           props.agents.map((a) => (
             <span key={a.runtimeId} className="zen-runtime-whisper" title={a.health.diagnostic ?? ''}>
+              <AgentMarkBadge runtimeId={a.runtimeId} size={18} />
               <span className={`dot ${a.health.status === 'ready' ? 'ok' : ''}`} />
               <span>
                 {a.displayName} ({a.health.status})

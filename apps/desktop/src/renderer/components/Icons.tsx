@@ -514,3 +514,227 @@ export function IconPaperclip({ size, className }: IconProps): React.ReactElemen
     </svg>
   );
 }
+
+export function IconProviderClaude({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      {...(className !== undefined ? { className } : {})}
+    >
+      <path d="M12 1.5L13.5 8.8L19.4 4.6L15.2 10.5L22.5 12L15.2 13.5L19.4 19.4L13.5 15.2L12 22.5L10.5 15.2L4.6 19.4L8.8 13.5L1.5 12L8.8 10.5L4.6 4.6L10.5 8.8Z" />
+    </svg>
+  );
+}
+
+export function IconProviderCodex({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)} strokeWidth={1.6}>
+      <path d="M12 2L16.5 4.6V9.8L12 12.4L7.5 9.8V4.6L12 2Z" />
+      <path d="M16.5 9.8L21 12.4V17.6L16.5 20.2L12 17.6V12.4L16.5 9.8Z" />
+      <path d="M7.5 9.8L12 12.4V17.6L7.5 20.2L3 17.6V12.4L7.5 9.8Z" />
+    </svg>
+  );
+}
+
+export function IconProviderGemini({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      {...(className !== undefined ? { className } : {})}
+    >
+      <path d="M12 2C12 7.5 16.5 12 22 12C16.5 12 12 16.5 12 22C12 16.5 7.5 12 2 12C7.5 12 12 7.5 12 2Z" />
+    </svg>
+  );
+}
+
+export function IconProviderOllama({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      {...(className !== undefined ? { className } : {})}
+    >
+      <rect x="4.5" y="2" width="4" height="8" rx="2" fill="currentColor" />
+      <rect x="15.5" y="2" width="4" height="8" rx="2" fill="currentColor" />
+      <rect x="3" y="7.5" width="18" height="13.5" rx="6.5" fill="currentColor" />
+      <circle cx="8.5" cy="13.5" r="1.5" fill="var(--bg-elevated)" />
+      <circle cx="15.5" cy="13.5" r="1.5" fill="var(--bg-elevated)" />
+    </svg>
+  );
+}
+
+export function IconProviderVllm({ size = 14, className }: IconProps): React.ReactElement {
+  return <IconServer size={size} {...(className !== undefined ? { className } : {})} />;
+}
+
+export function IconProviderGitHub({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      {...(className !== undefined ? { className } : {})}
+    >
+      <path d="M12 2C6.48 2 2 6.58 2 12.26C2 16.8 4.87 20.64 8.84 22C9.34 22.09 9.52 21.78 9.52 21.51C9.52 21.27 9.51 20.47 9.51 19.62C7 20.09 6.35 19 6.15 18.43C6.04 18.14 5.55 17.24 5.12 17C4.77 16.81 4.27 16.34 5.11 16.33C5.9 16.32 6.46 17.07 6.65 17.38C7.55 18.92 8.99 18.49 9.56 18.22C9.65 17.55 9.92 17.1 10.21 16.84C7.99 16.58 5.66 15.7 5.66 11.79C5.66 10.68 6.05 9.76 6.69 9.05C6.59 8.79 6.24 7.74 6.79 6.33C6.79 6.33 7.63 6.06 9.54 7.38C10.34 7.15 11.19 7.04 12.04 7.04C12.89 7.04 13.74 7.15 14.54 7.38C16.45 6.05 17.29 6.33 17.29 6.33C17.84 7.74 17.49 8.79 17.39 9.05C18.03 9.76 18.42 10.67 18.42 11.79C18.42 15.71 16.08 16.58 13.85 16.84C14.22 17.16 14.54 17.78 14.54 18.74C14.54 20.12 14.53 21.23 14.53 21.51C14.53 21.78 14.71 22.1 15.22 22C19.18 20.64 22.04 16.79 22.04 12.26C22.04 6.58 17.55 2 12 2Z" />
+    </svg>
+  );
+}
+
+export function IconProviderPostgres({ size = 14, className }: IconProps): React.ReactElement {
+  return <IconDatabase size={size} {...(className !== undefined ? { className } : {})} />;
+}
+
+export function IconProviderFS({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+      <rect width="6" height="5" x="9" y="11" rx="1" />
+      <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" />
+    </svg>
+  );
+}
+
+export function IconRoleOrchestrator({ size = 14, className }: IconProps): React.ReactElement {
+  return <IconGitBranch size={size} {...(className !== undefined ? { className } : {})} />;
+}
+
+export function IconRoleArchitect({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <circle cx="12" cy="12" r="9" />
+      <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+    </svg>
+  );
+}
+
+export function IconRoleBackend({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 12 12 17 22 12" />
+      <polyline points="2 17 12 22 22 17" />
+    </svg>
+  );
+}
+
+export function IconRoleUI({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M9 21V9" />
+    </svg>
+  );
+}
+
+export function IconRoleSecurity({ size = 14, className }: IconProps): React.ReactElement {
+  return <IconShield size={size} {...(className !== undefined ? { className } : {})} />;
+}
+
+export function IconRoleQA({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+interface AgentMarkBadgeProps {
+  readonly runtimeId: string;
+  readonly size?: number;
+  readonly className?: string;
+}
+
+export function AgentMarkBadge({
+  runtimeId,
+  size = 20,
+  className,
+}: AgentMarkBadgeProps): React.ReactElement {
+  const key = runtimeId.toLowerCase();
+  const iconSize = Math.max(11, Math.round(size * 0.58));
+
+  let glyph: React.ReactElement;
+  if (key.includes('claude') || key.includes('anthropic')) {
+    glyph = <IconProviderClaude size={iconSize} />;
+  } else if (key.includes('codex') || key.includes('openai')) {
+    glyph = <IconProviderCodex size={iconSize} />;
+  } else if (key.includes('gemini') || key.includes('google') || key.includes('acp')) {
+    glyph = <IconProviderGemini size={iconSize} />;
+  } else if (key.includes('ollama')) {
+    glyph = <IconProviderOllama size={iconSize} />;
+  } else if (key.includes('vllm') || key.includes('local') || key.includes('lm')) {
+    glyph = <IconProviderVllm size={iconSize} />;
+  } else if (key.includes('github')) {
+    glyph = <IconProviderGitHub size={iconSize} />;
+  } else if (key.includes('postgres') || key.includes('pg') || key.includes('sql')) {
+    glyph = <IconProviderPostgres size={iconSize} />;
+  } else if (key.includes('file') || key.includes('fs')) {
+    glyph = <IconProviderFS size={iconSize} />;
+  } else {
+    glyph = <IconCpu size={iconSize} />;
+  }
+
+  return (
+    <span
+      className={className ? `agent-mark-badge ${className}` : 'agent-mark-badge'}
+      style={{ width: `${size}px`, height: `${size}px` }}
+      aria-hidden="true"
+    >
+      {glyph}
+    </span>
+  );
+}
+
+interface RoleMarkBadgeProps {
+  readonly role: string;
+  readonly size?: number;
+  readonly className?: string;
+}
+
+export function RoleMarkBadge({
+  role,
+  size = 20,
+  className,
+}: RoleMarkBadgeProps): React.ReactElement {
+  const key = role.toLowerCase();
+  const iconSize = Math.max(11, Math.round(size * 0.58));
+
+  let glyph: React.ReactElement;
+  if (key.includes('orch') || key.includes('swarm') || key.includes('synth')) {
+    glyph = <IconRoleOrchestrator size={iconSize} />;
+  } else if (key.includes('arch') || key.includes('plan')) {
+    glyph = <IconRoleArchitect size={iconSize} />;
+  } else if (key.includes('back') || key.includes('core') || key.includes('api')) {
+    glyph = <IconRoleBackend size={iconSize} />;
+  } else if (key.includes('ui') || key.includes('front') || key.includes('desk')) {
+    glyph = <IconRoleUI size={iconSize} />;
+  } else if (key.includes('sec') || key.includes('audit') || key.includes('guard')) {
+    glyph = <IconRoleSecurity size={iconSize} />;
+  } else {
+    glyph = <IconRoleQA size={iconSize} />;
+  }
+
+  return (
+    <span
+      className={className ? `agent-mark-badge ${className}` : 'agent-mark-badge'}
+      style={{ width: `${size}px`, height: `${size}px` }}
+      aria-hidden="true"
+    >
+      {glyph}
+    </span>
+  );
+}

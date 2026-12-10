@@ -103,7 +103,7 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
     >
       <div className="sb-chrome">
         <div className="sb-brand">
-          <SapCodeMark size={15} />
+          <SapCodeMark size={18} />
           <span className="sb-brand-name">sapcode</span>
         </div>
 
@@ -156,7 +156,7 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
       <div className="sb-scroll-tree">
         <section className="sb-group">
           <div className="sb-group-hdr">
-            <span className="section-label">PROJECTS</span>
+            <span className="section-label">Workspaces &amp; threads</span>
             <div className="header-actions" style={{ gap: '2px' }}>
               <button
                 type="button"
@@ -528,7 +528,7 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
           <button
             type="button"
             className="icon-btn"
-            title={props.theme === 'dark' ? 'Switch to Light Porcelain' : 'Switch to Dark Obsidian'}
+            title={props.theme === 'dark' ? 'Switch to Alabaster Light' : 'Switch to Obsidian Dark'}
             aria-label="Toggle color theme"
             onClick={props.onToggleTheme}
           >

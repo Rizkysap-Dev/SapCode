@@ -10,6 +10,7 @@ import type {
 } from '@sapcode/contracts';
 import type { SendTurnRequestInput } from '../api.js';
 import {
+  AgentMarkBadge,
   IconArrowUp,
   IconCheck,
   IconChevronDown,
@@ -594,6 +595,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
       {props.session ? (
         <div className="thread-subbar">
           <div className="header-actions" style={{ gap: '8px' }}>
+            <AgentMarkBadge runtimeId={props.session.runtimeId} size={18} />
             <span className="mono muted" style={{ fontSize: '11px' }}>
               {props.session.runtimeId} · {props.session.isolationTier}
             </span>

@@ -165,12 +165,15 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                     if (props.theme !== 'dark') props.onToggleTheme();
                   }}
                 >
-                  <div className="theme-swatch theme-swatch-dark" />
+                  <div className="theme-swatch theme-swatch-dark">
+                    <span className="theme-swatch-rail" />
+                    <span className="theme-swatch-sheet" />
+                  </div>
                   <div className="header-actions">
                     <IconMoon size={12} />
-                    <strong>Dark Obsidian</strong>
+                    <strong>Obsidian Dark</strong>
                   </div>
-                  <span className="item-sub mono">#09090B · #3B82F6</span>
+                  <span className="item-sub mono">#080809 · #0E0E10 · #F4F4F5</span>
                 </button>
                 <button
                   type="button"
@@ -179,12 +182,15 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                     if (props.theme !== 'light') props.onToggleTheme();
                   }}
                 >
-                  <div className="theme-swatch theme-swatch-light" />
+                  <div className="theme-swatch theme-swatch-light">
+                    <span className="theme-swatch-rail" />
+                    <span className="theme-swatch-sheet" />
+                  </div>
                   <div className="header-actions">
                     <IconSun size={12} />
-                    <strong>Light Porcelain</strong>
+                    <strong>Alabaster Light</strong>
                   </div>
-                  <span className="item-sub mono">#FAFAFA · #1D4ED8</span>
+                  <span className="item-sub mono">#F2F2F4 · #FFFFFF · #09090B</span>
                 </button>
               </div>
             </div>

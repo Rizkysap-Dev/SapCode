@@ -8,7 +8,17 @@ import type {
   Project,
 } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
-import { IconBot, IconCopy, IconGitBranch, IconPlay, IconPlus, IconRefresh, IconTrash } from './Icons.js';
+import {
+  AgentMarkBadge,
+  IconBot,
+  IconCopy,
+  IconGitBranch,
+  IconPlay,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+  RoleMarkBadge,
+} from './Icons.js';
 
 interface SwarmBotsViewProps {
   readonly api: CoreApiClient | null;
@@ -334,6 +344,16 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                     {draftTasks.map((t, idx) => (
                       <div key={idx} className="swarm-worker-row">
                         <div className="swarm-worker-top">
+                          <RoleMarkBadge role={`${t.taskKey} ${t.title}`} size={20} />
+                          <AgentMarkBadge
+                            runtimeId={
+                              t.customAgentId
+                                ? (customAgents.find((ca) => ca.id === t.customAgentId)?.runtimeId ??
+                                  t.runtimeId)
+                                : t.runtimeId
+                            }
+                            size={18}
+                          />
                           <input
                             aria-label={`Task key ${idx + 1}`}
                             className="mono"
@@ -474,13 +494,17 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                           {r.tasks.map((t) => (
                             <div key={t.id} className="swarm-task-chip">
                               <div className="item-row">
-                                <span className="mono">
+                                <span className="agent-mark-inline mono">
+                                  <RoleMarkBadge role={t.taskKey} size={18} />
                                   <strong>{t.taskKey}</strong>
                                 </span>
                                 <span className={`status-pill status-${t.status}`}>{t.status}</span>
                               </div>
-                              <div className="item-sub mono">
-                                {t.runtimeId} / {t.policyProfile}
+                              <div className="agent-mark-inline item-sub mono">
+                                <AgentMarkBadge runtimeId={t.runtimeId} size={16} />
+                                <span>
+                                  {t.runtimeId} / {t.policyProfile}
+                                </span>
                               </div>
                               {t.worktreePath ? (
                                 <div className="swarm-wt-badge mono" title={t.worktreePath}>
@@ -645,8 +669,9 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                   <div key={ca.id} className="studio-card">
                     <div className="item-row">
                       <div className="header-actions">
-                        <span className="status-pill">v{ca.version}</span>
+                        <RoleMarkBadge role={ca.role} size={22} />
                         <strong>{ca.name}</strong>
+                        <span className="status-pill">v{ca.version}</span>
                       </div>
                       <div className="header-actions">
                         <button
@@ -684,6 +709,7 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                       </div>
                     </div>
                     <div className="header-actions">
+                      <AgentMarkBadge runtimeId={ca.runtimeId} size={18} />
                       <span className="status-pill">{ca.runtimeId}</span>
                       <span className="status-pill">{ca.policyProfile}</span>
                       <span className="status-pill">{ca.isolationTier}</span>

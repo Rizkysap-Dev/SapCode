@@ -11,7 +11,15 @@ import type {
   VaultStatus,
 } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
-import { IconBlocks, IconPlus, IconPuzzle, IconRefresh, IconServer, IconTrash } from './Icons.js';
+import {
+  AgentMarkBadge,
+  IconBlocks,
+  IconPlus,
+  IconPuzzle,
+  IconRefresh,
+  IconServer,
+  IconTrash,
+} from './Icons.js';
 
 interface ExtensionsHubViewProps {
   readonly api: CoreApiClient | null;
@@ -403,6 +411,8 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                       <div key={srv.id} className="studio-card">
                         <div className="item-row">
                           <div className="header-actions">
+                            <AgentMarkBadge runtimeId={srv.name} size={20} />
+                            <strong>{srv.name}</strong>
                             <span
                               className={`status-pill ${srv.enabled ? 'status-running' : 'status-failed'}`}
                             >
@@ -410,7 +420,6 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                             </span>
                             <span className="status-pill">{srv.scope}</span>
                             <span className="status-pill">{srv.transport}</span>
-                            <strong>{srv.name}</strong>
                           </div>
                           <div className="header-actions">
                             <button
@@ -731,10 +740,11 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                   <div key={prov.id} className="studio-card">
                     <div className="item-row">
                       <div className="header-actions">
+                        <AgentMarkBadge runtimeId={`${prov.id} ${prov.kind}`} size={20} />
+                        <strong>{prov.displayName}</strong>
                         <span className={`status-pill ${prov.enabled ? 'status-running' : 'status-failed'}`}>
                           {prov.enabled ? 'enabled' : 'disabled'}
                         </span>
-                        <strong>{prov.displayName}</strong>
                         <span className="tool-chip mono">{prov.id}</span>
                         <span className="tool-chip mono">{prov.kind}</span>
                       </div>
@@ -852,6 +862,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                   <div key={ag.runtimeId} className="studio-card runtime-matrix-card">
                     <div className="item-row">
                       <div className="header-actions">
+                        <AgentMarkBadge runtimeId={`${ag.runtimeId} ${ag.protocol}`} size={20} />
                         <span className={`health-dot health-${ag.health.status}`} />
                         <strong>{ag.displayName}</strong>
                       </div>
