@@ -30,6 +30,7 @@ import {
   DiagnosticsBundleSchema,
   type EventEnvelopeV1,
   ExternalSessionSourceSchema,
+  FailoverConfigSchema,
   GenerateCommitMessageInputSchema,
   type GlobalUsageSummaryResponse,
   GitApplyHunkInputSchema,
@@ -173,6 +174,11 @@ import {
   resolveAccountProfileHomeDir,
   saveSubscriptionAccounts,
 } from './subscription-accounts.js';
+import {
+  FailoverManager,
+  loadFailoverConfig,
+  saveFailoverConfig,
+} from './failover-manager.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import { discoverProjectSkills } from './skills-manager.js';
@@ -307,6 +313,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   syncCustomAcpProvidersToRegistry(initialCustomAcpProviders, agentRegistry);
   const initialSubscriptionAccounts = await loadSubscriptionAccounts(storage);
   applyActiveAccountsToRegistry(initialSubscriptionAccounts, agentRegistry);
+  const initialFailoverConfig = await loadFailoverConfig(storage);
+  const failoverManager = new FailoverManager(initialFailoverConfig);
   const ticketManager = new WsTicketManager();
   const pairingTokens = new PairingTokenManager();
   const requestPrincipals = new WeakMap<
@@ -321,6 +329,24 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const sessionRunner = new SessionRunner({
     storage,
     agentRegistry,
+    failoverManager,
+    resolveActiveAccountId: async (runtimeId) => {
+      const accounts = await loadSubscriptionAccounts(storage);
+      return accounts.find((a) => a.provider === runtimeId && a.active)?.id;
+    },
+    onActivateAccount: async (accountId) => {
+      const existing = await loadSubscriptionAccounts(storage);
+      const target = existing.find((a) => a.id === accountId);
+      if (!target) return;
+      const now = new Date().toISOString();
+      const next = existing.map((a) =>
+        a.provider === target.provider
+          ? { ...a, active: a.id === target.id, ...(a.id === target.id ? { updatedAt: now } : {}) }
+          : a,
+      );
+      await saveSubscriptionAccounts(storage, next);
+      applyActiveAccountsToRegistry(next, agentRegistry);
+    },
     onEvent: (sessionId, event) => {
       broadcastSessionEvent(sessionSubscribers, sessionId, event);
     },
@@ -356,6 +382,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (/^\/v1\/projects\/[^/]+\/git\/pr$/u.test(urlPath) && method === 'POST') return true;
     if (/^\/v1\/projects\/[^/]+\/config$/u.test(urlPath) && method === 'PUT') return true;
     if (urlPath === '/v1/accounts' || urlPath.startsWith('/v1/accounts/')) return true;
+    if (urlPath === '/v1/failover' || urlPath.startsWith('/v1/failover/')) return true;
     if (/^\/v1\/orchestrations\/[^/]+\/tasks\/[^/]+\/apply$/u.test(urlPath) && method === 'POST') {
       return true;
     }
@@ -998,6 +1025,41 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       return { ok: true };
     },
   );
+
+  app.get('/v1/failover/status', async () => {
+    return failoverManager.getStatus();
+  });
+
+  app.put('/v1/failover/config', async (request, reply) => {
+    const parsed = FailoverConfigSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const saved = await saveFailoverConfig(storage, parsed.data);
+    failoverManager.updateConfig(saved);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'failover.config.save',
+      target: `enabled=${saved.enabled};chain=${saved.chain.length}`,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return failoverManager.getStatus();
+  });
+
+  app.post('/v1/failover/cooldowns/reset', async (request) => {
+    const rawBody = request.body as { readonly key?: unknown } | undefined;
+    const key = typeof rawBody?.key === 'string' && rawBody.key.trim() ? rawBody.key.trim() : undefined;
+    failoverManager.clearCooldowns(key);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'failover.cooldowns.reset',
+      target: key ?? 'all',
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return failoverManager.getStatus();
+  });
 
   app.get('/v1/usage/summary', async (): Promise<GlobalUsageSummaryResponse> => {
     const projects = await storage.listProjects();

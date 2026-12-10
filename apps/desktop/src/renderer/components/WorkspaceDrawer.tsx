@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import type {
   AgentDescriptor,
+  FailoverStatusResponse,
   GitStatus,
   Project,
   ProjectConfigResponse,
   ProjectScript,
+  SubscriptionAccountProfile,
   WorktreeInfo,
 } from '@sapcode/contracts';
 import type { CoreApiClient, ExternalIdeKind } from '../api.js';
@@ -34,9 +36,11 @@ interface WorkspaceDrawerProps {
   readonly project: Project | null;
   readonly agents: readonly AgentDescriptor[];
   readonly worktrees?: readonly WorktreeInfo[];
+  readonly subscriptionAccounts?: readonly SubscriptionAccountProfile[];
   readonly projectConfig?: ProjectConfigResponse | null;
   readonly onProjectConfigSaved?: (cfg: ProjectConfigResponse) => void;
   readonly onRunProjectScript?: (script: ProjectScript) => Promise<void>;
+  readonly onFailoverChanged?: (status: FailoverStatusResponse) => void;
   readonly ptyId: string | null;
   readonly onPtyCreated: (ptyId: string) => void;
   readonly onPtyClosed: () => void;
@@ -242,12 +246,18 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
           api={props.api}
           project={props.project}
           agents={props.agents}
+          {...(props.subscriptionAccounts !== undefined
+            ? { subscriptionAccounts: props.subscriptionAccounts }
+            : {})}
           {...(props.projectConfig !== undefined ? { projectConfig: props.projectConfig } : {})}
           {...(props.onProjectConfigSaved !== undefined
             ? { onProjectConfigSaved: props.onProjectConfigSaved }
             : {})}
           {...(props.onRunProjectScript !== undefined
             ? { onRunProjectScript: props.onRunProjectScript }
+            : {})}
+          {...(props.onFailoverChanged !== undefined
+            ? { onFailoverChanged: props.onFailoverChanged }
             : {})}
           theme={props.theme ?? 'dark'}
           onToggleTheme={props.onToggleTheme ?? (() => undefined)}

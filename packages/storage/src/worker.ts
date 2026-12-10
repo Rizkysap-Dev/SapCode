@@ -697,14 +697,16 @@ function handleRequest(req: StorageRpcRequest): unknown {
       const cur = mapSession(row);
       const nextTitle = req.patch.title !== undefined ? redactSecrets(req.patch.title) : cur.title;
       const nextPolicy = req.patch.policyProfile ?? cur.policyProfile;
+      const nextRuntimeId = req.patch.runtimeId ?? cur.runtimeId;
       const now = new Date().toISOString();
       db.prepare(
-        'UPDATE sessions SET title = ?, policy_profile = ?, updated_at = ? WHERE id = ?',
-      ).run(nextTitle, nextPolicy, now, cur.id);
+        'UPDATE sessions SET title = ?, policy_profile = ?, runtime_id = ?, updated_at = ? WHERE id = ?',
+      ).run(nextTitle, nextPolicy, nextRuntimeId, now, cur.id);
       return {
         ...cur,
         title: nextTitle,
         policyProfile: nextPolicy,
+        runtimeId: nextRuntimeId,
         updatedAt: now,
       } satisfies Session;
     }

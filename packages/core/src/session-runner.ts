@@ -1,11 +1,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentHistoryMessage, AgentRegistry, AgentSendOptions } from '@sapcode/agent-core';
+import type {
+  AgentHistoryMessage,
+  AgentRegistry,
+  AgentSendOptions,
+} from '@sapcode/agent-core';
 import { createHiddenCheckpoint } from '@sapcode/git';
 import type {
+  AgentReasoningEffort,
   ApprovalDecisionInput,
   EventEnvelopeV1,
+  FailoverReason,
+  IsolationTier,
+  PermissionProfile,
   SendTurnInput,
   Session,
   SessionStatus,
@@ -13,6 +21,12 @@ import type {
 import { redactSecrets, verifyApprovalBinding } from '@sapcode/security';
 import type { StorageClient } from '@sapcode/storage';
 import { buildProjectContextBlock } from './context-builder.js';
+import {
+  classifyFailoverReason,
+  makeFailoverKey,
+  shouldTriggerFailover,
+  type FailoverManager,
+} from './failover-manager.js';
 import { memoryHitsToContextEntries, searchScopedMemory } from './memory-service.js';
 import { loadActiveSkillInstructions } from './skills-manager.js';
 import { readWorkspaceFile } from './workspace-files.js';
@@ -59,9 +73,9 @@ export class SessionRunnerError extends Error {
 interface ActiveTurn {
   readonly runId: string;
   readonly correlationId: string;
-  readonly runtimeId: string;
+  runtimeId: string;
   cancelled: boolean;
-  finalStatus?: SessionStatus;
+  finalStatus?: SessionStatus | undefined;
   promise: Promise<void>;
 }
 
@@ -77,6 +91,9 @@ export class SessionRunner {
   readonly #storage: StorageClient;
   readonly #agentRegistry: AgentRegistry;
   readonly #onEvent: (sessionId: string, event: EventEnvelopeV1) => void;
+  readonly #failoverManager: FailoverManager | undefined;
+  readonly #resolveActiveAccountId: ((runtimeId: string) => Promise<string | undefined>) | undefined;
+  readonly #onActivateAccount: ((accountId: string) => Promise<void>) | undefined;
   readonly #activeTurns = new Map<string, ActiveTurn>();
   readonly #ensuredSessions = new Set<string>();
   readonly #pendingApprovals = new Map<string, PendingApproval>();
@@ -86,10 +103,29 @@ export class SessionRunner {
     readonly storage: StorageClient;
     readonly agentRegistry: AgentRegistry;
     readonly onEvent: (sessionId: string, event: EventEnvelopeV1) => void;
+    readonly failoverManager?: FailoverManager;
+    readonly resolveActiveAccountId?: (runtimeId: string) => Promise<string | undefined>;
+    readonly onActivateAccount?: (accountId: string) => Promise<void>;
   }) {
     this.#storage = options.storage;
     this.#agentRegistry = options.agentRegistry;
     this.#onEvent = options.onEvent;
+    this.#failoverManager = options.failoverManager;
+    this.#resolveActiveAccountId = options.resolveActiveAccountId;
+    this.#onActivateAccount = options.onActivateAccount;
+  }
+
+  async #buildSessionHistory(sessionId: string): Promise<AgentHistoryMessage[]> {
+    const priorEvents = await this.#storage.listEventsAfter(sessionId, 0);
+    const initialHistory: AgentHistoryMessage[] = [];
+    for (const ev of priorEvents) {
+      if (ev.type !== 'message.completed') continue;
+      const text = typeof ev.payload.text === 'string' ? ev.payload.text : '';
+      if (!text) continue;
+      const role = ev.payload.role === 'user' ? 'user' : 'assistant';
+      initialHistory.push({ role, content: text });
+    }
+    return initialHistory.slice(-40);
   }
 
   async startTurn(
@@ -116,7 +152,7 @@ export class SessionRunner {
       (session.runtimeId !== 'unassigned' ? session.runtimeId : undefined) ??
       this.#agentRegistry.list()[0]?.runtimeId;
 
-    const adapter = requestedRuntime ? this.#agentRegistry.get(requestedRuntime) : undefined;
+    let adapter = requestedRuntime ? this.#agentRegistry.get(requestedRuntime) : undefined;
     if (!adapter) {
       throw new SessionRunnerError(
         'AGENT_NOT_FOUND',
@@ -126,6 +162,94 @@ export class SessionRunner {
 
     const runId = `run_${crypto.randomUUID()}`;
     const correlationId = `cor_${crypto.randomUUID()}`;
+    const resolvedCwd = overrides.cwdOverride ?? project.rootPath;
+    let activeAccountId = await this.#resolveActiveAccountId?.(adapter.runtimeId);
+    let activeModel = input.model;
+    let preTurnFailover:
+      | {
+          readonly fromRuntimeId: string;
+          readonly fromAccountId?: string;
+          readonly toRuntimeId: string;
+          readonly toModel?: string;
+          readonly toAccountId?: string;
+          readonly reason: FailoverReason;
+          readonly hop: number;
+          readonly detail?: string;
+        }
+      | undefined;
+
+    const failoverCfg = this.#failoverManager?.getConfig();
+    if (this.#failoverManager && failoverCfg?.enabled && failoverCfg.mode === 'auto_continue') {
+      const activeCooldown = this.#failoverManager.getActiveCooldown(adapter.runtimeId, activeAccountId);
+      let preSwitchReason: FailoverReason | null =
+        activeCooldown && shouldTriggerFailover(activeCooldown.reason, failoverCfg)
+          ? activeCooldown.reason
+          : null;
+      let preSwitchDetail = activeCooldown?.detail ?? 'Active provider cooldown';
+
+      if (
+        !preSwitchReason &&
+        failoverCfg.triggers.preEmptiveQuotaPercent > 0 &&
+        adapter.readUsageLimits
+      ) {
+        const windows = await adapter.readUsageLimits().catch(() => []);
+        const lowWindow = windows.find(
+          (w) => 100 - w.usedPercent <= failoverCfg.triggers.preEmptiveQuotaPercent,
+        );
+        if (lowWindow) {
+          preSwitchReason = 'preemptive_quota';
+          preSwitchDetail = `${lowWindow.label}: ${Math.max(0, Math.round(100 - lowWindow.usedPercent))}% remaining`;
+          this.#failoverManager.markCooldown(
+            adapter.runtimeId,
+            'preemptive_quota',
+            preSwitchDetail,
+            activeAccountId,
+          );
+        }
+      }
+
+      if (preSwitchReason) {
+        const attempted = new Set<string>([makeFailoverKey(adapter.runtimeId, activeAccountId)]);
+        const nextStep = this.#failoverManager.selectNextFallbackStep(attempted, this.#agentRegistry);
+        const nextAdapter = nextStep ? this.#agentRegistry.get(nextStep.runtimeId) : undefined;
+        if (nextStep && nextAdapter) {
+          const fromRuntimeId = adapter.runtimeId;
+          const fromAccountId = activeAccountId;
+          if (nextStep.accountId && this.#onActivateAccount) {
+            await this.#onActivateAccount(nextStep.accountId);
+          }
+          adapter = nextAdapter;
+          activeAccountId = nextStep.accountId;
+          if (nextStep.model) {
+            activeModel = nextStep.model;
+          }
+          if (failoverCfg.persistRuntimeOnSwitch && fromRuntimeId !== nextAdapter.runtimeId) {
+            await this.#storage.updateSession(sessionId, { runtimeId: nextAdapter.runtimeId }).catch(() => null);
+          }
+          preTurnFailover = {
+            fromRuntimeId,
+            ...(fromAccountId !== undefined ? { fromAccountId } : {}),
+            toRuntimeId: nextAdapter.runtimeId,
+            ...(nextStep.model !== undefined ? { toModel: nextStep.model } : {}),
+            ...(nextStep.accountId !== undefined ? { toAccountId: nextStep.accountId } : {}),
+            reason: preSwitchReason,
+            hop: 1,
+            detail: preSwitchDetail,
+          };
+          this.#failoverManager.recordHistory({
+            sessionId,
+            fromRuntimeId,
+            ...(fromAccountId !== undefined ? { fromAccountId } : {}),
+            toRuntimeId: nextAdapter.runtimeId,
+            ...(nextStep.model !== undefined ? { toModel: nextStep.model } : {}),
+            ...(nextStep.accountId !== undefined ? { toAccountId: nextStep.accountId } : {}),
+            reason: preSwitchReason,
+            mode: 'auto_continue',
+            detail: preSwitchDetail,
+          });
+        }
+      }
+    }
 
     let autoTitle: string | undefined;
     if (isGenericSessionTitle(session.title)) {
@@ -151,26 +275,17 @@ export class SessionRunner {
       }
     }
 
-    const ensureKey = `${sessionId}:${adapter.runtimeId}`;
+    const ensureKey = `${sessionId}:${adapter.runtimeId}:${activeAccountId ?? 'default'}`;
     if (!this.#ensuredSessions.has(ensureKey)) {
-      const priorEvents = await this.#storage.listEventsAfter(sessionId, 0);
-      const initialHistory: AgentHistoryMessage[] = [];
-      for (const ev of priorEvents) {
-        if (ev.type !== 'message.completed') continue;
-        const text = typeof ev.payload.text === 'string' ? ev.payload.text : '';
-        if (!text) continue;
-        const role = ev.payload.role === 'user' ? 'user' : 'assistant';
-        initialHistory.push({ role, content: text });
-      }
-      const trimmedHistory = initialHistory.slice(-40);
+      const trimmedHistory = await this.#buildSessionHistory(sessionId);
 
       await adapter.createSession({
         sessionId,
         projectId: project.id,
-        cwd: overrides.cwdOverride ?? project.rootPath,
+        cwd: resolvedCwd,
         policyProfile: session.policyProfile,
         isolationTier: session.isolationTier,
-        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(activeModel !== undefined ? { model: activeModel } : {}),
         ...(input.effort !== undefined ? { effort: input.effort } : {}),
         ...(trimmedHistory.length > 0 ? { initialHistory: trimmedHistory } : {}),
       });
@@ -274,6 +389,9 @@ export class SessionRunner {
           status: 'running',
           runtimeId: adapter.runtimeId,
           ...(autoTitle !== undefined ? { updatedTitle: autoTitle } : {}),
+          ...(preTurnFailover !== undefined
+            ? { updatedRuntimeId: adapter.runtimeId, failover: preTurnFailover }
+            : {}),
         },
       },
       { nextStatus: 'running' },
@@ -288,11 +406,20 @@ export class SessionRunner {
     };
     this.#activeTurns.set(sessionId, turnState);
     turnState.promise = this.#executeTurn(
-      sessionId,
-      effectivePrompt,
-      adapter,
-      turnState,
-      sendOptions,
+      {
+        sessionId,
+        projectId: project.id,
+        cwd: resolvedCwd,
+        policyProfile: session.policyProfile,
+        isolationTier: session.isolationTier,
+        originalPrompt: input.prompt,
+        effectivePrompt,
+        initialAdapter: adapter,
+        ...(activeAccountId !== undefined ? { initialAccountId: activeAccountId } : {}),
+        ...(input.effort !== undefined ? { effort: input.effort } : {}),
+        turnState,
+        ...(sendOptions !== undefined ? { sendOptions } : {}),
+      },
     );
 
     return {
@@ -503,122 +630,316 @@ export class SessionRunner {
     return { sessionId, status: 'paused' };
   }
 
-  async #executeTurn(
-    sessionId: string,
-    prompt: string,
-    adapter: NonNullable<ReturnType<AgentRegistry['get']>>,
-    turnState: ActiveTurn,
-    sendOptions?: AgentSendOptions,
-  ): Promise<void> {
+  async #executeTurn(ctx: {
+    readonly sessionId: string;
+    readonly projectId: string;
+    readonly cwd: string;
+    readonly policyProfile: PermissionProfile;
+    readonly isolationTier: IsolationTier;
+    readonly originalPrompt: string;
+    readonly effectivePrompt: string;
+    readonly initialAdapter: NonNullable<ReturnType<AgentRegistry['get']>>;
+    readonly initialAccountId?: string;
+    readonly effort?: AgentReasoningEffort;
+    readonly turnState: ActiveTurn;
+    readonly sendOptions?: AgentSendOptions;
+  }): Promise<void> {
+    const {
+      sessionId,
+      projectId,
+      cwd,
+      policyProfile,
+      isolationTier,
+      originalPrompt,
+      effectivePrompt,
+      turnState,
+      sendOptions,
+    } = ctx;
+
+    let currentAdapter = ctx.initialAdapter;
+    let currentAccountId = ctx.initialAccountId;
+    const attemptedKeys = new Set<string>([
+      makeFailoverKey(currentAdapter.runtimeId, currentAccountId),
+    ]);
+    let hop = 0;
+
     try {
-      await adapter.sendMessage(
-        sessionId,
-        prompt,
-        (adapterEvent) => {
-        void this.#enqueuePersist(sessionId, async () => {
-          let nextStatus: SessionStatus | undefined;
+      while (true) {
+        let bufferedErrorMessage: string | undefined;
+        let caughtMessage: string | undefined;
 
-          if (adapterEvent.type === 'approval.requested') {
-            const approvalId =
-              typeof adapterEvent.payload.approvalId === 'string'
-                ? adapterEvent.payload.approvalId
-                : `apr_${crypto.randomUUID()}`;
-            const actionDigest =
-              typeof adapterEvent.payload.actionDigest === 'string'
-                ? adapterEvent.payload.actionDigest
-                : '';
-            const expiresAt =
-              typeof adapterEvent.payload.expiresAt === 'string'
-                ? adapterEvent.payload.expiresAt
-                : new Date(Date.now() + 10 * 60_000).toISOString();
+        try {
+          await currentAdapter.sendMessage(
+            sessionId,
+            effectivePrompt,
+            (adapterEvent) => {
+              if (adapterEvent.type === 'error') {
+                const rawMsg = adapterEvent.payload.message;
+                bufferedErrorMessage =
+                  typeof rawMsg === 'string' && rawMsg.trim()
+                    ? rawMsg
+                    : JSON.stringify(adapterEvent.payload);
+                return;
+              }
+              void this.#enqueuePersist(sessionId, async () => {
+                let nextStatus: SessionStatus | undefined;
 
-            this.#pendingApprovals.set(`${sessionId}:${approvalId}`, {
-              approvalId,
-              actionDigest,
-              runId: turnState.runId,
-              correlationId: turnState.correlationId,
-              expiresAt,
-            });
-            nextStatus = 'awaiting_approval';
-          } else if (adapterEvent.type === 'session.status') {
-            const rawStatus = adapterEvent.payload.status;
-            if (
-              rawStatus === 'queued' ||
-              rawStatus === 'running' ||
-              rawStatus === 'awaiting_approval' ||
-              rawStatus === 'paused' ||
-              rawStatus === 'succeeded' ||
-              rawStatus === 'failed' ||
-              rawStatus === 'cancelled' ||
-              rawStatus === 'disconnected' ||
-              rawStatus === 'interrupted_unknown'
-            ) {
-              nextStatus = rawStatus;
-              turnState.finalStatus = rawStatus;
+                if (adapterEvent.type === 'approval.requested') {
+                  const approvalId =
+                    typeof adapterEvent.payload.approvalId === 'string'
+                      ? adapterEvent.payload.approvalId
+                      : `apr_${crypto.randomUUID()}`;
+                  const actionDigest =
+                    typeof adapterEvent.payload.actionDigest === 'string'
+                      ? adapterEvent.payload.actionDigest
+                      : '';
+                  const expiresAt =
+                    typeof adapterEvent.payload.expiresAt === 'string'
+                      ? adapterEvent.payload.expiresAt
+                      : new Date(Date.now() + 10 * 60_000).toISOString();
+
+                  this.#pendingApprovals.set(`${sessionId}:${approvalId}`, {
+                    approvalId,
+                    actionDigest,
+                    runId: turnState.runId,
+                    correlationId: turnState.correlationId,
+                    expiresAt,
+                  });
+                  nextStatus = 'awaiting_approval';
+                } else if (adapterEvent.type === 'session.status') {
+                  const rawStatus = adapterEvent.payload.status;
+                  if (
+                    rawStatus === 'queued' ||
+                    rawStatus === 'running' ||
+                    rawStatus === 'awaiting_approval' ||
+                    rawStatus === 'paused' ||
+                    rawStatus === 'succeeded' ||
+                    rawStatus === 'failed' ||
+                    rawStatus === 'cancelled' ||
+                    rawStatus === 'disconnected' ||
+                    rawStatus === 'interrupted_unknown'
+                  ) {
+                    nextStatus = rawStatus;
+                    turnState.finalStatus = rawStatus;
+                  }
+                }
+
+                await this.#appendAndBroadcast(
+                  sessionId,
+                  {
+                    correlationId: turnState.correlationId,
+                    runId: turnState.runId,
+                    type: adapterEvent.type,
+                    payload: adapterEvent.payload,
+                  },
+                  nextStatus !== undefined ? { nextStatus } : {},
+                );
+              });
+            },
+            sendOptions,
+          );
+        } catch (err) {
+          caughtMessage = err instanceof Error ? err.message : String(err);
+        }
+
+        await this.#flushPersistQueue(sessionId);
+
+        const failureMsg = caughtMessage ?? bufferedErrorMessage;
+        if (failureMsg && !turnState.cancelled) {
+          const reason = classifyFailoverReason(failureMsg);
+          const failoverCfg = this.#failoverManager?.getConfig();
+          if (
+            this.#failoverManager &&
+            failoverCfg &&
+            reason &&
+            shouldTriggerFailover(reason, failoverCfg)
+          ) {
+            this.#failoverManager.markCooldown(
+              currentAdapter.runtimeId,
+              reason,
+              failureMsg,
+              currentAccountId,
+            );
+            const nextStep = this.#failoverManager.selectNextFallbackStep(
+              attemptedKeys,
+              this.#agentRegistry,
+            );
+
+            if (nextStep && failoverCfg.mode === 'confirm_first') {
+              const redactedDetail = redactSecrets(failureMsg).replace(/\s+/gu, ' ').trim().slice(0, 220);
+              this.#failoverManager.recordHistory({
+                sessionId,
+                fromRuntimeId: currentAdapter.runtimeId,
+                ...(currentAccountId !== undefined ? { fromAccountId: currentAccountId } : {}),
+                toRuntimeId: nextStep.runtimeId,
+                ...(nextStep.model !== undefined ? { toModel: nextStep.model } : {}),
+                ...(nextStep.accountId !== undefined ? { toAccountId: nextStep.accountId } : {}),
+                reason,
+                mode: 'confirm_first',
+                detail: redactedDetail,
+              });
+              turnState.finalStatus = 'paused';
+              await this.#appendAndBroadcast(
+                sessionId,
+                {
+                  correlationId: turnState.correlationId,
+                  runId: turnState.runId,
+                  type: 'session.status',
+                  payload: {
+                    status: 'paused',
+                    runtimeId: currentAdapter.runtimeId,
+                    failoverSuggested: {
+                      fromRuntimeId: currentAdapter.runtimeId,
+                      ...(currentAccountId !== undefined ? { fromAccountId: currentAccountId } : {}),
+                      toRuntimeId: nextStep.runtimeId,
+                      ...(nextStep.model !== undefined ? { toModel: nextStep.model } : {}),
+                      ...(nextStep.accountId !== undefined ? { toAccountId: nextStep.accountId } : {}),
+                      reason,
+                      detail: redactedDetail,
+                      prompt: originalPrompt,
+                    },
+                  },
+                },
+                { nextStatus: 'paused' },
+              );
+              return;
             }
-          } else if (adapterEvent.type === 'error') {
-            nextStatus = 'failed';
-            turnState.finalStatus = 'failed';
+
+            if (nextStep && failoverCfg.mode === 'auto_continue' && hop < failoverCfg.maxHopsPerTurn) {
+              const nextAdapter = this.#agentRegistry.get(nextStep.runtimeId);
+              if (nextAdapter) {
+                hop += 1;
+                const fromRuntimeId = currentAdapter.runtimeId;
+                const fromAccountId = currentAccountId;
+                const redactedDetail = redactSecrets(failureMsg)
+                  .replace(/\s+/gu, ' ')
+                  .trim()
+                  .slice(0, 220);
+
+                if (nextStep.accountId && this.#onActivateAccount) {
+                  await this.#onActivateAccount(nextStep.accountId);
+                }
+
+                const trimmedHistory = await this.#buildSessionHistory(sessionId);
+                await nextAdapter.createSession({
+                  sessionId,
+                  projectId,
+                  cwd,
+                  policyProfile,
+                  isolationTier,
+                  ...(nextStep.model !== undefined ? { model: nextStep.model } : {}),
+                  ...(ctx.effort !== undefined ? { effort: ctx.effort } : {}),
+                  ...(trimmedHistory.length > 0 ? { initialHistory: trimmedHistory } : {}),
+                });
+                const nextEnsureKey = `${sessionId}:${nextAdapter.runtimeId}:${nextStep.accountId ?? 'default'}`;
+                this.#ensuredSessions.add(nextEnsureKey);
+
+                if (failoverCfg.persistRuntimeOnSwitch && fromRuntimeId !== nextAdapter.runtimeId) {
+                  await this.#storage
+                    .updateSession(sessionId, { runtimeId: nextAdapter.runtimeId })
+                    .catch(() => null);
+                }
+
+                this.#failoverManager.recordHistory({
+                  sessionId,
+                  fromRuntimeId,
+                  ...(fromAccountId !== undefined ? { fromAccountId } : {}),
+                  toRuntimeId: nextAdapter.runtimeId,
+                  ...(nextStep.model !== undefined ? { toModel: nextStep.model } : {}),
+                  ...(nextStep.accountId !== undefined ? { toAccountId: nextStep.accountId } : {}),
+                  reason,
+                  mode: 'auto_continue',
+                  detail: redactedDetail,
+                });
+
+                await this.#storage.recordAudit({
+                  actor: 'local-owner',
+                  action: 'agent.failover.switch',
+                  target: `${sessionId}:${fromRuntimeId}->${nextAdapter.runtimeId}`,
+                  decision: 'allow',
+                  correlationId: turnState.correlationId,
+                });
+
+                currentAdapter = nextAdapter;
+                currentAccountId = nextStep.accountId;
+                turnState.runtimeId = nextAdapter.runtimeId;
+                turnState.finalStatus = undefined;
+                attemptedKeys.add(makeFailoverKey(nextStep.runtimeId, nextStep.accountId));
+
+                await this.#appendAndBroadcast(
+                  sessionId,
+                  {
+                    correlationId: turnState.correlationId,
+                    runId: turnState.runId,
+                    type: 'session.status',
+                    payload: {
+                      status: 'running',
+                      runtimeId: nextAdapter.runtimeId,
+                      updatedRuntimeId: nextAdapter.runtimeId,
+                      failover: {
+                        fromRuntimeId,
+                        ...(fromAccountId !== undefined ? { fromAccountId } : {}),
+                        toRuntimeId: nextAdapter.runtimeId,
+                        ...(nextStep.model !== undefined ? { toModel: nextStep.model } : {}),
+                        ...(nextStep.accountId !== undefined
+                          ? { toAccountId: nextStep.accountId }
+                          : {}),
+                        reason,
+                        hop,
+                        detail: redactedDetail,
+                      },
+                    },
+                  },
+                  { nextStatus: 'running' },
+                );
+                continue;
+              }
+            }
           }
 
+          turnState.finalStatus = 'failed';
           await this.#appendAndBroadcast(
             sessionId,
             {
               correlationId: turnState.correlationId,
               runId: turnState.runId,
-              type: adapterEvent.type,
-              payload: adapterEvent.payload,
+              type: 'error',
+              payload: { message: failureMsg },
             },
-            nextStatus !== undefined ? { nextStatus } : {},
+            { nextStatus: 'failed' },
           );
-        });
-        },
-        sendOptions,
-      );
+          await this.#appendAndBroadcast(
+            sessionId,
+            {
+              correlationId: turnState.correlationId,
+              runId: turnState.runId,
+              type: 'session.status',
+              payload: { status: 'failed' },
+            },
+            { nextStatus: 'failed' },
+          );
+          return;
+        }
 
-      await this.#flushPersistQueue(sessionId);
-
-      if (
-        !turnState.cancelled &&
-        turnState.finalStatus !== 'succeeded' &&
-        turnState.finalStatus !== 'failed' &&
-        turnState.finalStatus !== 'cancelled'
-      ) {
-        await this.#appendAndBroadcast(
-          sessionId,
-          {
-            correlationId: turnState.correlationId,
-            runId: turnState.runId,
-            type: 'session.status',
-            payload: { status: 'succeeded' },
-          },
-          { nextStatus: 'succeeded' },
-        );
-      }
-    } catch (err) {
-      await this.#flushPersistQueue(sessionId);
-      if (!turnState.cancelled) {
-        const message = err instanceof Error ? err.message : String(err);
-        await this.#appendAndBroadcast(
-          sessionId,
-          {
-            correlationId: turnState.correlationId,
-            runId: turnState.runId,
-            type: 'error',
-            payload: { message },
-          },
-          { nextStatus: 'failed' },
-        );
-        await this.#appendAndBroadcast(
-          sessionId,
-          {
-            correlationId: turnState.correlationId,
-            runId: turnState.runId,
-            type: 'session.status',
-            payload: { status: 'failed' },
-          },
-          { nextStatus: 'failed' },
-        );
+        if (
+          !turnState.cancelled &&
+          turnState.finalStatus !== 'succeeded' &&
+          turnState.finalStatus !== 'failed' &&
+          turnState.finalStatus !== 'cancelled' &&
+          turnState.finalStatus !== 'paused'
+        ) {
+          await this.#appendAndBroadcast(
+            sessionId,
+            {
+              correlationId: turnState.correlationId,
+              runId: turnState.runId,
+              type: 'session.status',
+              payload: { status: 'succeeded' },
+            },
+            { nextStatus: 'succeeded' },
+          );
+        }
+        return;
       }
     } finally {
       for (const key of Array.from(this.#pendingApprovals.keys())) {

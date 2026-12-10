@@ -68,6 +68,15 @@ interface ChatPanelProps {
     accountId: string | null,
   ) => Promise<void>;
   readonly onOpenFileInEditor?: (relativePath: string) => void;
+  readonly failoverEnabled?: boolean;
+  readonly failoverChainCount?: number;
+  readonly onOpenFailoverSettings?: () => void;
+  readonly onAcceptFailoverSuggestion?: (
+    runtimeId: string,
+    prompt: string,
+    model?: string,
+    accountId?: string,
+  ) => Promise<void>;
 }
 
 interface PendingApprovalView {
@@ -118,7 +127,19 @@ type TimelineItem =
       readonly durationMs?: number;
       readonly resultPayload?: Record<string, unknown>;
     }
-  | { readonly kind: 'error'; readonly id: string; readonly seq: number; readonly text: string };
+  | { readonly kind: 'error'; readonly id: string; readonly seq: number; readonly text: string }
+  | {
+      readonly kind: 'failover';
+      readonly id: string;
+      readonly seq: number;
+      readonly fromRuntimeId: string;
+      readonly fromAccountId?: string;
+      readonly toRuntimeId: string;
+      readonly toModel?: string;
+      readonly toAccountId?: string;
+      readonly reason: string;
+      readonly detail?: string;
+    };
 
 function extractUsage(payload: Record<string, unknown>): MessageUsage | undefined {
   const raw = payload.usage;
@@ -156,7 +177,28 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
 
   for (let i = 0; i < events.length; i += 1) {
     const ev = events[i]!;
-    if (ev.type === 'session.status' || ev.type === 'approval.requested' || ev.type === 'approval.resolved') {
+    if (ev.type === 'session.status') {
+      const fo = ev.payload.failover;
+      if (fo && typeof fo === 'object' && !Array.isArray(fo)) {
+        const obj = fo as Record<string, unknown>;
+        if (typeof obj.fromRuntimeId === 'string' && typeof obj.toRuntimeId === 'string') {
+          items.push({
+            kind: 'failover',
+            id: ev.eventId,
+            seq: ev.seq,
+            fromRuntimeId: obj.fromRuntimeId,
+            ...(typeof obj.fromAccountId === 'string' ? { fromAccountId: obj.fromAccountId } : {}),
+            toRuntimeId: obj.toRuntimeId,
+            ...(typeof obj.toModel === 'string' ? { toModel: obj.toModel } : {}),
+            ...(typeof obj.toAccountId === 'string' ? { toAccountId: obj.toAccountId } : {}),
+            reason: typeof obj.reason === 'string' ? obj.reason : 'rate_limit',
+            ...(typeof obj.detail === 'string' ? { detail: obj.detail } : {}),
+          });
+        }
+      }
+      continue;
+    }
+    if (ev.type === 'approval.requested' || ev.type === 'approval.resolved') {
       continue;
     }
 
@@ -585,6 +627,37 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
       ? handoffRuntime
       : (props.agents[0]?.runtimeId ?? handoffRuntime);
 
+  const pendingFailoverSuggestion = useMemo(() => {
+    if (props.session?.status !== 'paused') return null;
+    for (let i = props.events.length - 1; i >= 0; i -= 1) {
+      const ev = props.events[i]!;
+      if (ev.type !== 'session.status') continue;
+      const raw = ev.payload.failoverSuggested;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const obj = raw as Record<string, unknown>;
+        if (
+          typeof obj.fromRuntimeId === 'string' &&
+          typeof obj.toRuntimeId === 'string' &&
+          typeof obj.prompt === 'string'
+        ) {
+          return {
+            fromRuntimeId: obj.fromRuntimeId,
+            toRuntimeId: obj.toRuntimeId,
+            toModel: typeof obj.toModel === 'string' ? obj.toModel : undefined,
+            toAccountId: typeof obj.toAccountId === 'string' ? obj.toAccountId : undefined,
+            reason: typeof obj.reason === 'string' ? obj.reason : 'rate_limit',
+            detail: typeof obj.detail === 'string' ? obj.detail : undefined,
+            prompt: obj.prompt,
+          };
+        }
+      }
+      if (ev.payload.status === 'running' || ev.payload.status === 'succeeded') {
+        break;
+      }
+    }
+    return null;
+  }, [props.events, props.session?.status]);
+
   const isRunning =
     props.session?.status === 'running' || props.session?.status === 'awaiting_approval';
 
@@ -915,6 +988,27 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 </div>
               );
             }
+            if (item.kind === 'failover') {
+              return (
+                <div key={item.id} className="failover-notice">
+                  <div className="header-actions">
+                    <span className="status-pill status-running">AUTO-SWITCHED</span>
+                    <span className="mono">
+                      {item.fromRuntimeId}
+                      {item.fromAccountId ? ` (${item.fromAccountId})` : ''} → {item.toRuntimeId}
+                      {item.toModel ? `/${item.toModel}` : ''}
+                      {item.toAccountId ? ` (${item.toAccountId})` : ''}
+                    </span>
+                    <span className="tool-chip mono">{item.reason}</span>
+                  </div>
+                  {item.detail ? (
+                    <span className="item-sub mono" title={item.detail}>
+                      #{item.seq}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            }
             return (
               <div key={item.id} className="msg-row">
                 <div className="msg-assistant">
@@ -968,6 +1062,38 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 onClick={() => void props.onRecoverSession()}
               >
                 Mark Paused
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {pendingFailoverSuggestion && props.onAcceptFailoverSuggestion ? (
+          <div className="approval-card" role="alert">
+            <div className="item-row">
+              <div className="approval-title">
+                {pendingFailoverSuggestion.fromRuntimeId} hit {pendingFailoverSuggestion.reason} — Switch to{' '}
+                {pendingFailoverSuggestion.toRuntimeId}?
+              </div>
+              <span className="tool-chip mono">{pendingFailoverSuggestion.reason}</span>
+            </div>
+            {pendingFailoverSuggestion.detail ? (
+              <div className="item-sub mono">{pendingFailoverSuggestion.detail}</div>
+            ) : null}
+            <div className="approval-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() =>
+                  void props.onAcceptFailoverSuggestion?.(
+                    pendingFailoverSuggestion.toRuntimeId,
+                    pendingFailoverSuggestion.prompt,
+                    pendingFailoverSuggestion.toModel,
+                    pendingFailoverSuggestion.toAccountId,
+                  )
+                }
+              >
+                Switch to {pendingFailoverSuggestion.toRuntimeId}
+                {pendingFailoverSuggestion.toModel ? ` (${pendingFailoverSuggestion.toModel})` : ''} &amp; Retry
               </button>
             </div>
           </div>
@@ -1191,6 +1317,16 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 >
                   Context: {includeContext ? 'ON' : 'OFF'}
                 </button>
+                {props.failoverEnabled ? (
+                  <button
+                    type="button"
+                    className="pill-toggle active"
+                    title="Auto-Failover chain enabled — click to configure"
+                    onClick={() => props.onOpenFailoverSettings?.()}
+                  >
+                    Failover: ON ({props.failoverChainCount ?? 0})
+                  </button>
+                ) : null}
                 {(() => {
                   const rt = props.session?.runtimeId;
                   if (rt !== 'antigravity' && rt !== 'codex' && rt !== 'claude') return null;

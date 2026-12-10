@@ -25,6 +25,8 @@ import type {
   EventEnvelopeV1,
   ExternalSessionSource,
   ExternalSessionSummary,
+  FailoverConfig,
+  FailoverStatusResponse,
   FileEntry,
   GenerateCommitMessageResponse,
   GeneratePrDraftResponse,
@@ -1070,6 +1072,22 @@ export class CoreApiClient {
 
   async getGlobalUsageSummary(): Promise<GlobalUsageSummaryResponse> {
     return this.#request<GlobalUsageSummaryResponse>('GET', '/v1/usage/summary');
+  }
+
+  async getFailoverStatus(): Promise<FailoverStatusResponse> {
+    return this.#request<FailoverStatusResponse>('GET', '/v1/failover/status');
+  }
+
+  async saveFailoverConfig(config: FailoverConfig): Promise<FailoverStatusResponse> {
+    return this.#request<FailoverStatusResponse>('PUT', '/v1/failover/config', config);
+  }
+
+  async resetFailoverCooldowns(key?: string): Promise<FailoverStatusResponse> {
+    return this.#request<FailoverStatusResponse>(
+      'POST',
+      '/v1/failover/cooldowns/reset',
+      key ? { key } : {},
+    );
   }
 
   async #request<T>(method: string, reqPath: string, body?: unknown): Promise<T> {

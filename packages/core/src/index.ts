@@ -2,6 +2,7 @@ export * from './auth.js';
 export * from './command-output-hub.js';
 export * from './context-builder.js';
 export * from './external-sessions.js';
+export * from './failover-manager.js';
 export * from './mcp-manager.js';
 export * from './memory-service.js';
 export * from './orchestrator.js';

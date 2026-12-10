@@ -241,3 +241,75 @@ export const CreateSubscriptionAccountInputSchema = z.object({
   label: z.string().trim().min(1).max(80),
 });
 export type CreateSubscriptionAccountInput = z.infer<typeof CreateSubscriptionAccountInputSchema>;
+
+export const FailoverReasonSchema = z.enum([
+  'rate_limit',
+  'quota_exhausted',
+  'overloaded',
+  'auth_error',
+  'preemptive_quota',
+]);
+export type FailoverReason = z.infer<typeof FailoverReasonSchema>;
+
+export const FailoverModeSchema = z.enum(['auto_continue', 'confirm_first']);
+export type FailoverMode = z.infer<typeof FailoverModeSchema>;
+
+export const FailoverStepSchema = z.object({
+  runtimeId: z.string().min(1).max(80),
+  model: z.string().trim().min(1).max(200).optional(),
+  accountId: NativeProviderIdSchema.optional(),
+  enabled: z.boolean().default(true),
+});
+export type FailoverStep = z.infer<typeof FailoverStepSchema>;
+
+export const FailoverTriggersSchema = z.object({
+  onRateLimit: z.boolean().default(true),
+  onOverloaded: z.boolean().default(true),
+  onAuthError: z.boolean().default(false),
+  preEmptiveQuotaPercent: z.number().int().min(0).max(50).default(0),
+});
+export type FailoverTriggers = z.infer<typeof FailoverTriggersSchema>;
+
+export const FailoverConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  mode: FailoverModeSchema.default('auto_continue'),
+  maxHopsPerTurn: z.number().int().min(1).max(5).default(3),
+  cooldownMinutes: z.number().int().min(1).max(120).default(15),
+  persistRuntimeOnSwitch: z.boolean().default(true),
+  triggers: FailoverTriggersSchema.default({}),
+  chain: z.array(FailoverStepSchema).max(20).default([]),
+});
+export type FailoverConfig = z.infer<typeof FailoverConfigSchema>;
+
+export const FailoverCooldownSchema = z.object({
+  key: z.string().min(1),
+  runtimeId: z.string().min(1),
+  accountId: z.string().min(1).optional(),
+  reason: FailoverReasonSchema,
+  until: z.string().datetime(),
+  remainingSeconds: z.number().int().nonnegative(),
+  detail: z.string().optional(),
+});
+export type FailoverCooldown = z.infer<typeof FailoverCooldownSchema>;
+
+export const FailoverHistoryEntrySchema = z.object({
+  id: z.string().min(1),
+  sessionId: z.string().min(1),
+  fromRuntimeId: z.string().min(1),
+  fromAccountId: z.string().min(1).optional(),
+  toRuntimeId: z.string().min(1),
+  toModel: z.string().min(1).optional(),
+  toAccountId: z.string().min(1).optional(),
+  reason: FailoverReasonSchema,
+  mode: FailoverModeSchema,
+  detail: z.string().optional(),
+  timestamp: z.string().datetime(),
+});
+export type FailoverHistoryEntry = z.infer<typeof FailoverHistoryEntrySchema>;
+
+export const FailoverStatusResponseSchema = z.object({
+  config: FailoverConfigSchema,
+  cooldowns: z.array(FailoverCooldownSchema),
+  history: z.array(FailoverHistoryEntrySchema),
+});
+export type FailoverStatusResponse = z.infer<typeof FailoverStatusResponseSchema>;

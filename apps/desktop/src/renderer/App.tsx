@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentDescriptor,
   EventEnvelopeV1,
+  FailoverStatusResponse,
   GitStatus,
   HealthResponse,
   PermissionProfile,
@@ -36,6 +37,7 @@ export function App(): React.ReactElement {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [subscriptionAccounts, setSubscriptionAccounts] = useState<SubscriptionAccountProfile[]>([]);
+  const [failoverStatus, setFailoverStatus] = useState<FailoverStatusResponse | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
@@ -106,17 +108,19 @@ export function App(): React.ReactElement {
       setConn(c);
       const client = new CoreApiClient(c);
 
-      const [healthData, agentList, projectList, accountList] = await Promise.all([
+      const [healthData, agentList, projectList, accountList, foStatus] = await Promise.all([
         client.getHealth(),
         client.listAgents(),
         client.listProjects(),
         client.listSubscriptionAccounts().catch(() => []),
+        client.getFailoverStatus().catch(() => null),
       ]);
       if (!active) return;
 
       setHealth(healthData);
       setAgents(agentList);
       setSubscriptionAccounts(accountList);
+      setFailoverStatus(foStatus);
       setProjects(projectList);
       if (projectList[0]) {
         setSelectedProjectId(projectList[0].id);
@@ -203,6 +207,10 @@ export function App(): React.ReactElement {
             typeof ev.payload.updatedTitle === 'string' && ev.payload.updatedTitle.trim()
               ? ev.payload.updatedTitle.trim()
               : undefined;
+          const updatedRuntimeId =
+            typeof ev.payload.updatedRuntimeId === 'string' && ev.payload.updatedRuntimeId.trim()
+              ? ev.payload.updatedRuntimeId.trim()
+              : undefined;
           setSessions((prev) =>
             prev.map((s) =>
               s.id === ev.sessionId
@@ -211,6 +219,7 @@ export function App(): React.ReactElement {
                     status: nextStatus,
                     lastSeq: ev.seq,
                     ...(updatedTitle !== undefined ? { title: updatedTitle } : {}),
+                    ...(updatedRuntimeId !== undefined ? { runtimeId: updatedRuntimeId } : {}),
                   }
                 : s,
             ),
@@ -696,6 +705,13 @@ export function App(): React.ReactElement {
         action: () => setSection('system'),
       },
       {
+        id: 'cmd-view-failover',
+        category: 'View',
+        label: 'Configure AI Auto-Failover Chain',
+        description: 'Manage fallback runtimes, cooldowns, and rate-limit auto-switching.',
+        action: () => setSection('system'),
+      },
+      {
         id: 'cmd-toggle-sidebar',
         category: 'Layout',
         label: sidebarOpen ? 'Collapse Left Sidebar' : 'Expand Left Sidebar',
@@ -1024,6 +1040,35 @@ export function App(): React.ReactElement {
                         subscriptionAccounts={subscriptionAccounts}
                         onSwitchSubscriptionAccount={handleSwitchSubscriptionAccount}
                         onOpenFileInEditor={openFileInEditor}
+                        failoverEnabled={Boolean(failoverStatus?.config.enabled)}
+                        failoverChainCount={
+                          failoverStatus?.config.chain.filter((c) => c.enabled).length ?? 0
+                        }
+                        onOpenFailoverSettings={() => setSection('system')}
+                        onAcceptFailoverSuggestion={async (runtimeId, promptText, model, accountId) => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            if (accountId) {
+                              await api.activateSubscriptionAccount(accountId);
+                            }
+                            const updatedSess = await api.updateSession(activeSession.id, {
+                              runtimeId,
+                            });
+                            setSessions((prev) =>
+                              prev.map((s) => (s.id === updatedSess.id ? updatedSess : s)),
+                            );
+                            refreshAgents();
+                            await api.sendTurn(activeSession.id, {
+                              prompt: promptText,
+                              runtimeId,
+                              includeProjectContext: true,
+                              ...(model ? { model } : {}),
+                            });
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
                         onPickProjectFolder={handlePickProjectFolder}
                         onSelectProject={(id) => setSelectedProjectId(id)}
                         onQuickStartSession={handleQuickStartSession}
@@ -1185,9 +1230,11 @@ export function App(): React.ReactElement {
                     project={activeProject}
                     agents={agents}
                     worktrees={worktrees}
+                    subscriptionAccounts={subscriptionAccounts}
                     projectConfig={projectConfig}
                     onProjectConfigSaved={setProjectConfig}
                     onRunProjectScript={handleRunProjectScript}
+                    onFailoverChanged={setFailoverStatus}
                     ptyId={activePtyId}
                     onPtyCreated={handlePtyCreated}
                     onPtyClosed={() => handlePtyClosed()}

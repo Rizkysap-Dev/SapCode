@@ -3,6 +3,10 @@ import type {
   AgentDescriptor,
   AgentUsageWindow,
   DiagnosticsBundle,
+  FailoverConfig,
+  FailoverMode,
+  FailoverStatusResponse,
+  FailoverStep,
   GlobalUsageSummaryResponse,
   OsSandboxCapabilities,
   PairedNode,
@@ -10,12 +14,15 @@ import type {
   Project,
   ProjectConfigResponse,
   ProjectScript,
+  SubscriptionAccountProfile,
   TelemetryPreferences,
   VaultStatus,
 } from '@sapcode/contracts';
 import type { CoreApiClient, ExternalIdeKind } from '../api.js';
 import {
+  AgentMarkBadge,
   IconActivity,
+  IconArrowUp,
   IconCopy,
   IconExternalLink,
   IconFileCode,
@@ -29,15 +36,18 @@ import {
   IconStop,
   IconSun,
   IconTrash,
+  IconWorkflow,
 } from './Icons.js';
 
 interface SystemSettingsViewProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
   readonly agents?: readonly AgentDescriptor[];
+  readonly subscriptionAccounts?: readonly SubscriptionAccountProfile[];
   readonly projectConfig?: ProjectConfigResponse | null;
   readonly onProjectConfigSaved?: (cfg: ProjectConfigResponse) => void;
   readonly onRunProjectScript?: (script: ProjectScript) => Promise<void>;
+  readonly onFailoverChanged?: (status: FailoverStatusResponse) => void;
   readonly theme: 'dark' | 'light';
   readonly onToggleTheme: () => void;
   readonly onEmergencyStop: () => void;
@@ -48,6 +58,7 @@ type SettingsCategory =
   | 'general'
   | 'repo'
   | 'usage'
+  | 'failover'
   | 'sandbox'
   | 'nodes'
   | 'telemetry'
@@ -91,6 +102,26 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
   const [usageSummary, setUsageSummary] = useState<GlobalUsageSummaryResponse | null>(null);
   const [liveQuotas, setLiveQuotas] = useState<Record<string, AgentUsageWindow[]>>({});
   const [probingQuotas, setProbingQuotas] = useState(false);
+
+  const [failoverStatus, setFailoverStatus] = useState<FailoverStatusResponse | null>(null);
+  const [failoverDraft, setFailoverDraft] = useState<FailoverConfig>({
+    enabled: false,
+    mode: 'auto_continue',
+    maxHopsPerTurn: 3,
+    cooldownMinutes: 15,
+    persistRuntimeOnSwitch: true,
+    triggers: {
+      onRateLimit: true,
+      onOverloaded: true,
+      onAuthError: false,
+      preEmptiveQuotaPercent: 0,
+    },
+    chain: [],
+  });
+  const [newFoRuntime, setNewFoRuntime] = useState('codex');
+  const [newFoModel, setNewFoModel] = useState('');
+  const [newFoAccountId, setNewFoAccountId] = useState('');
+  const [savingFailover, setSavingFailover] = useState(false);
 
   useEffect(() => {
     const cfg = props.projectConfig;
@@ -145,21 +176,66 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
   async function refreshSettingsData(): Promise<void> {
     if (!props.api) return;
     try {
-      const [caps, nodeList, tel, vault, usage] = await Promise.all([
+      const [caps, nodeList, tel, vault, usage, foStatus] = await Promise.all([
         props.api.getSandboxCapabilities(),
         props.api.listPairedNodes(),
         props.api.getTelemetryPreferences(),
         props.api.getVaultStatus(),
         props.api.getGlobalUsageSummary().catch(() => null),
+        props.api.getFailoverStatus().catch(() => null),
       ]);
       setSandboxCaps(caps);
       setNodes(nodeList);
       setTelemetry(tel);
       setVaultStatus(vault);
       setUsageSummary(usage);
+      if (foStatus) {
+        setFailoverStatus(foStatus);
+        setFailoverDraft(foStatus.config);
+        props.onFailoverChanged?.(foStatus);
+      }
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  async function handleSaveFailover(overrideDraft?: FailoverConfig): Promise<void> {
+    if (!props.api) return;
+    setSavingFailover(true);
+    try {
+      const updated = await props.api.saveFailoverConfig(overrideDraft ?? failoverDraft);
+      setFailoverStatus(updated);
+      setFailoverDraft(updated.config);
+      props.onFailoverChanged?.(updated);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingFailover(false);
+    }
+  }
+
+  function handleAutoFillFailoverChain(): void {
+    const readyRuntimes = (props.agents ?? [])
+      .filter((a) => a.health.status === 'ready')
+      .map((a) => a.runtimeId);
+    const source = readyRuntimes.length > 0 ? readyRuntimes : ['antigravity', 'codex', 'claude'];
+    const steps: FailoverStep[] = source.map((rt) => ({
+      runtimeId: rt,
+      enabled: true,
+    }));
+    setFailoverDraft((prev) => ({ ...prev, chain: steps }));
+  }
+
+  function moveFailoverStep(index: number, delta: -1 | 1): void {
+    setFailoverDraft((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.chain.length) return prev;
+      const next = [...prev.chain];
+      const [moved] = next.splice(index, 1);
+      if (!moved) return prev;
+      next.splice(target, 0, moved);
+      return { ...prev, chain: next };
+    });
   }
 
   async function handleRefreshQuotas(): Promise<void> {
@@ -240,6 +316,14 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
         >
           <IconActivity size={13} />
           <span>Usage &amp; Quota</span>
+        </button>
+        <button
+          type="button"
+          className={`settings-nav-btn ${category === 'failover' ? 'active' : ''}`}
+          onClick={() => setCategory('failover')}
+        >
+          <IconWorkflow size={13} />
+          <span>Auto-Failover</span>
         </button>
         <button
           type="button"
@@ -743,6 +827,412 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                     ))}
                   </tbody>
                 </table>
+              )}
+            </div>
+          </div>
+        ) : category === 'failover' ? (
+          <div className="studio-stack-list">
+            <div className="studio-card stack-form">
+              <div className="item-row">
+                <div>
+                  <strong>Smart AI Auto-Failover Chain</strong>
+                  <div className="item-sub">
+                    Automatically switch to fallback models, providers, or subscription accounts when rate-limited or quota-exhausted.
+                  </div>
+                </div>
+                <div className="header-actions">
+                  <span
+                    className={`status-pill ${failoverDraft.enabled ? 'status-running' : 'status-queued'}`}
+                  >
+                    {failoverDraft.enabled ? 'ACTIVE' : 'OFF'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-cta btn-xs"
+                    disabled={!props.api || savingFailover}
+                    onClick={() => void handleSaveFailover()}
+                  >
+                    {savingFailover ? 'Saving…' : 'Save Failover Rules'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="swarm-config-row">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={failoverDraft.enabled}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({ ...prev, enabled: e.target.checked }))
+                    }
+                  />
+                  <span>Enable Auto-Failover</span>
+                </label>
+
+                <label className="wf-field">
+                  <span>Switch Mode</span>
+                  <select
+                    aria-label="Failover switch mode"
+                    value={failoverDraft.mode}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        mode: e.target.value as FailoverMode,
+                      }))
+                    }
+                  >
+                    <option value="auto_continue">Auto-Continue (Seamless)</option>
+                    <option value="confirm_first">Confirm First (1-Click)</option>
+                  </select>
+                </label>
+
+                <label className="wf-field">
+                  <span>Max Hops / Turn</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5}
+                    value={failoverDraft.maxHopsPerTurn}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        maxHopsPerTurn: Math.min(5, Math.max(1, Number(e.target.value) || 3)),
+                      }))
+                    }
+                  />
+                </label>
+
+                <label className="wf-field">
+                  <span>Cooldown (min)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={failoverDraft.cooldownMinutes}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        cooldownMinutes: Math.min(120, Math.max(1, Number(e.target.value) || 15)),
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+
+              <div className="swarm-config-row">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={failoverDraft.triggers.onRateLimit}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        triggers: { ...prev.triggers, onRateLimit: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>429 / Quota Exhausted</span>
+                </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={failoverDraft.triggers.onOverloaded}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        triggers: { ...prev.triggers, onOverloaded: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>503 / 529 Overloaded</span>
+                </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={failoverDraft.triggers.onAuthError}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        triggers: { ...prev.triggers, onAuthError: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>Auth Expired</span>
+                </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={failoverDraft.persistRuntimeOnSwitch}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        persistRuntimeOnSwitch: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span>Persist New Runtime on Thread</span>
+                </label>
+                <label className="wf-field" style={{ maxWidth: '170px' }}>
+                  <span>Pre-emptive Quota % (0=off)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={failoverDraft.triggers.preEmptiveQuotaPercent}
+                    onChange={(e) =>
+                      setFailoverDraft((prev) => ({
+                        ...prev,
+                        triggers: {
+                          ...prev.triggers,
+                          preEmptiveQuotaPercent: Math.min(
+                            50,
+                            Math.max(0, Number(e.target.value) || 0),
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="studio-card stack-form">
+              <div className="item-row">
+                <div>
+                  <strong>Ordered Fallback Chain ({failoverDraft.chain.length})</strong>
+                  <div className="item-sub">
+                    SapCode tries candidates top-to-bottom whenever the active AI hits a trigger or cooldown.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  onClick={handleAutoFillFailoverChain}
+                >
+                  Auto-Fill Ready Runtimes
+                </button>
+              </div>
+
+              <div className="swarm-config-row">
+                <select
+                  aria-label="Fallback runtime"
+                  value={newFoRuntime}
+                  onChange={(e) => {
+                    setNewFoRuntime(e.target.value);
+                    setNewFoAccountId('');
+                  }}
+                >
+                  {(props.agents ?? []).length === 0 ? (
+                    <>
+                      <option value="antigravity">antigravity</option>
+                      <option value="codex">codex</option>
+                      <option value="claude">claude</option>
+                    </>
+                  ) : (
+                    (props.agents ?? []).map((ag) => (
+                      <option key={ag.runtimeId} value={ag.runtimeId}>
+                        {ag.runtimeId} ({ag.health.status})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <input
+                  aria-label="Fallback model override"
+                  className="mono"
+                  placeholder="Optional model (blank = default)"
+                  value={newFoModel}
+                  onChange={(e) => setNewFoModel(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                {(props.subscriptionAccounts ?? []).some((a) => a.provider === newFoRuntime) ? (
+                  <select
+                    aria-label="Fallback account profile"
+                    value={newFoAccountId}
+                    onChange={(e) => setNewFoAccountId(e.target.value)}
+                  >
+                    <option value="">Account: Host / Active</option>
+                    {(props.subscriptionAccounts ?? [])
+                      .filter((a) => a.provider === newFoRuntime)
+                      .map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          Account: {acc.label}
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  onClick={() => {
+                    const step: FailoverStep = {
+                      runtimeId: newFoRuntime,
+                      ...(newFoModel.trim() ? { model: newFoModel.trim() } : {}),
+                      ...(newFoAccountId ? { accountId: newFoAccountId } : {}),
+                      enabled: true,
+                    };
+                    setFailoverDraft((prev) => ({ ...prev, chain: [...prev.chain, step] }));
+                    setNewFoModel('');
+                    setNewFoAccountId('');
+                  }}
+                >
+                  <IconPlus size={11} />
+                  <span>Add Step</span>
+                </button>
+              </div>
+
+              {failoverDraft.chain.length === 0 ? (
+                <div className="item-sub">
+                  No fallback steps configured yet. Add steps above or click &ldquo;Auto-Fill Ready Runtimes&rdquo;.
+                </div>
+              ) : (
+                <div className="studio-stack-list">
+                  {failoverDraft.chain.map((step, idx) => {
+                    const key = step.accountId
+                      ? `${step.runtimeId}::${step.accountId}`
+                      : step.runtimeId;
+                    const cooldown = failoverStatus?.cooldowns.find((c) => c.key === key);
+                    const accLabel = step.accountId
+                      ? props.subscriptionAccounts?.find((a) => a.id === step.accountId)?.label ??
+                        step.accountId
+                      : undefined;
+                    return (
+                      <div key={`${key}:${idx}`} className="failover-step-row">
+                        <div className="header-actions">
+                          <span className="tool-chip mono">#{idx + 1}</span>
+                          <AgentMarkBadge runtimeId={step.runtimeId} size={18} />
+                          <strong>{step.runtimeId}</strong>
+                          {step.model ? <span className="tool-chip mono">{step.model}</span> : null}
+                          {accLabel ? <span className="tool-chip mono">{accLabel}</span> : null}
+                          <span
+                            className={`status-pill ${cooldown ? 'status-failed' : step.enabled ? 'status-running' : 'status-queued'}`}
+                          >
+                            {cooldown
+                              ? `COOLDOWN ${Math.ceil(cooldown.remainingSeconds / 60)}m`
+                              : step.enabled
+                                ? 'READY'
+                                : 'PAUSED'}
+                          </span>
+                        </div>
+                        <div className="header-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Move up"
+                            disabled={idx === 0}
+                            onClick={() => moveFailoverStep(idx, -1)}
+                          >
+                            <IconArrowUp size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() =>
+                              setFailoverDraft((prev) => ({
+                                ...prev,
+                                chain: prev.chain.map((it, i) =>
+                                  i === idx ? { ...it, enabled: !it.enabled } : it,
+                                ),
+                              }))
+                            }
+                          >
+                            {step.enabled ? 'Pause' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Remove step"
+                            onClick={() =>
+                              setFailoverDraft((prev) => ({
+                                ...prev,
+                                chain: prev.chain.filter((_, i) => i !== idx),
+                              }))
+                            }
+                          >
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="studio-card stack-form">
+              <div className="item-row">
+                <strong>Active Cooldowns ({failoverStatus?.cooldowns.length ?? 0})</strong>
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  disabled={!props.api || (failoverStatus?.cooldowns.length ?? 0) === 0}
+                  onClick={() => {
+                    if (!props.api) return;
+                    void props.api
+                      .resetFailoverCooldowns()
+                      .then((updated) => {
+                        setFailoverStatus(updated);
+                        props.onFailoverChanged?.(updated);
+                      })
+                      .catch((err: unknown) =>
+                        props.onError(err instanceof Error ? err.message : String(err)),
+                      );
+                  }}
+                >
+                  <IconRefresh size={11} />
+                  <span>Reset All Cooldowns</span>
+                </button>
+              </div>
+              {!failoverStatus || failoverStatus.cooldowns.length === 0 ? (
+                <div className="item-sub">No providers are currently cooling down.</div>
+              ) : (
+                <div className="studio-stack-list">
+                  {failoverStatus.cooldowns.map((cd) => (
+                    <div key={cd.key} className="item-row">
+                      <span className="mono item-sub">
+                        {cd.key} · {cd.reason} · {cd.remainingSeconds}s left
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-xs"
+                        onClick={() => {
+                          if (!props.api) return;
+                          void props.api
+                            .resetFailoverCooldowns(cd.key)
+                            .then((updated) => {
+                              setFailoverStatus(updated);
+                              props.onFailoverChanged?.(updated);
+                            })
+                            .catch((err: unknown) =>
+                              props.onError(err instanceof Error ? err.message : String(err)),
+                            );
+                        }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="studio-card stack-form">
+              <strong>Recent Failover History ({failoverStatus?.history.length ?? 0})</strong>
+              {!failoverStatus || failoverStatus.history.length === 0 ? (
+                <div className="item-sub">No automatic model switches triggered yet.</div>
+              ) : (
+                <div className="studio-stack-list">
+                  {failoverStatus.history.slice(0, 10).map((h) => (
+                    <div key={h.id} className="item-row">
+                      <span className="mono item-sub">
+                        {h.fromRuntimeId}
+                        {h.fromAccountId ? ` (${h.fromAccountId})` : ''} → {h.toRuntimeId}
+                        {h.toModel ? `/${h.toModel}` : ''}
+                        {h.toAccountId ? ` (${h.toAccountId})` : ''} · {h.reason}
+                      </span>
+                      <span className="tool-chip mono">{h.mode}</span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
