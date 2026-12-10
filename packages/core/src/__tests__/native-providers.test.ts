@@ -252,4 +252,118 @@ describe('@sapcode/core AGT-05 Native Providers & OS Keychain Vault API', () => 
     const nodeProvRes = await fetch(`${srv.baseUrl}/v1/providers/native`, { headers: nodeHeaders });
     expect(nodeProvRes.status).toBe(403);
   });
+
+  it('executes balanced-profile write_file via Core SessionRunner with structured HTTP approval allow', async () => {
+    const dir = makeTempDir('sapcode-native-approval-');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(repoDir);
+    const dbPath = path.join(dir, 'core.sqlite');
+
+    let turnCallCount = 0;
+    const toolServer = http.createServer((req, res) => {
+      if (req.url === '/v1/models' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'coder-model' }] }));
+        return;
+      }
+      if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+        turnCallCount += 1;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (turnCallCount === 1) {
+          res.write(
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_core_w","type":"function","function":{"name":"write_file","arguments":"{\\"path\\":\\"generated.ts\\",\\"content\\":\\"export const ok = true;\\"}"}}]}}]}\n\n',
+          );
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        res.write('data: {"choices":[{"delta":{"content":"Created generated.ts"}}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    mockHttpServers.push(toolServer);
+    await new Promise<void>((resolve) => toolServer.listen(0, '127.0.0.1', () => resolve()));
+    const addr = toolServer.address() as AddressInfo;
+
+    const srv = await startCoreServer({ dbPath, port: 0, vault: new InMemoryTestVault() });
+    activeServers.push(srv);
+    const headers = {
+      authorization: `Bearer ${srv.token}`,
+      'content-type': 'application/json',
+    };
+
+    const provRes = await fetch(`${srv.baseUrl}/v1/providers/native`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        id: 'local-coder',
+        displayName: 'Local Coder',
+        kind: 'openai-compatible',
+        baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+        defaultModel: 'coder-model',
+      }),
+    });
+    expect(provRes.status).toBe(201);
+
+    const projectRes = await fetch(`${srv.baseUrl}/v1/projects`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Approval Repo', rootPath: repoDir }),
+    });
+    const project = (await projectRes.json()) as { id: string };
+
+    const sessRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        title: 'Write File Approval Session',
+        runtimeId: 'local-coder',
+        policyProfile: 'balanced',
+      }),
+    });
+    const session = (await sessRes.json()) as { id: string };
+
+    const turnRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/turns`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt: 'Create generated.ts', includeProjectContext: false }),
+    });
+    expect(turnRes.status).toBe(202);
+
+    // Poll until approval.requested event appears
+    let approvalPayload: { approvalId?: string; actionDigest?: string } | undefined;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && !approvalPayload) {
+      const evRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/events`, { headers });
+      const evs = (await evRes.json()) as Array<{ type: string; payload: { approvalId?: string; actionDigest?: string } }>;
+      const reqEv = evs.find((e) => e.type === 'approval.requested');
+      if (reqEv) {
+        approvalPayload = reqEv.payload;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    expect(approvalPayload?.approvalId).toBeTruthy();
+    expect(fs.existsSync(path.join(repoDir, 'generated.ts'))).toBe(false);
+
+    const approveRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/approvals`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        approvalId: approvalPayload!.approvalId,
+        actionDigest: approvalPayload!.actionDigest,
+        decision: 'allow',
+        decidedBy: 'user',
+      }),
+    });
+    expect(approveRes.status).toBe(200);
+
+    const finalSession = await srv.sessionRunner.waitForSessionTurn(session.id);
+    expect(finalSession?.status).toBe('succeeded');
+    expect(fs.readFileSync(path.join(repoDir, 'generated.ts'), 'utf8')).toBe('export const ok = true;');
+  });
 });

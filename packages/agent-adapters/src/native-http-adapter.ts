@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+  ActionCategory,
   AgentHealth,
   CapabilityMatrix,
   EventEnvelopeV1,
@@ -14,19 +15,60 @@ import type {
   ApprovalResponseInput,
 } from '@sapcode/agent-core';
 import {
+  computeActionDigest,
+  evaluatePolicy,
   redactSecrets,
+  redactUnknown,
   VaultUnavailableError,
   type CredentialVault,
 } from '@sapcode/security';
+import {
+  BUILTIN_NATIVE_TOOLS,
+  executeNativeTool,
+  extractToolTarget,
+  formatToolsForAnthropic,
+  formatToolsForOpenAi,
+  type NativeExternalToolSpec,
+  type NativeMcpToolBridge,
+  type NativeToolDefinition,
+  type SessionPolicyResolver,
+} from './native-tools.js';
 
-export interface ChatHistoryMessage {
+export type OpenAiChatMessage =
+  | { readonly role: 'user'; readonly content: string }
+  | {
+      readonly role: 'assistant';
+      readonly content: string | null;
+      readonly tool_calls?: ReadonlyArray<{
+        readonly id: string;
+        readonly type: 'function';
+        readonly function: { readonly name: string; readonly arguments: string };
+      }>;
+    }
+  | { readonly role: 'tool'; readonly tool_call_id: string; readonly content: string };
+
+export interface AnthropicMessage {
   readonly role: 'user' | 'assistant';
-  readonly content: string;
+  readonly content: string | ReadonlyArray<Record<string, unknown>>;
+}
+
+interface ParsedToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly rawArguments: string;
+  readonly parsedInput?: Record<string, unknown>;
+}
+
+interface PendingNativeApproval {
+  readonly actionDigest: string;
+  readonly resolve: (decision: 'allow' | 'deny') => void;
 }
 
 interface NativeHttpSessionState {
   readonly config: AgentSessionConfig;
-  readonly history: ChatHistoryMessage[];
+  openAiHistory: OpenAiChatMessage[];
+  anthropicHistory: AnthropicMessage[];
+  readonly pendingApprovals: Map<string, PendingNativeApproval>;
   abortController: AbortController | null;
   cancelled: boolean;
   seq: number;
@@ -35,13 +77,20 @@ interface NativeHttpSessionState {
 export interface NativeHttpModelAdapterOptions {
   readonly config: NativeProviderConfig;
   readonly vault: CredentialVault;
+  readonly mcpBridge?: NativeMcpToolBridge;
+  readonly resolveSessionPolicy?: SessionPolicyResolver;
+  readonly maxToolIterations?: number;
 }
 
 export function normalizeVaultAccountKey(ref: string): string {
   return ref.startsWith('vault:') ? ref.slice('vault:'.length) : ref;
 }
 
-function buildProviderEndpoint(baseUrl: string, kind: NativeProviderConfig['kind'], route: 'models' | 'chat'): string {
+function buildProviderEndpoint(
+  baseUrl: string,
+  kind: NativeProviderConfig['kind'],
+  route: 'models' | 'chat',
+): string {
   const trimmed = baseUrl.replace(/\/+$/u, '');
   if (kind === 'openai-compatible') {
     return route === 'models' ? `${trimmed}/models` : `${trimmed}/chat/completions`;
@@ -92,16 +141,84 @@ function extractOpenAiDeltaText(raw: Record<string, unknown>): string {
   return '';
 }
 
+function accumulateOpenAiDeltaToolCalls(
+  raw: Record<string, unknown>,
+  acc: Map<number, { id: string; name: string; arguments: string }>,
+): void {
+  const choices = raw.choices;
+  if (!Array.isArray(choices) || choices.length === 0) return;
+  const first = choices[0] as { delta?: unknown } | undefined;
+  if (!first || typeof first !== 'object' || !first.delta || typeof first.delta !== 'object') {
+    return;
+  }
+  const toolCalls = (first.delta as { tool_calls?: unknown }).tool_calls;
+  if (!Array.isArray(toolCalls)) return;
+
+  for (const item of toolCalls) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as {
+      index?: unknown;
+      id?: unknown;
+      function?: { name?: unknown; arguments?: unknown };
+    };
+    const index = typeof obj.index === 'number' ? obj.index : 0;
+    const entry = acc.get(index) ?? {
+      id: `call_${crypto.randomUUID()}`,
+      name: '',
+      arguments: '',
+    };
+    if (typeof obj.id === 'string' && obj.id.length > 0) {
+      entry.id = obj.id;
+    }
+    if (obj.function && typeof obj.function === 'object') {
+      if (typeof obj.function.name === 'string') {
+        entry.name += obj.function.name;
+      }
+      if (typeof obj.function.arguments === 'string') {
+        entry.arguments += obj.function.arguments;
+      }
+    }
+    acc.set(index, entry);
+  }
+}
+
+function extractOpenAiJsonToolCalls(raw: Record<string, unknown>): ParsedToolCall[] {
+  const choices = raw.choices;
+  if (!Array.isArray(choices) || choices.length === 0) return [];
+  const first = choices[0] as { message?: unknown } | undefined;
+  if (!first || typeof first !== 'object' || !first.message || typeof first.message !== 'object') {
+    return [];
+  }
+  const toolCalls = (first.message as { tool_calls?: unknown }).tool_calls;
+  if (!Array.isArray(toolCalls)) return [];
+
+  const parsed: ParsedToolCall[] = [];
+  for (const tc of toolCalls) {
+    if (!tc || typeof tc !== 'object') continue;
+    const fn = (tc as { function?: { name?: unknown; arguments?: unknown } }).function;
+    const id = typeof (tc as { id?: unknown }).id === 'string' ? (tc as { id: string }).id : `call_${crypto.randomUUID()}`;
+    if (!fn || typeof fn.name !== 'string') continue;
+    parsed.push({
+      id,
+      name: fn.name,
+      rawArguments: typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {}),
+    });
+  }
+  return parsed;
+}
+
 function extractAnthropicDeltaText(raw: Record<string, unknown>): string {
   const type = raw.type;
   if (type === 'content_block_delta' && raw.delta && typeof raw.delta === 'object') {
-    const text = (raw.delta as { text?: unknown }).text;
-    if (typeof text === 'string') return text;
+    const deltaObj = raw.delta as { type?: unknown; text?: unknown };
+    if (deltaObj.type === 'text_delta' || deltaObj.type === undefined) {
+      if (typeof deltaObj.text === 'string') return deltaObj.text;
+    }
   }
   if (type === 'message' && Array.isArray(raw.content)) {
     const parts: string[] = [];
     for (const block of raw.content) {
-      if (block && typeof block === 'object') {
+      if (block && typeof block === 'object' && (block as { type?: unknown }).type !== 'tool_use') {
         const text = (block as { text?: unknown }).text;
         if (typeof text === 'string') parts.push(text);
       }
@@ -111,6 +228,82 @@ function extractAnthropicDeltaText(raw: Record<string, unknown>): string {
   return '';
 }
 
+function accumulateAnthropicToolBlocks(
+  raw: Record<string, unknown>,
+  acc: Map<number, { id: string; name: string; inputJson: string; parsedInput?: Record<string, unknown> }>,
+): void {
+  const type = raw.type;
+  if (type === 'content_block_start' && raw.content_block && typeof raw.content_block === 'object') {
+    const block = raw.content_block as { type?: unknown; id?: unknown; name?: unknown; input?: unknown };
+    if (block.type === 'tool_use') {
+      const index = typeof raw.index === 'number' ? raw.index : acc.size;
+      const hasStaticInput =
+        block.input &&
+        typeof block.input === 'object' &&
+        Object.keys(block.input as Record<string, unknown>).length > 0;
+      acc.set(index, {
+        id: typeof block.id === 'string' ? block.id : `toolu_${crypto.randomUUID()}`,
+        name: typeof block.name === 'string' ? block.name : '',
+        inputJson: hasStaticInput ? JSON.stringify(block.input) : '',
+        ...(hasStaticInput ? { parsedInput: block.input as Record<string, unknown> } : {}),
+      });
+    }
+    return;
+  }
+
+  if (type === 'content_block_delta' && raw.delta && typeof raw.delta === 'object') {
+    const delta = raw.delta as { type?: unknown; partial_json?: unknown };
+    if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+      const index = typeof raw.index === 'number' ? raw.index : 0;
+      const entry = acc.get(index);
+      if (entry) {
+        entry.inputJson += delta.partial_json;
+      }
+    }
+  }
+}
+
+function extractAnthropicJsonToolCalls(raw: Record<string, unknown>): ParsedToolCall[] {
+  if (!Array.isArray(raw.content)) return [];
+  const calls: ParsedToolCall[] = [];
+  for (const block of raw.content) {
+    if (!block || typeof block !== 'object') continue;
+    const obj = block as { type?: unknown; id?: unknown; name?: unknown; input?: unknown };
+    if (obj.type === 'tool_use' && typeof obj.name === 'string') {
+      const inputObj =
+        obj.input && typeof obj.input === 'object' && !Array.isArray(obj.input)
+          ? (obj.input as Record<string, unknown>)
+          : {};
+      calls.push({
+        id: typeof obj.id === 'string' ? obj.id : `toolu_${crypto.randomUUID()}`,
+        name: obj.name,
+        rawArguments: JSON.stringify(inputObj),
+        parsedInput: inputObj,
+      });
+    }
+  }
+  return calls;
+}
+
+function parseToolArguments(call: ParsedToolCall): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+  if (call.parsedInput && call.rawArguments === '') {
+    return { ok: true, args: call.parsedInput };
+  }
+  const trimmed = call.rawArguments.trim();
+  if (!trimmed) {
+    return { ok: true, args: call.parsedInput ?? {} };
+  }
+  try {
+    const raw = JSON.parse(trimmed) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, error: 'Tool arguments must be a JSON object' };
+    }
+    return { ok: true, args: raw as Record<string, unknown> };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON arguments' };
+  }
+}
+
 export class NativeHttpModelAdapter implements AgentAdapter {
   readonly runtimeId: string;
   readonly displayName: string;
@@ -118,11 +311,21 @@ export class NativeHttpModelAdapter implements AgentAdapter {
 
   readonly #config: NativeProviderConfig;
   readonly #vault: CredentialVault;
+  readonly #mcpBridge?: NativeMcpToolBridge;
+  readonly #resolveSessionPolicy?: SessionPolicyResolver;
+  readonly #maxToolIterations: number;
   readonly #sessions = new Map<string, NativeHttpSessionState>();
 
   constructor(options: NativeHttpModelAdapterOptions) {
     this.#config = options.config;
     this.#vault = options.vault;
+    if (options.mcpBridge !== undefined) {
+      this.#mcpBridge = options.mcpBridge;
+    }
+    if (options.resolveSessionPolicy !== undefined) {
+      this.#resolveSessionPolicy = options.resolveSessionPolicy;
+    }
+    this.#maxToolIterations = options.maxToolIterations ?? 10;
     this.runtimeId = options.config.id;
     this.displayName = options.config.displayName;
     this.protocol = options.config.kind;
@@ -136,10 +339,10 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     return {
       runtimeId: this.runtimeId,
       streaming: true,
-      structuredApprovals: false,
+      structuredApprovals: true,
       cancellation: true,
       sessionResume: true,
-      mcpSupport: false,
+      mcpSupport: Boolean(this.#mcpBridge),
       isolationTier: 'protocol_gated',
     };
   }
@@ -259,7 +462,9 @@ export class NativeHttpModelAdapter implements AgentAdapter {
   async createSession(config: AgentSessionConfig): Promise<AgentSessionHandle> {
     this.#sessions.set(config.sessionId, {
       config,
-      history: [],
+      openAiHistory: [],
+      anthropicHistory: [],
+      pendingApprovals: new Map(),
       abortController: null,
       cancelled: false,
       seq: 0,
@@ -267,51 +472,31 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     return { sessionId: config.sessionId, runtimeId: this.runtimeId };
   }
 
-  async sendMessage(
-    sessionId: string,
-    prompt: string,
+  async #invokeModelOnce(
+    state: NativeHttpSessionState,
+    endpoint: string,
+    requestBody: Record<string, unknown>,
+    apiKey: string | undefined,
+    model: string,
+    ctx: { readonly sessionId: string; readonly runId: string; readonly correlationId: string },
     onEvent: AgentEventListener,
-  ): Promise<void> {
-    const state = this.#sessions.get(sessionId);
-    if (!state) {
-      throw new Error(`Native HTTP session not found: ${sessionId}`);
-    }
-    if (!this.#config.enabled) {
-      throw new Error(`Provider ${this.runtimeId} is disabled`);
-    }
-
-    const resolved = await this.#resolveApiKey(true);
-    const model = state.config.model ?? this.#config.defaultModel;
-    const endpoint = buildProviderEndpoint(this.#config.baseUrl, this.#config.kind, 'chat');
-    const messages = [...state.history, { role: 'user' as const, content: prompt }];
-
-    const requestBody =
-      this.#config.kind === 'openai-compatible'
-        ? {
-            model,
-            stream: true,
-            messages,
-          }
-        : {
-            model,
-            stream: true,
-            max_tokens: 4096,
-            messages,
-          };
-
+  ): Promise<{ readonly text: string; readonly toolCalls: ParsedToolCall[] }> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.#config.timeoutMs);
     state.abortController = controller;
-    state.cancelled = false;
 
-    const runId = `run_${crypto.randomUUID()}`;
-    const correlationId = `cor_${sessionId}`;
     let accumulatedText = '';
+    const openAiToolAcc = new Map<number, { id: string; name: string; arguments: string }>();
+    const anthropicToolAcc = new Map<
+      number,
+      { id: string; name: string; inputJson: string; parsedInput?: Record<string, unknown> }
+    >();
+    const finalizedJsonCalls: ParsedToolCall[] = [];
 
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: this.#buildHeaders(resolved.apiKey),
+        headers: this.#buildHeaders(apiKey),
         body: JSON.stringify(requestBody),
         signal: controller.signal,
       });
@@ -351,22 +536,36 @@ export class NativeHttpModelAdapter implements AgentAdapter {
               continue;
             }
 
-            const deltaText =
-              this.#config.kind === 'openai-compatible'
-                ? extractOpenAiDeltaText(parsed)
-                : extractAnthropicDeltaText(parsed);
-
-            if (deltaText.length > 0) {
-              const safeDelta = redactSecrets(deltaText);
-              accumulatedText += safeDelta;
-              state.seq += 1;
-              onEvent(
-                makeEnvelope(
-                  { sessionId, runId, correlationId, seq: state.seq },
-                  'message.delta',
-                  { text: safeDelta, model },
-                ),
-              );
+            if (this.#config.kind === 'openai-compatible') {
+              const deltaText = extractOpenAiDeltaText(parsed);
+              if (deltaText.length > 0) {
+                const safeDelta = redactSecrets(deltaText);
+                accumulatedText += safeDelta;
+                state.seq += 1;
+                onEvent(
+                  makeEnvelope(
+                    { ...ctx, seq: state.seq },
+                    'message.delta',
+                    { text: safeDelta, model },
+                  ),
+                );
+              }
+              accumulateOpenAiDeltaToolCalls(parsed, openAiToolAcc);
+            } else {
+              const deltaText = extractAnthropicDeltaText(parsed);
+              if (deltaText.length > 0) {
+                const safeDelta = redactSecrets(deltaText);
+                accumulatedText += safeDelta;
+                state.seq += 1;
+                onEvent(
+                  makeEnvelope(
+                    { ...ctx, seq: state.seq },
+                    'message.delta',
+                    { text: safeDelta, model },
+                  ),
+                );
+              }
+              accumulateAnthropicToolBlocks(parsed, anthropicToolAcc);
             }
           }
         }
@@ -382,38 +581,396 @@ export class NativeHttpModelAdapter implements AgentAdapter {
           state.seq += 1;
           onEvent(
             makeEnvelope(
-              { sessionId, runId, correlationId, seq: state.seq },
+              { ...ctx, seq: state.seq },
               'message.delta',
               { text: safeText, model },
             ),
           );
         }
+        const jsonCalls =
+          this.#config.kind === 'openai-compatible'
+            ? extractOpenAiJsonToolCalls(json)
+            : extractAnthropicJsonToolCalls(json);
+        finalizedJsonCalls.push(...jsonCalls);
       }
+    } finally {
+      clearTimeout(timeout);
+      state.abortController = null;
+    }
 
-      state.history.push({ role: 'user', content: prompt });
-      state.history.push({ role: 'assistant', content: accumulatedText });
+    const toolCalls: ParsedToolCall[] = [...finalizedJsonCalls];
+    for (const idx of Array.from(openAiToolAcc.keys()).sort((a, b) => a - b)) {
+      const entry = openAiToolAcc.get(idx);
+      if (entry && entry.name.length > 0) {
+        toolCalls.push({
+          id: entry.id,
+          name: entry.name,
+          rawArguments: entry.arguments,
+        });
+      }
+    }
+    for (const idx of Array.from(anthropicToolAcc.keys()).sort((a, b) => a - b)) {
+      const entry = anthropicToolAcc.get(idx);
+      if (entry && entry.name.length > 0) {
+        toolCalls.push({
+          id: entry.id,
+          name: entry.name,
+          rawArguments: entry.inputJson,
+          ...(entry.parsedInput !== undefined ? { parsedInput: entry.parsedInput } : {}),
+        });
+      }
+    }
 
+    return { text: accumulatedText, toolCalls };
+  }
+
+  async #requestUserApproval(
+    state: NativeHttpSessionState,
+    ctx: { readonly sessionId: string; readonly runId: string; readonly correlationId: string },
+    info: {
+      readonly category: ActionCategory;
+      readonly tool: string;
+      readonly target: string;
+      readonly args: Record<string, unknown>;
+    },
+    onEvent: AgentEventListener,
+  ): Promise<'allow' | 'deny'> {
+    const approvalId = `apr_${crypto.randomUUID()}`;
+    const actionDigest = computeActionDigest({
+      sessionId: ctx.sessionId,
+      category: info.category,
+      target: info.target,
+      args: info.args,
+    });
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+
+    return await new Promise<'allow' | 'deny'>((resolve) => {
+      state.pendingApprovals.set(approvalId, { actionDigest, resolve });
       state.seq += 1;
       onEvent(
         makeEnvelope(
-          { sessionId, runId, correlationId, seq: state.seq },
-          'message.completed',
-          { text: accumulatedText, model },
+          { ...ctx, seq: state.seq },
+          'approval.requested',
+          {
+            approvalId,
+            actionDigest,
+            expiresAt,
+            category: info.category,
+            tool: info.tool,
+            target: info.target,
+            args: redactUnknown(info.args),
+            summary: `${info.tool} (${info.target})`,
+          },
         ),
       );
+    });
+  }
+
+  async sendMessage(
+    sessionId: string,
+    prompt: string,
+    onEvent: AgentEventListener,
+  ): Promise<void> {
+    const state = this.#sessions.get(sessionId);
+    if (!state) {
+      throw new Error(`Native HTTP session not found: ${sessionId}`);
+    }
+    if (!this.#config.enabled) {
+      throw new Error(`Provider ${this.runtimeId} is disabled`);
+    }
+
+    const resolved = await this.#resolveApiKey(true);
+    const model = state.config.model ?? this.#config.defaultModel;
+    const endpoint = buildProviderEndpoint(this.#config.baseUrl, this.#config.kind, 'chat');
+    state.cancelled = false;
+
+    const runId = `run_${crypto.randomUUID()}`;
+    const correlationId = `cor_${sessionId}`;
+    const ctx = { sessionId, runId, correlationId };
+
+    let externalTools: readonly NativeExternalToolSpec[] = [];
+    if (this.#mcpBridge && state.config.projectId) {
+      externalTools = await this.#mcpBridge.listTools(state.config.projectId).catch(() => []);
+    }
+    const allTools: readonly Pick<NativeToolDefinition, 'name' | 'description' | 'parameters' | 'category'>[] =
+      [...BUILTIN_NATIVE_TOOLS, ...externalTools];
+
+    const workingOpenAi = [...state.openAiHistory, { role: 'user' as const, content: prompt }];
+    const workingAnthropic: AnthropicMessage[] = [
+      ...state.anthropicHistory,
+      { role: 'user', content: prompt },
+    ];
+
+    try {
+      for (let iteration = 0; iteration < this.#maxToolIterations; iteration += 1) {
+        if (state.cancelled) return;
+
+        const requestBody =
+          this.#config.kind === 'openai-compatible'
+            ? {
+                model,
+                stream: true,
+                messages: workingOpenAi,
+                tools: formatToolsForOpenAi(allTools),
+              }
+            : {
+                model,
+                stream: true,
+                max_tokens: 4096,
+                messages: workingAnthropic,
+                tools: formatToolsForAnthropic(allTools),
+              };
+
+        const response = await this.#invokeModelOnce(
+          state,
+          endpoint,
+          requestBody,
+          resolved.apiKey,
+          model,
+          ctx,
+          onEvent,
+        );
+        if (state.cancelled) return;
+
+        if (response.toolCalls.length === 0) {
+          workingOpenAi.push({ role: 'assistant', content: response.text });
+          workingAnthropic.push({ role: 'assistant', content: response.text });
+          state.openAiHistory = workingOpenAi;
+          state.anthropicHistory = workingAnthropic;
+
+          state.seq += 1;
+          onEvent(
+            makeEnvelope(
+              { ...ctx, seq: state.seq },
+              'message.completed',
+              { text: response.text, model },
+            ),
+          );
+          return;
+        }
+
+        // Record assistant tool request turn in provider history
+        if (this.#config.kind === 'openai-compatible') {
+          workingOpenAi.push({
+            role: 'assistant',
+            content: response.text.length > 0 ? response.text : null,
+            tool_calls: response.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: 'function',
+              function: {
+                name: tc.name,
+                arguments: tc.rawArguments || JSON.stringify(tc.parsedInput ?? {}),
+              },
+            })),
+          });
+        } else {
+          const blocks: Record<string, unknown>[] = [];
+          if (response.text.length > 0) {
+            blocks.push({ type: 'text', text: response.text });
+          }
+          for (const tc of response.toolCalls) {
+            const parsed = parseToolArguments(tc);
+            blocks.push({
+              type: 'tool_use',
+              id: tc.id,
+              name: tc.name,
+              input: parsed.ok ? parsed.args : {},
+            });
+          }
+          workingAnthropic.push({ role: 'assistant', content: blocks });
+        }
+
+        const anthropicToolResults: Record<string, unknown>[] = [];
+        for (const call of response.toolCalls) {
+          if (state.cancelled) return;
+
+          const parsedArgs = parseToolArguments(call);
+          if (!parsedArgs.ok) {
+            const errJson = JSON.stringify({ ok: false, error: parsedArgs.error });
+            if (this.#config.kind === 'openai-compatible') {
+              workingOpenAi.push({ role: 'tool', tool_call_id: call.id, content: errJson });
+            } else {
+              anthropicToolResults.push({
+                type: 'tool_result',
+                tool_use_id: call.id,
+                is_error: true,
+                content: errJson,
+              });
+            }
+            continue;
+          }
+
+          const toolDef = allTools.find((t) => t.name === call.name);
+          const category: ActionCategory = toolDef?.category ?? 'process.exec';
+          const target = extractToolTarget(call.name, parsedArgs.args);
+          const effectiveProfile =
+            (await this.#resolveSessionPolicy?.(sessionId)) ?? state.config.policyProfile;
+          const policy = evaluatePolicy(effectiveProfile, category, []);
+
+          if (policy.effect === 'deny') {
+            state.seq += 1;
+            onEvent(
+              makeEnvelope(
+                { ...ctx, seq: state.seq },
+                'tool.started',
+                { callId: call.id, tool: call.name, category, target, args: redactUnknown(parsedArgs.args) },
+              ),
+            );
+            state.seq += 1;
+            onEvent(
+              makeEnvelope(
+                { ...ctx, seq: state.seq },
+                'tool.completed',
+                {
+                  callId: call.id,
+                  tool: call.name,
+                  category,
+                  target,
+                  ok: false,
+                  deniedByPolicy: true,
+                  reason: policy.reason,
+                },
+              ),
+            );
+            const denyJson = JSON.stringify({ ok: false, error: `Denied by policy: ${policy.reason}` });
+            if (this.#config.kind === 'openai-compatible') {
+              workingOpenAi.push({ role: 'tool', tool_call_id: call.id, content: denyJson });
+            } else {
+              anthropicToolResults.push({
+                type: 'tool_result',
+                tool_use_id: call.id,
+                is_error: true,
+                content: denyJson,
+              });
+            }
+            continue;
+          }
+
+          if (policy.effect === 'ask') {
+            const decision = await this.#requestUserApproval(
+              state,
+              ctx,
+              { category, tool: call.name, target, args: parsedArgs.args },
+              onEvent,
+            );
+            if (state.cancelled) return;
+            if (decision !== 'allow') {
+              const deniedOutput = { ok: false, error: 'Denied by user approval' };
+              state.seq += 1;
+              onEvent(
+                makeEnvelope(
+                  { ...ctx, seq: state.seq },
+                  'tool.completed',
+                  {
+                    callId: call.id,
+                    tool: call.name,
+                    category,
+                    target,
+                    ok: false,
+                    deniedByUser: true,
+                  },
+                ),
+              );
+              const denyJson = JSON.stringify(deniedOutput);
+              if (this.#config.kind === 'openai-compatible') {
+                workingOpenAi.push({ role: 'tool', tool_call_id: call.id, content: denyJson });
+              } else {
+                anthropicToolResults.push({
+                  type: 'tool_result',
+                  tool_use_id: call.id,
+                  is_error: true,
+                  content: denyJson,
+                });
+              }
+              continue;
+            }
+          }
+
+          state.seq += 1;
+          onEvent(
+            makeEnvelope(
+              { ...ctx, seq: state.seq },
+              'tool.started',
+              {
+                callId: call.id,
+                tool: call.name,
+                category,
+                target,
+                args: redactUnknown(parsedArgs.args),
+              },
+            ),
+          );
+
+          const toolResult = await executeNativeTool(
+            call.name,
+            parsedArgs.args,
+            {
+              cwd: state.config.cwd,
+              isolationTier: state.config.isolationTier ?? 'protocol_gated',
+              ...(state.abortController ? { signal: state.abortController.signal } : {}),
+              ...(state.config.projectId !== undefined ? { projectId: state.config.projectId } : {}),
+              ...(this.#mcpBridge !== undefined ? { mcpBridge: this.#mcpBridge } : {}),
+            },
+            externalTools,
+          );
+
+          const safeOutput = redactUnknown(toolResult.output);
+          state.seq += 1;
+          onEvent(
+            makeEnvelope(
+              { ...ctx, seq: state.seq },
+              'tool.completed',
+              {
+                callId: call.id,
+                tool: call.name,
+                category,
+                target,
+                ok: toolResult.ok,
+                summary: toolResult.summary,
+                output: safeOutput,
+              },
+            ),
+          );
+
+          const resultJson = redactSecrets(JSON.stringify(safeOutput));
+          if (this.#config.kind === 'openai-compatible') {
+            workingOpenAi.push({ role: 'tool', tool_call_id: call.id, content: resultJson });
+          } else {
+            anthropicToolResults.push({
+              type: 'tool_result',
+              tool_use_id: call.id,
+              is_error: !toolResult.ok,
+              content: resultJson,
+            });
+          }
+        }
+
+        if (this.#config.kind === 'anthropic-api') {
+          workingAnthropic.push({ role: 'user', content: anthropicToolResults });
+        }
+      }
+
+      throw new Error(`Exceeded maximum tool-calling iterations (${this.#maxToolIterations})`);
     } catch (err) {
       if (state.cancelled) {
         return;
       }
       throw err instanceof Error ? err : new Error(String(err));
     } finally {
-      clearTimeout(timeout);
       state.abortController = null;
     }
   }
 
-  async respondToApproval(_sessionId: string, _response: ApprovalResponseInput): Promise<void> {
-    // Native HTTP endpoints do not hold interactive protocol-level approval gates.
+  async respondToApproval(sessionId: string, response: ApprovalResponseInput): Promise<void> {
+    const state = this.#sessions.get(sessionId);
+    if (!state) return;
+    const pending = state.pendingApprovals.get(response.approvalId);
+    if (!pending) return;
+    if (pending.actionDigest !== response.actionDigest) {
+      return;
+    }
+    state.pendingApprovals.delete(response.approvalId);
+    pending.resolve(response.decision);
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -421,6 +978,10 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     if (!state) return;
     state.cancelled = true;
     state.abortController?.abort();
+    for (const [approvalId, pending] of state.pendingApprovals.entries()) {
+      state.pendingApprovals.delete(approvalId);
+      pending.resolve('deny');
+    }
   }
 
   async dispose(sessionId: string): Promise<void> {

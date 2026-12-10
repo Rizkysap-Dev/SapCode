@@ -113,6 +113,7 @@ import {
 } from './memory-service.js';
 import { Orchestrator, OrchestratorError } from './orchestrator.js';
 import {
+  createNativeProviderSyncOptions,
   loadNativeProviders,
   loadVaultKeyIndex,
   saveNativeProviders,
@@ -202,8 +203,9 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const outputHub = new CommandOutputHub();
   const vault = options.vault ?? createDefaultVault();
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
+  const nativeSyncOptions = createNativeProviderSyncOptions(storage);
   const initialNativeProviders = await loadNativeProviders(storage);
-  syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault);
+  syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault, nativeSyncOptions);
   const ticketManager = new WsTicketManager();
   const pairingTokens = new PairingTokenManager();
   const requestPrincipals = new WeakMap<
@@ -487,7 +489,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     };
     const nextList = [...existingList, created];
     await saveNativeProviders(storage, nextList);
-    syncNativeProvidersToRegistry(nextList, agentRegistry, vault);
+    syncNativeProvidersToRegistry(nextList, agentRegistry, vault, nativeSyncOptions);
     await storage.recordAudit({
       actor: 'local-owner',
       action: 'provider.native.create',
@@ -543,7 +545,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       const nextList = [...existingList];
       nextList[index] = updated;
       await saveNativeProviders(storage, nextList);
-      syncNativeProvidersToRegistry(nextList, agentRegistry, vault);
+      syncNativeProvidersToRegistry(nextList, agentRegistry, vault, nativeSyncOptions);
       await storage.recordAudit({
         actor: 'local-owner',
         action: 'provider.native.update',
@@ -568,7 +570,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
       }
       await saveNativeProviders(storage, nextList);
-      syncNativeProvidersToRegistry(nextList, agentRegistry, vault);
+      syncNativeProvidersToRegistry(nextList, agentRegistry, vault, nativeSyncOptions);
       await storage.recordAudit({
         actor: 'local-owner',
         action: 'provider.native.delete',

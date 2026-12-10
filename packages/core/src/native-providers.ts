@@ -4,12 +4,79 @@ import {
   type NativeProviderConfig,
 } from '@sapcode/contracts';
 import type { AgentRegistry } from '@sapcode/agent-core';
-import { NativeHttpModelAdapter } from '@sapcode/agent-adapters';
+import {
+  NativeHttpModelAdapter,
+  type NativeExternalToolSpec,
+  type NativeMcpToolBridge,
+  type SessionPolicyResolver,
+} from '@sapcode/agent-adapters';
 import type { CredentialVault } from '@sapcode/security';
 import type { StorageClient } from '@sapcode/storage';
+import { callMcpServerTool, McpManagerError, probeMcpServer } from './mcp-manager.js';
 
 export const NATIVE_PROVIDERS_SETTING_KEY = 'native_providers';
 export const VAULT_KEYS_SETTING_KEY = 'vault_keys';
+
+export interface NativeProviderSyncOptions {
+  readonly mcpBridge?: NativeMcpToolBridge;
+  readonly resolveSessionPolicy?: SessionPolicyResolver;
+}
+
+function slugMcpPart(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '') || 'mcp';
+}
+
+export function createCoreNativeMcpBridge(storage: StorageClient): NativeMcpToolBridge {
+  return {
+    async listTools(projectId: string): Promise<readonly NativeExternalToolSpec[]> {
+      const servers = await storage.listMcpServers(projectId);
+      const specs: NativeExternalToolSpec[] = [];
+      for (const server of servers) {
+        if (!server.enabled) continue;
+        const probe = await probeMcpServer(server).catch(() => null);
+        if (!probe || probe.status !== 'healthy') continue;
+        for (const toolName of probe.scopedTools) {
+          specs.push({
+            name: `mcp__${slugMcpPart(server.name)}__${slugMcpPart(toolName)}`,
+            serverId: server.id,
+            toolName,
+            description: `MCP tool "${toolName}" on server "${server.name}"`,
+            parameters: { type: 'object', additionalProperties: true },
+            category: server.transport === 'http' ? 'network.egress' : 'process.exec',
+          });
+        }
+      }
+      return specs;
+    },
+
+    async callTool(
+      projectId: string,
+      serverId: string,
+      toolName: string,
+      args: Record<string, unknown>,
+    ): Promise<unknown> {
+      const servers = await storage.listMcpServers(projectId);
+      const server = servers.find((s) => s.id === serverId);
+      if (!server) {
+        throw new McpManagerError('MCP_SERVER_NOT_FOUND', `MCP server not found: ${serverId}`);
+      }
+      const res = await callMcpServerTool(server, { toolName, arguments: args });
+      return res.result;
+    },
+  };
+}
+
+export function createNativeProviderSyncOptions(
+  storage: StorageClient,
+): NativeProviderSyncOptions {
+  return {
+    mcpBridge: createCoreNativeMcpBridge(storage),
+    resolveSessionPolicy: async (sessionId: string) => {
+      const session = await storage.getSession(sessionId);
+      return session?.policyProfile;
+    },
+  };
+}
 
 export async function loadNativeProviders(storage: StorageClient): Promise<NativeProviderConfig[]> {
   const row = await storage.getSystemSetting(NATIVE_PROVIDERS_SETTING_KEY);
@@ -35,6 +102,7 @@ export function syncNativeProvidersToRegistry(
   providers: readonly NativeProviderConfig[],
   agentRegistry: AgentRegistry,
   vault: CredentialVault,
+  syncOptions: NativeProviderSyncOptions = {},
 ): void {
   const activeIds = new Set(providers.map((provider) => provider.id));
   for (const existing of agentRegistry.list()) {
@@ -45,7 +113,16 @@ export function syncNativeProvidersToRegistry(
     }
   }
   for (const config of providers) {
-    agentRegistry.register(new NativeHttpModelAdapter({ config, vault }));
+    agentRegistry.register(
+      new NativeHttpModelAdapter({
+        config,
+        vault,
+        ...(syncOptions.mcpBridge !== undefined ? { mcpBridge: syncOptions.mcpBridge } : {}),
+        ...(syncOptions.resolveSessionPolicy !== undefined
+          ? { resolveSessionPolicy: syncOptions.resolveSessionPolicy }
+          : {}),
+      }),
+    );
   }
 }
 

@@ -107,6 +107,7 @@ export class SessionRunner {
     if (!this.#ensuredSessions.has(ensureKey)) {
       await adapter.createSession({
         sessionId,
+        projectId: project.id,
         cwd: overrides.cwdOverride ?? project.rootPath,
         policyProfile: session.policyProfile,
         isolationTier: session.isolationTier,

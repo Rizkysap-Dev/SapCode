@@ -1,11 +1,22 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EventEnvelopeV1, NativeProviderConfig } from '@sapcode/contracts';
 import { FailClosedUnavailableVault, InMemoryTestVault } from '@sapcode/security';
 import { NativeHttpModelAdapter } from '../native-http-adapter.js';
+import type { NativeMcpToolBridge } from '../native-tools.js';
 
 const openServers: http.Server[] = [];
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 async function startMockServer(
   handler: http.RequestListener,
@@ -24,6 +35,12 @@ afterEach(async () => {
     const srv = openServers.pop();
     if (srv) {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }
 });
@@ -258,5 +275,276 @@ describe('NativeHttpModelAdapter', () => {
 
     await expect(sendPromise).resolves.toBeUndefined();
     expect(events.some((e) => e.type === 'message.delta')).toBe(true);
+  });
+
+  it('executes OpenAI multi-step read_file -> write_file tool calls with structured approval gating', async () => {
+    const workspace = makeTempDir('sapcode-tool-oai-');
+    fs.writeFileSync(path.join(workspace, 'seed.txt'), 'secret=sk-live-abcdef1234567890\nalpha', 'utf8');
+
+    const seenRequests: Array<Record<string, unknown>> = [];
+    const mock = await startMockServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c.toString('utf8');
+      });
+      req.on('end', () => {
+        const body = JSON.parse(raw) as Record<string, unknown>;
+        seenRequests.push(body);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+
+        if (seenRequests.length === 1) {
+          res.write(
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_r1","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":\\""}}]}}]}\n\n',
+          );
+          res.write(
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"seed.txt\\"}"}}]}}]}\n\n',
+          );
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+
+        if (seenRequests.length === 2) {
+          res.write(
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_w1","type":"function","function":{"name":"write_file","arguments":"{\\"path\\":\\"out/result.txt\\",\\"content\\":\\"created by agent\\"}"}}]}}]}\n\n',
+          );
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+
+        res.write('data: {"choices":[{"delta":{"content":"Done writing file"}}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+    });
+
+    const adapter = new NativeHttpModelAdapter({
+      config: makeConfig({ baseUrl: `${mock.url}/v1` }),
+      vault: new InMemoryTestVault(),
+    });
+    expect(adapter.discoverCapabilities().structuredApprovals).toBe(true);
+
+    await adapter.createSession({
+      sessionId: 'sess_tool_oai',
+      cwd: workspace,
+      policyProfile: 'balanced',
+    });
+
+    const events: EventEnvelopeV1[] = [];
+    await adapter.sendMessage('sess_tool_oai', 'Read seed and write out/result.txt', (ev) => {
+      events.push(ev);
+      if (ev.type === 'approval.requested') {
+        const approvalId = String(ev.payload.approvalId);
+        const actionDigest = String(ev.payload.actionDigest);
+        void adapter.respondToApproval('sess_tool_oai', {
+          approvalId,
+          actionDigest,
+          decision: 'allow',
+          decidedBy: 'user',
+        });
+      }
+    });
+
+    expect(seenRequests).toHaveLength(3);
+    const messagesInTurn2 = seenRequests[1]?.messages as Array<{ role: string; content?: string }>;
+    const toolReadMsg = messagesInTurn2.find((m) => m.role === 'tool');
+    expect(toolReadMsg?.content).not.toContain('sk-live-abcdef1234567890');
+    expect(fs.readFileSync(path.join(workspace, 'out/result.txt'), 'utf8')).toBe('created by agent');
+    expect(events.some((e) => e.type === 'approval.requested')).toBe(true);
+    expect(events.filter((e) => e.type === 'tool.completed')).toHaveLength(2);
+    expect(events.at(-1)?.payload.text).toBe('Done writing file');
+  });
+
+  it('blocks write_file on user deny or strict policy profile', async () => {
+    const workspace = makeTempDir('sapcode-tool-deny-');
+    let reqCount = 0;
+
+    const mock = await startMockServer((_req, res) => {
+      reqCount += 1;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (reqCount === 1 || reqCount === 3) {
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: `call_deny_${reqCount}`,
+                      type: 'function',
+                      function: {
+                        name: 'write_file',
+                        arguments: JSON.stringify({ path: 'blocked.txt', content: 'nope' }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'Write aborted' } }],
+        }),
+      );
+    });
+
+    const adapter = new NativeHttpModelAdapter({
+      config: makeConfig({ baseUrl: `${mock.url}/v1` }),
+      vault: new InMemoryTestVault(),
+    });
+
+    // Case 1: Balanced + User Deny
+    await adapter.createSession({
+      sessionId: 'sess_deny_user',
+      cwd: workspace,
+      policyProfile: 'balanced',
+    });
+    const denyEvents: EventEnvelopeV1[] = [];
+    await adapter.sendMessage('sess_deny_user', 'Write file', (ev) => {
+      denyEvents.push(ev);
+      if (ev.type === 'approval.requested') {
+        void adapter.respondToApproval('sess_deny_user', {
+          approvalId: String(ev.payload.approvalId),
+          actionDigest: String(ev.payload.actionDigest),
+          decision: 'deny',
+          decidedBy: 'user',
+        });
+      }
+    });
+    expect(fs.existsSync(path.join(workspace, 'blocked.txt'))).toBe(false);
+    expect(denyEvents.some((e) => e.type === 'tool.completed' && e.payload.deniedByUser === true)).toBe(true);
+
+    // Case 2: Strict profile automatic deny
+    await adapter.createSession({
+      sessionId: 'sess_deny_strict',
+      cwd: workspace,
+      policyProfile: 'strict',
+    });
+    const strictEvents: EventEnvelopeV1[] = [];
+    await adapter.sendMessage('sess_deny_strict', 'Write file', (ev) => strictEvents.push(ev));
+    expect(fs.existsSync(path.join(workspace, 'blocked.txt'))).toBe(false);
+    expect(
+      strictEvents.some((e) => e.type === 'tool.completed' && e.payload.deniedByPolicy === true),
+    ).toBe(true);
+  });
+
+  it('streams Anthropic tool_use blocks (patch_file), runs sandboxed commands, blocks path traversal, and calls MCP bridge', async () => {
+    const workspace = makeTempDir('sapcode-tool-anth-');
+    fs.writeFileSync(path.join(workspace, 'app.ts'), 'export const mode = "dev";\n', 'utf8');
+
+    const mcpCalls: Array<{ toolName: string; args: Record<string, unknown> }> = [];
+    const mockBridge: NativeMcpToolBridge = {
+      async listTools() {
+        return [
+          {
+            name: 'mcp__docs__lookup',
+            serverId: 'srv_1',
+            toolName: 'lookup',
+            description: 'Lookup docs via MCP',
+            parameters: { type: 'object', properties: { topic: { type: 'string' } } },
+            category: 'process.exec',
+          },
+        ];
+      },
+      async callTool(_projectId, _serverId, toolName, args) {
+        mcpCalls.push({ toolName, args });
+        return { doc: `Notes for ${String(args.topic)}` };
+      },
+    };
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const mock = await startMockServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c.toString('utf8');
+      });
+      req.on('end', () => {
+        const body = JSON.parse(raw) as Record<string, unknown>;
+        capturedBodies.push(body);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+
+        if (capturedBodies.length === 1) {
+          res.write(
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"patch_file","input":{}}}\n\n',
+          );
+          res.write(
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"app.ts\\",\\"target\\":\\"dev\\",\\"replacement\\":\\"prod\\"}"}}\n\n',
+          );
+          res.write(
+            'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"run_command","input":{}}}\n\n',
+          );
+          res.write(
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\":\\"pwd\\"}"}}\n\n',
+          );
+          res.write(
+            'event: content_block_start\ndata: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_3","name":"write_file","input":{}}}\n\n',
+          );
+          res.write(
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"../escape.txt\\",\\"content\\":\\"bad\\"}"}}\n\n',
+          );
+          res.write(
+            'event: content_block_start\ndata: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_4","name":"mcp__docs__lookup","input":{}}}\n\n',
+          );
+          res.write(
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\\"topic\\":\\"sandbox\\"}"}}\n\n',
+          );
+          res.end();
+          return;
+        }
+
+        res.write(
+          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"All tools executed"}}' +
+            '\n\n',
+        );
+        res.end();
+      });
+    });
+
+    const adapter = new NativeHttpModelAdapter({
+      config: makeConfig({
+        id: 'anth-tools',
+        kind: 'anthropic-api',
+        baseUrl: mock.url,
+        defaultModel: 'claude-sonnet-4-20250514',
+      }),
+      vault: new InMemoryTestVault(),
+      mcpBridge: mockBridge,
+    });
+    expect(adapter.discoverCapabilities().mcpSupport).toBe(true);
+
+    await adapter.createSession({
+      sessionId: 'sess_anth_tools',
+      projectId: 'proj_1',
+      cwd: workspace,
+      policyProfile: 'trusted',
+      isolationTier: 'os_sandboxed',
+    });
+
+    const events: EventEnvelopeV1[] = [];
+    await adapter.sendMessage('sess_anth_tools', 'Patch app and check workspace', (ev) =>
+      events.push(ev),
+    );
+
+    expect(fs.readFileSync(path.join(workspace, 'app.ts'), 'utf8')).toBe(
+      'export const mode = "prod";\n',
+    );
+    expect(mcpCalls).toEqual([{ toolName: 'lookup', args: { topic: 'sandbox' } }]);
+
+    const cmdCompleted = events.find(
+      (e) => e.type === 'tool.completed' && e.payload.tool === 'run_command',
+    );
+    expect(cmdCompleted?.payload.ok).toBe(true);
+    const traversalCompleted = events.find(
+      (e) => e.type === 'tool.completed' && e.payload.tool === 'write_file',
+    );
+    expect(traversalCompleted?.payload.ok).toBe(false);
+    expect(events.at(-1)?.payload.text).toBe('All tools executed');
   });
 });

@@ -11,6 +11,7 @@ export type AgentEventListener = (event: EventEnvelopeV1) => void;
 
 export interface AgentSessionConfig {
   readonly sessionId: string;
+  readonly projectId?: string;
   readonly cwd: string;
   readonly model?: string;
   readonly policyProfile: PermissionProfile;
