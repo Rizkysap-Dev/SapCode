@@ -1,0 +1,255 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { FailClosedUnavailableVault, InMemoryTestVault } from '@sapcode/security';
+import { startCoreServer, type CoreServerHandle } from '../index.js';
+
+const cleanupPaths: string[] = [];
+const activeServers: CoreServerHandle[] = [];
+const mockHttpServers: http.Server[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  cleanupPaths.push(dir);
+  return dir;
+}
+
+async function startMockProviderServer(): Promise<string> {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/v1/models' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'llama3.2' }] }));
+      return;
+    }
+    if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"Native "}}]}\n\n');
+      res.write('data: {"choices":[{"delta":{"content":"model reply"}}]}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  mockHttpServers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as AddressInfo;
+  return `http://127.0.0.1:${addr.port}/v1`;
+}
+
+afterEach(async () => {
+  while (activeServers.length > 0) {
+    const srv = activeServers.pop();
+    if (srv) await srv.close();
+  }
+  while (mockHttpServers.length > 0) {
+    const mock = mockHttpServers.pop();
+    if (mock) await new Promise<void>((resolve) => mock.close(() => resolve()));
+  }
+  while (cleanupPaths.length > 0) {
+    const p = cleanupPaths.pop();
+    if (p) fs.rmSync(p, { recursive: true, force: true });
+  }
+});
+
+describe('@sapcode/core AGT-05 Native Providers & OS Keychain Vault API', () => {
+  it('manages vault secrets, CRUDs native providers, runs turns via SessionRunner, and persists across restarts', async () => {
+    const dir = makeTempDir('sapcode-native-prov-');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(repoDir);
+    const dbPath = path.join(dir, 'core.sqlite');
+    const mockBaseUrl = await startMockProviderServer();
+    const vault = new InMemoryTestVault();
+
+    const srv = await startCoreServer({ dbPath, port: 0, vault });
+    activeServers.push(srv);
+    const headers = {
+      authorization: `Bearer ${srv.token}`,
+      'content-type': 'application/json',
+    };
+
+    const secretValue = 'sk-native-secret-value-123456';
+    const putSecret = await fetch(`${srv.baseUrl}/v1/vault/secrets`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ key: 'local_llm_key', secret: secretValue }),
+    });
+    expect(putSecret.status).toBe(200);
+    const putJson = (await putSecret.json()) as { ok: boolean; ref: string };
+    expect(putJson).toMatchObject({ ok: true, ref: 'vault:local_llm_key' });
+
+    const vaultStatus = await fetch(`${srv.baseUrl}/v1/vault/secrets`, { headers });
+    expect(vaultStatus.status).toBe(200);
+    const vaultText = await vaultStatus.text();
+    expect(vaultText).not.toContain(secretValue);
+    expect(JSON.parse(vaultText)).toMatchObject({
+      available: true,
+      keys: ['local_llm_key'],
+    });
+
+    // Reject colliding with built-in runtime ID
+    const clashRes = await fetch(`${srv.baseUrl}/v1/providers/native`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        id: 'codex',
+        displayName: 'Duplicate Codex',
+        kind: 'openai-compatible',
+        baseUrl: mockBaseUrl,
+        defaultModel: 'gpt-4.1',
+      }),
+    });
+    expect(clashRes.status).toBe(409);
+
+    // Create native provider
+    const createRes = await fetch(`${srv.baseUrl}/v1/providers/native`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        id: 'ollama-local',
+        displayName: 'Ollama Local',
+        kind: 'openai-compatible',
+        baseUrl: mockBaseUrl,
+        defaultModel: 'llama3.2',
+        apiKeyRef: 'vault:local_llm_key',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+
+    const agentsRes = await fetch(`${srv.baseUrl}/v1/agents`, { headers });
+    const agents = (await agentsRes.json()) as Array<{
+      runtimeId: string;
+      protocol: string;
+      health: { status: string };
+    }>;
+    const registered = agents.find((a) => a.runtimeId === 'ollama-local');
+    expect(registered?.protocol).toBe('openai-compatible');
+    expect(registered?.health.status).toBe('ready');
+
+    // Run a turn end-to-end through SessionRunner
+    const projectRes = await fetch(`${srv.baseUrl}/v1/projects`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Native Project', rootPath: repoDir }),
+    });
+    const project = (await projectRes.json()) as { id: string };
+
+    const sessRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: 'Native Turn', runtimeId: 'ollama-local' }),
+    });
+    expect(sessRes.status).toBe(201);
+    const session = (await sessRes.json()) as { id: string };
+
+    const turnRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/turns`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt: 'Say hello' }),
+    });
+    expect(turnRes.status).toBe(202);
+    await srv.sessionRunner.waitForSessionTurn(session.id);
+
+    const eventsRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/events`, { headers });
+    const events = (await eventsRes.json()) as Array<{ type: string; payload: { text?: string } }>;
+    const completed = events.filter((e) => e.type === 'message.completed').at(-1);
+    expect(completed?.payload.text).toBe('Native model reply');
+
+    // Restart server against same db & vault -> provider stays registered
+    await srv.close();
+    activeServers.pop();
+
+    const restarted = await startCoreServer({ dbPath, port: 0, vault });
+    activeServers.push(restarted);
+    const restartedHeaders = { authorization: `Bearer ${restarted.token}` };
+    const agentsAfterRestart = (await (
+      await fetch(`${restarted.baseUrl}/v1/agents`, { headers: restartedHeaders })
+    ).json()) as Array<{ runtimeId: string }>;
+    expect(agentsAfterRestart.some((a) => a.runtimeId === 'ollama-local')).toBe(true);
+
+    // Patch & Delete provider
+    const patchRes = await fetch(`${restarted.baseUrl}/v1/providers/native/ollama-local`, {
+      method: 'PATCH',
+      headers: { ...restartedHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ defaultModel: 'qwen2.5-coder:14b' }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect((await patchRes.json()) as { defaultModel: string }).toMatchObject({
+      defaultModel: 'qwen2.5-coder:14b',
+    });
+
+    const delProvRes = await fetch(`${restarted.baseUrl}/v1/providers/native/ollama-local`, {
+      method: 'DELETE',
+      headers: restartedHeaders,
+    });
+    expect(delProvRes.status).toBe(200);
+
+    const agentsAfterDelete = (await (
+      await fetch(`${restarted.baseUrl}/v1/agents`, { headers: restartedHeaders })
+    ).json()) as Array<{ runtimeId: string }>;
+    expect(agentsAfterDelete.some((a) => a.runtimeId === 'ollama-local')).toBe(false);
+
+    // Diagnostics never leaks raw vault secret
+    const diagRes = await fetch(`${restarted.baseUrl}/v1/system/diagnostics`, {
+      headers: restartedHeaders,
+    });
+    const diagText = await diagRes.text();
+    expect(diagText).not.toContain(secretValue);
+  });
+
+  it('enforces owner-only boundaries on vault and native provider routes and fails closed when vault is unavailable', async () => {
+    const dir = makeTempDir('sapcode-vault-owner-');
+    const dbPath = path.join(dir, 'core.sqlite');
+    const srv = await startCoreServer({
+      dbPath,
+      port: 0,
+      vault: new FailClosedUnavailableVault('linux'),
+    });
+    activeServers.push(srv);
+    const ownerHeaders = {
+      authorization: `Bearer ${srv.token}`,
+      'content-type': 'application/json',
+    };
+
+    const vaultStatusRes = await fetch(`${srv.baseUrl}/v1/vault/secrets`, { headers: ownerHeaders });
+    expect(vaultStatusRes.status).toBe(200);
+    expect(await vaultStatusRes.json()).toMatchObject({
+      backendName: 'unavailable-fail-closed',
+      available: false,
+    });
+
+    const putUnavailable = await fetch(`${srv.baseUrl}/v1/vault/secrets`, {
+      method: 'PUT',
+      headers: ownerHeaders,
+      body: JSON.stringify({ key: 'openai_key', secret: 'sk-test-should-fail-closed' }),
+    });
+    expect(putUnavailable.status).toBe(503);
+
+    // Pair remote node and verify 403 OWNER_ONLY
+    const tokenRes = await fetch(`${srv.baseUrl}/v1/nodes/pairing-token`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ ttlSeconds: 120 }),
+    });
+    const { pairingToken } = (await tokenRes.json()) as { pairingToken: string };
+    const pairRes = await fetch(`${srv.baseUrl}/v1/nodes/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pairingToken, name: 'Remote Node', platform: 'linux' }),
+    });
+    const { nodeToken } = (await pairRes.json()) as { nodeToken: string };
+    const nodeHeaders = {
+      authorization: `Bearer ${nodeToken}`,
+      'content-type': 'application/json',
+    };
+
+    const nodeVaultRes = await fetch(`${srv.baseUrl}/v1/vault/secrets`, { headers: nodeHeaders });
+    expect(nodeVaultRes.status).toBe(403);
+
+    const nodeProvRes = await fetch(`${srv.baseUrl}/v1/providers/native`, { headers: nodeHeaders });
+    expect(nodeProvRes.status).toBe(403);
+  });
+});

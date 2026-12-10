@@ -12,6 +12,7 @@ import {
   CreateHandoffInputSchema,
   CreateMcpServerInputSchema,
   CreateMemoryEntryInputSchema,
+  CreateNativeProviderInputSchema,
   CreateOrchestrationRunInputSchema,
   CreatePairingTokenInputSchema,
   CreateProjectInputSchema,
@@ -28,6 +29,8 @@ import {
   McpToolCallInputSchema,
   MemoryExportBundleSchema,
   MemoryScopeSchema,
+  NativeProviderIdSchema,
+  type NativeProviderConfig,
   NodeHeartbeatInputSchema,
   type PairedNode,
   PairNodeInputSchema,
@@ -40,15 +43,19 @@ import {
   SearchMemoryInputSchema,
   SendTurnInputSchema,
   SessionStatusSchema,
+  SetVaultSecretInputSchema,
   TriggerWorkflowRunInputSchema,
   UpdateContextEntryInputSchema,
   UpdateCustomAgentInputSchema,
   UpdateMcpServerInputSchema,
   UpdateMemoryEntryInputSchema,
+  UpdateNativeProviderInputSchema,
   UpdateSessionInputSchema,
   UpdateSkillInputSchema,
   UpdateTelemetryPreferencesInputSchema,
   UpdateWorkflowDefinitionInputSchema,
+  VaultKeySchema,
+  type VaultStatus,
   WriteFileInputSchema,
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
@@ -73,9 +80,12 @@ import {
 } from '@sapcode/git';
 import {
   assertPathWithinRoot,
+  createDefaultVault,
   detectOsSandboxCapabilities,
   PathSecurityError,
   redactUnknown,
+  VaultUnavailableError,
+  type CredentialVault,
 } from '@sapcode/security';
 import { StorageClient } from '@sapcode/storage';
 import {
@@ -102,6 +112,13 @@ import {
   searchScopedMemory,
 } from './memory-service.js';
 import { Orchestrator, OrchestratorError } from './orchestrator.js';
+import {
+  loadNativeProviders,
+  loadVaultKeyIndex,
+  saveNativeProviders,
+  saveVaultKeyIndex,
+  syncNativeProvidersToRegistry,
+} from './native-providers.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import { discoverProjectSkills } from './skills-manager.js';
@@ -127,6 +144,7 @@ export interface CoreServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly version?: string;
   readonly agentRegistry?: AgentRegistry;
+  readonly vault?: CredentialVault;
   readonly ptyHostBinaryPath?: string;
 }
 
@@ -182,7 +200,10 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const storage = new StorageClient(options.dbPath);
   const recoveredSessions = await storage.recoverInterruptedSessions();
   const outputHub = new CommandOutputHub();
+  const vault = options.vault ?? createDefaultVault();
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
+  const initialNativeProviders = await loadNativeProviders(storage);
+  syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault);
   const ticketManager = new WsTicketManager();
   const pairingTokens = new PairingTokenManager();
   const requestPrincipals = new WeakMap<
@@ -223,6 +244,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (urlPath === '/v1/pty' || urlPath.startsWith('/v1/pty/')) return true;
     if (urlPath === '/v1/system/diagnostics') return true;
     if (urlPath === '/v1/system/telemetry' && method !== 'GET') return true;
+    if (urlPath === '/v1/vault/secrets' || urlPath.startsWith('/v1/vault/secrets/')) return true;
+    if (urlPath === '/v1/providers/native' || urlPath.startsWith('/v1/providers/native/')) return true;
     return false;
   }
 
@@ -425,6 +448,203 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
 
   app.get('/v1/agents', async () => {
     return agentRegistry.listDescriptors();
+  });
+
+  app.get('/v1/providers/native', async () => {
+    return loadNativeProviders(storage);
+  });
+
+  app.post('/v1/providers/native', async (request, reply) => {
+    const parsed = CreateNativeProviderInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const existingList = await loadNativeProviders(storage);
+    const existingAdapter = agentRegistry.get(parsed.data.id);
+    const isBuiltInNonNative =
+      existingAdapter !== undefined &&
+      existingAdapter.protocol !== 'openai-compatible' &&
+      existingAdapter.protocol !== 'anthropic-api';
+    if (isBuiltInNonNative || existingList.some((p) => p.id === parsed.data.id)) {
+      return reply.code(409).send({
+        error: 'PROVIDER_EXISTS',
+        message: `Provider or runtime ID "${parsed.data.id}" already exists`,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const created: NativeProviderConfig = {
+      id: parsed.data.id,
+      displayName: parsed.data.displayName,
+      kind: parsed.data.kind,
+      baseUrl: parsed.data.baseUrl,
+      defaultModel: parsed.data.defaultModel,
+      ...(parsed.data.apiKeyRef !== undefined ? { apiKeyRef: parsed.data.apiKeyRef } : {}),
+      enabled: parsed.data.enabled ?? true,
+      timeoutMs: parsed.data.timeoutMs ?? 60_000,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextList = [...existingList, created];
+    await saveNativeProviders(storage, nextList);
+    syncNativeProvidersToRegistry(nextList, agentRegistry, vault);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'provider.native.create',
+      target: created.id,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return reply.code(201).send(created);
+  });
+
+  app.patch<{ Params: { providerId: string } }>(
+    '/v1/providers/native/:providerId',
+    async (request, reply) => {
+      const idCheck = NativeProviderIdSchema.safeParse(request.params.providerId);
+      if (!idCheck.success) {
+        return reply.code(400).send({ error: 'INVALID_PROVIDER_ID' });
+      }
+      const parsed = UpdateNativeProviderInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+
+      const existingList = await loadNativeProviders(storage);
+      const index = existingList.findIndex((p) => p.id === idCheck.data);
+      if (index === -1) {
+        return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
+      }
+      const current = existingList[index];
+      if (!current) {
+        return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
+      }
+
+      const nextApiKeyRef =
+        parsed.data.apiKeyRef === null
+          ? undefined
+          : parsed.data.apiKeyRef !== undefined
+            ? parsed.data.apiKeyRef
+            : current.apiKeyRef;
+
+      const updated: NativeProviderConfig = {
+        id: current.id,
+        displayName: parsed.data.displayName ?? current.displayName,
+        kind: current.kind,
+        baseUrl: parsed.data.baseUrl ?? current.baseUrl,
+        defaultModel: parsed.data.defaultModel ?? current.defaultModel,
+        ...(nextApiKeyRef !== undefined ? { apiKeyRef: nextApiKeyRef } : {}),
+        enabled: parsed.data.enabled ?? current.enabled,
+        timeoutMs: parsed.data.timeoutMs ?? current.timeoutMs,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextList = [...existingList];
+      nextList[index] = updated;
+      await saveNativeProviders(storage, nextList);
+      syncNativeProvidersToRegistry(nextList, agentRegistry, vault);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'provider.native.update',
+        target: updated.id,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return updated;
+    },
+  );
+
+  app.delete<{ Params: { providerId: string } }>(
+    '/v1/providers/native/:providerId',
+    async (request, reply) => {
+      const idCheck = NativeProviderIdSchema.safeParse(request.params.providerId);
+      if (!idCheck.success) {
+        return reply.code(400).send({ error: 'INVALID_PROVIDER_ID' });
+      }
+      const existingList = await loadNativeProviders(storage);
+      const nextList = existingList.filter((p) => p.id !== idCheck.data);
+      if (nextList.length === existingList.length) {
+        return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
+      }
+      await saveNativeProviders(storage, nextList);
+      syncNativeProvidersToRegistry(nextList, agentRegistry, vault);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'provider.native.delete',
+        target: idCheck.data,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return { ok: true };
+    },
+  );
+
+  app.get('/v1/vault/secrets', async (): Promise<VaultStatus> => {
+    const keys = await loadVaultKeyIndex(storage);
+    return {
+      backendName: vault.backendName,
+      available: vault.backendName !== 'unavailable-fail-closed',
+      keys,
+    };
+  });
+
+  app.put('/v1/vault/secrets', async (request, reply) => {
+    const parsed = SetVaultSecretInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    try {
+      await vault.setSecret(parsed.data.key, parsed.data.secret);
+    } catch (err) {
+      if (err instanceof VaultUnavailableError) {
+        return reply.code(503).send({ error: err.code, message: err.message });
+      }
+      throw err;
+    }
+    const currentKeys = await loadVaultKeyIndex(storage);
+    await saveVaultKeyIndex(storage, [...currentKeys, parsed.data.key]);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'vault.secret.set',
+      target: `vault:${parsed.data.key}`,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return {
+      ok: true,
+      ref: `vault:${parsed.data.key}`,
+      backendName: vault.backendName,
+    };
+  });
+
+  app.delete<{ Params: { key: string } }>('/v1/vault/secrets/:key', async (request, reply) => {
+    const keyCheck = VaultKeySchema.safeParse(request.params.key);
+    if (!keyCheck.success) {
+      return reply.code(400).send({ error: 'INVALID_VAULT_KEY' });
+    }
+    let deleted = false;
+    try {
+      deleted = await vault.deleteSecret(keyCheck.data);
+    } catch (err) {
+      if (err instanceof VaultUnavailableError) {
+        return reply.code(503).send({ error: err.code, message: err.message });
+      }
+      throw err;
+    }
+    const currentKeys = await loadVaultKeyIndex(storage);
+    await saveVaultKeyIndex(
+      storage,
+      currentKeys.filter((k) => k !== keyCheck.data),
+    );
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'vault.secret.delete',
+      target: `vault:${keyCheck.data}`,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return { ok: true, deleted };
   });
 
   app.get('/v1/projects', async () => {

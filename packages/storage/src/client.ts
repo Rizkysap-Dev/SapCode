@@ -540,6 +540,17 @@ export class StorageClient {
     return this.#call((id) => ({ id, op: 'updateTelemetryPreferences', patch }));
   }
 
+  getSystemSetting(key: string): Promise<{ readonly valueJson: string; readonly updatedAt: string } | null> {
+    return this.#call((id) => ({ id, op: 'getSystemSetting', key }));
+  }
+
+  setSystemSetting(
+    key: string,
+    valueJson: string,
+  ): Promise<{ readonly valueJson: string; readonly updatedAt: string }> {
+    return this.#call((id) => ({ id, op: 'setSystemSetting', key, valueJson }));
+  }
+
   getStorageDiagnostics(): Promise<{
     readonly storage: StorageDiagnostics;
     readonly recentAuditEntries: DiagnosticsAuditEntry[];

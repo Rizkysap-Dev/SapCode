@@ -8,6 +8,10 @@ export class AgentRegistry {
     this.#adapters.set(adapter.runtimeId, adapter);
   }
 
+  unregister(runtimeId: string): boolean {
+    return this.#adapters.delete(runtimeId);
+  }
+
   get(runtimeId: string): AgentAdapter | undefined {
     return this.#adapters.get(runtimeId);
   }

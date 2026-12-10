@@ -331,6 +331,13 @@ export type StorageRpcRequest =
       readonly op: 'updateTelemetryPreferences';
       readonly patch: UpdateTelemetryPreferencesInput;
     }
+  | { readonly id: string; readonly op: 'getSystemSetting'; readonly key: string }
+  | {
+      readonly id: string;
+      readonly op: 'setSystemSetting';
+      readonly key: string;
+      readonly valueJson: string;
+    }
   | { readonly id: string; readonly op: 'getStorageDiagnostics' }
   | { readonly id: string; readonly op: 'close' };
 
@@ -1973,6 +1980,30 @@ function handleRequest(req: StorageRpcRequest): unknown {
         crashReports: nextCrash,
         updatedAt: now,
       } satisfies TelemetryPreferences;
+    }
+    case 'getSystemSetting': {
+      const row = db
+        .prepare('SELECT value_json, updated_at FROM system_settings WHERE key = ?')
+        .get(req.key) as { value_json: string; updated_at: string } | undefined;
+      if (!row) {
+        return null;
+      }
+      return {
+        valueJson: String(row.value_json),
+        updatedAt: String(row.updated_at),
+      };
+    }
+    case 'setSystemSetting': {
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO system_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      ).run(req.key, req.valueJson, now);
+      return {
+        valueJson: req.valueJson,
+        updatedAt: now,
+      };
     }
     case 'getStorageDiagnostics': {
       const migrationRows = db
