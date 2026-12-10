@@ -22,6 +22,8 @@ export type SessionRunnerErrorCode =
   | 'SESSION_NOT_INTERRUPTED'
   | 'PROJECT_NOT_FOUND'
   | 'TURN_ALREADY_ACTIVE'
+  | 'TURN_NOT_ACTIVE'
+  | 'STEER_UNSUPPORTED'
   | 'AGENT_NOT_FOUND'
   | 'APPROVAL_NOT_FOUND'
   | 'APPROVAL_DIGEST_MISMATCH';
@@ -132,6 +134,7 @@ export class SessionRunner {
         policyProfile: session.policyProfile,
         isolationTier: session.isolationTier,
         ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.effort !== undefined ? { effort: input.effort } : {}),
         ...(trimmedHistory.length > 0 ? { initialHistory: trimmedHistory } : {}),
       });
       this.#ensuredSessions.add(ensureKey);
@@ -335,6 +338,34 @@ export class SessionRunner {
     });
 
     return { ok: true };
+  }
+
+  async steerTurn(sessionId: string, prompt: string): Promise<{ readonly steered: true }> {
+    const turn = this.#activeTurns.get(sessionId);
+    if (!turn) {
+      throw new SessionRunnerError('TURN_NOT_ACTIVE', `Session ${sessionId} has no active turn to steer`);
+    }
+    const adapter = this.#agentRegistry.get(turn.runtimeId);
+    if (!adapter || !adapter.steerTurn) {
+      throw new SessionRunnerError(
+        'STEER_UNSUPPORTED',
+        `Runtime "${turn.runtimeId}" does not support mid-turn steering`,
+      );
+    }
+    await adapter.steerTurn(sessionId, prompt);
+    await this.#enqueuePersist(sessionId, async () => {
+      await this.#appendAndBroadcast(
+        sessionId,
+        {
+          correlationId: turn.correlationId,
+          runId: turn.runId,
+          type: 'message.completed',
+          payload: { role: 'user', text: prompt, steered: true },
+        },
+        { nextStatus: 'running', outboxKind: 'message.steered' },
+      );
+    });
+    return { steered: true };
   }
 
   async cancelSession(sessionId: string): Promise<{ readonly cancelled: boolean }> {

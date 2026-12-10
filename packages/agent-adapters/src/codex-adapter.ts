@@ -1,7 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import type {
+  AgentAuthInfo,
   AgentHealth,
+  AgentLoginFlowResponse,
+  AgentModelOption,
+  AgentUsageWindow,
   CapabilityMatrix,
   EventEnvelopeV1,
 } from '@sapcode/contracts';
@@ -20,16 +24,171 @@ import {
   redactUnknown,
   verifyApprovalBinding,
 } from '@sapcode/security';
+import { runShortCommand } from './cli-probe.js';
 
 export interface CodexAdapterOptions {
   readonly command?: string;
   readonly codexHome?: string;
 }
 
+const DEFAULT_CODEX_MODELS: readonly AgentModelOption[] = [
+  { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', efforts: ['low', 'medium', 'high', 'xhigh'], isDefault: true },
+  { id: 'gpt-5.2-codex', name: 'GPT-5.2 Codex', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'o3', name: 'o3', efforts: ['low', 'medium', 'high'] },
+  { id: 'o4-mini', name: 'o4-mini', efforts: ['low', 'medium', 'high'] },
+];
+
+export function parseCodexLoginStatus(
+  stdout: string,
+  stderr: string,
+  exitCode: number | null,
+  command = 'codex',
+): AgentAuthInfo {
+  const combined = `${stdout}\n${stderr}`.trim();
+  const loginCommand = [command, 'login'];
+  if (
+    /not logged in|logged out|login required|unauthenticated|missing auth/iu.test(combined) ||
+    (exitCode !== 0 && exitCode !== null)
+  ) {
+    return {
+      status: 'unauthenticated',
+      plan: 'ChatGPT Subscription / API Key',
+      loginCommand,
+      loginHint: 'Run `codex login` to sign in with your ChatGPT account or OpenAI API key.',
+    };
+  }
+  if (/logged in using chatgpt/iu.test(combined)) {
+    return {
+      status: 'authenticated',
+      method: 'chatgpt',
+      plan: 'ChatGPT Subscription',
+      loginCommand,
+    };
+  }
+  if (/logged in using api key/iu.test(combined) || /\blogged in\b/iu.test(combined)) {
+    return {
+      status: 'authenticated',
+      method: 'api_key',
+      plan: 'OpenAI API Key',
+      loginCommand,
+    };
+  }
+  return {
+    status: 'unknown',
+    plan: 'ChatGPT Subscription / API Key',
+    loginCommand,
+  };
+}
+
+function isoFromEpochSeconds(val: unknown): string | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return undefined;
+  return new Date(val * 1000).toISOString();
+}
+
+export function parseCodexRateLimits(raw: unknown): AgentUsageWindow[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const obj = raw as {
+    readonly rateLimitsByLimitId?: Record<string, Record<string, unknown>>;
+    readonly rateLimits?: Record<string, unknown>;
+    readonly primary?: Record<string, unknown>;
+    readonly secondary?: Record<string, unknown>;
+  };
+  const snap = (obj.rateLimitsByLimitId?.codex ?? obj.rateLimits ?? obj) as Record<string, unknown>;
+  const windows: AgentUsageWindow[] = [];
+  for (const [id, label] of [
+    ['primary', 'Codex · Session'],
+    ['secondary', 'Codex · Weekly'],
+  ] as const) {
+    const win = snap[id] as { usedPercent?: unknown; resetsAt?: unknown; windowDurationMins?: unknown } | undefined;
+    if (!win || typeof win.usedPercent !== 'number' || !Number.isFinite(win.usedPercent)) continue;
+    const resetsAt = isoFromEpochSeconds(win.resetsAt);
+    const durMins = typeof win.windowDurationMins === 'number' ? win.windowDurationMins : undefined;
+    const derivedLabel =
+      durMins !== undefined && durMins >= 30 * 24 * 60
+        ? 'Codex · Monthly'
+        : durMins !== undefined && durMins >= 7 * 24 * 60
+          ? 'Codex · Weekly'
+          : label;
+    windows.push({
+      id,
+      label: derivedLabel,
+      usedPercent: Math.max(0, Math.min(100, Math.round(win.usedPercent))),
+      ...(resetsAt !== undefined ? { resetsAt } : {}),
+    });
+  }
+  const indiv = snap.individualLimit as { remainingPercent?: unknown; resetsAt?: unknown } | undefined;
+  if (indiv && typeof indiv.remainingPercent === 'number' && Number.isFinite(indiv.remainingPercent)) {
+    const resetsAt = isoFromEpochSeconds(indiv.resetsAt);
+    windows.push({
+      id: 'individual',
+      label: 'Codex · Monthly Credit',
+      usedPercent: Math.max(0, Math.min(100, Math.round(100 - indiv.remainingPercent))),
+      ...(resetsAt !== undefined ? { resetsAt } : {}),
+    });
+  }
+  return windows;
+}
+
+export function parseCodexModelList(raw: unknown): AgentModelOption[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const items = (raw as { data?: unknown }).data;
+  if (!Array.isArray(items)) return [];
+  const models: AgentModelOption[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      id?: unknown;
+      model?: unknown;
+      slug?: unknown;
+      displayName?: unknown;
+      name?: unknown;
+      isDefault?: unknown;
+      supportedReasoningEfforts?: unknown;
+    };
+    const idRaw =
+      typeof rec.id === 'string'
+        ? rec.id
+        : typeof rec.model === 'string'
+          ? rec.model
+          : typeof rec.slug === 'string'
+            ? rec.slug
+            : '';
+    const id = idRaw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const name =
+      typeof rec.displayName === 'string' && rec.displayName.trim()
+        ? rec.displayName.trim()
+        : typeof rec.name === 'string' && rec.name.trim()
+          ? rec.name.trim()
+          : id;
+    const efforts = Array.isArray(rec.supportedReasoningEfforts)
+      ? rec.supportedReasoningEfforts
+          .map((e) =>
+            typeof e === 'string'
+              ? e
+              : e && typeof e === 'object' && typeof (e as { reasoningEffort?: unknown }).reasoningEffort === 'string'
+                ? (e as { reasoningEffort: string }).reasoningEffort
+                : '',
+          )
+          .filter((e): e is string => e.length > 0)
+      : undefined;
+    models.push({
+      id,
+      name,
+      ...(efforts && efforts.length > 0 ? { efforts } : {}),
+      ...(rec.isDefault === true ? { isDefault: true } : {}),
+    });
+  }
+  return models;
+}
+
 interface CodexSessionState {
   readonly config: AgentSessionConfig;
   child: ChildProcessWithoutNullStreams | null;
   threadId: string | null;
+  turnId: string | null;
   cancelled: boolean;
   seq: number;
   nextRpcId: number;
@@ -50,6 +209,9 @@ export class CodexAppServerAdapter implements AgentAdapter {
   readonly runtimeId = 'codex';
   readonly displayName = 'OpenAI Codex';
   readonly protocol = 'codex-app-server' as const;
+  readonly source = 'builtin' as const;
+  readonly subscriptionSupported = true;
+  readonly loginCommand: readonly string[];
 
   readonly #command: string;
   readonly #codexHome?: string;
@@ -57,6 +219,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
 
   constructor(options: CodexAdapterOptions = {}) {
     this.#command = options.command ?? 'codex';
+    this.loginCommand = [this.#command, 'login'];
     if (options.codexHome !== undefined) {
       this.#codexHome = options.codexHome;
     }
@@ -74,8 +237,174 @@ export class CodexAppServerAdapter implements AgentAdapter {
     };
   }
 
-  healthCheck(): Promise<AgentHealth> {
-    return probeBinary(this.runtimeId, this.#command, ['--version']);
+  async healthCheck(): Promise<AgentHealth> {
+    const base = await probeBinary(this.runtimeId, this.#command, ['--version']);
+    if (base.status !== 'ready') {
+      return {
+        ...base,
+        auth: {
+          status: 'unknown',
+          plan: 'ChatGPT Subscription / API Key',
+          loginCommand: [...this.loginCommand],
+        },
+      };
+    }
+
+    const statusRes = await runShortCommand(this.#command, ['login', 'status'], {
+      timeoutMs: 3_000,
+      ...(this.#codexHome ? { env: { CODEX_HOME: this.#codexHome } } : {}),
+    });
+    if (statusRes.errorCode === 'ETIMEDOUT') {
+      return {
+        ...base,
+        auth: {
+          status: 'unknown',
+          plan: 'ChatGPT Subscription / API Key',
+          loginCommand: [...this.loginCommand],
+        },
+      };
+    }
+    const auth = parseCodexLoginStatus(
+      statusRes.stdout,
+      statusRes.stderr,
+      statusRes.exitCode,
+      this.#command,
+    );
+    if (auth.status === 'unauthenticated') {
+      return {
+        ...base,
+        status: 'auth_required',
+        ...(auth.loginHint ? { diagnostic: auth.loginHint } : {}),
+        auth,
+      };
+    }
+    return {
+      ...base,
+      auth,
+    };
+  }
+
+  async #runOneShotRpc(
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs = 5_000,
+  ): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.#command, ['app-server', '--listen', 'stdio://'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          ...(this.#codexHome ? { CODEX_HOME: this.#codexHome } : {}),
+        },
+      });
+      let buf = '';
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (child.exitCode === null && !child.killed) {
+          child.kill('SIGTERM');
+          const hard = setTimeout(() => {
+            if (child.exitCode === null && !child.killed) child.kill('SIGKILL');
+          }, 400);
+          hard.unref();
+        }
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`Codex RPC ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('{')) continue;
+          try {
+            const msg = JSON.parse(trimmed) as { id?: unknown; result?: unknown; error?: unknown };
+            if (msg.id === 1) {
+              child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n');
+              child.stdin.write(
+                JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }) + '\n',
+              );
+            } else if (msg.id === 2) {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              if (msg.error !== undefined) {
+                reject(new Error(JSON.stringify(msg.error)));
+              } else {
+                resolve(msg.result);
+              }
+              return;
+            }
+          } catch {
+            // Wait for valid JSON line
+          }
+        }
+      });
+
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+
+      child.stdin.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { clientInfo: { name: 'sapcode', version: '0.1.0' } },
+        }) + '\n',
+      );
+    });
+  }
+
+  async listModelOptions(): Promise<AgentModelOption[]> {
+    try {
+      const result = await this.#runOneShotRpc('model/list', {}, 5_000);
+      const parsed = parseCodexModelList(result);
+      if (parsed.length > 0) return parsed;
+    } catch {
+      // Fallback to curated models if CLI is missing or offline
+    }
+    return [...DEFAULT_CODEX_MODELS];
+  }
+
+  async readUsageLimits(): Promise<AgentUsageWindow[]> {
+    try {
+      const result = await this.#runOneShotRpc('account/rateLimits/read', {}, 5_000);
+      return parseCodexRateLimits(result);
+    } catch {
+      return [];
+    }
+  }
+
+  async startLogin(): Promise<AgentLoginFlowResponse> {
+    return {
+      runtimeId: this.runtimeId,
+      mode: 'terminal',
+      command: [...this.loginCommand],
+      instructions:
+        'Run `codex login` in the terminal to sign in with your ChatGPT Plus/Pro/Team subscription or OpenAI API key.',
+    };
+  }
+
+  async steerTurn(sessionId: string, prompt: string): Promise<void> {
+    const state = this.#sessions.get(sessionId);
+    if (!state?.child || !state.threadId || !state.turnId) {
+      throw new Error(`No active Codex turn to steer for session: ${sessionId}`);
+    }
+    await this.#sendRpcRequest(state, 'turn/steer', {
+      threadId: state.threadId,
+      turnId: state.turnId,
+      input: [{ type: 'text', text: prompt }],
+    });
   }
 
   async probeInitialize(cwd: string, timeoutMs = 5_000): Promise<{
@@ -155,6 +484,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
       config,
       child,
       threadId: null,
+      turnId: null,
       cancelled: false,
       seq: 0,
       nextRpcId: 1,
@@ -253,12 +583,22 @@ export class CodexAppServerAdapter implements AgentAdapter {
     });
 
     try {
-      await this.#sendRpcRequest(state, 'turn/start', {
+      const turnRes = (await this.#sendRpcRequest(state, 'turn/start', {
         threadId: state.threadId,
         cwd: state.config.cwd,
         input: [{ type: 'text', text: prompt }],
         ...(state.config.model ? { model: state.config.model } : {}),
-      });
+        ...(state.config.effort ? { reasoningEffort: state.config.effort } : {}),
+      })) as { turn?: { id?: unknown }; turnId?: unknown } | undefined;
+      const startedTurnId =
+        typeof turnRes?.turn?.id === 'string'
+          ? turnRes.turn.id
+          : typeof turnRes?.turnId === 'string'
+            ? turnRes.turnId
+            : null;
+      if (startedTurnId) {
+        state.turnId = startedTurnId;
+      }
     } catch (err) {
       state.activeTurnDone = null;
       throw err;
@@ -382,6 +722,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
     }
 
     if (method === 'turn/completed') {
+      state.turnId = null;
       const turnObj = params.turn as { status?: unknown; error?: unknown } | undefined;
       if (turnObj?.status === 'failed' && state.activeListener) {
         this.#emit(sessionId, state, 'error', redactUnknown(params) as Record<string, unknown>);

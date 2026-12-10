@@ -1108,6 +1108,11 @@ textarea:focus {
   background: var(--danger);
 }
 
+.health-auth_required {
+  background: var(--ink-secondary);
+  border: 1px solid var(--line-strong);
+}
+
 /* ============================================================================
    ZEN LAUNCHPAD (Screen 11) & EDITORIAL CHAT ENGINE
    ============================================================================ */
@@ -4077,4 +4082,71 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+
+/* Subscription Auth Pills, Live Quota Hairlines & Auth Banner (Obsidian/Alabaster) */
+.auth-pill-ok {
+  color: var(--ok);
+  border-color: rgba(74, 222, 128, 0.28);
+  background: var(--ok-soft);
+}
+
+.auth-pill-needed {
+  color: var(--ink-primary);
+  border-color: var(--line-strong);
+  background: var(--bg-elevated);
+}
+
+.quota-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.quota-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quota-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.quota-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-well);
+  border: 1px solid var(--line-hairline);
+  overflow: hidden;
+}
+
+.quota-fill {
+  height: 100%;
+  background: var(--ink-primary);
+  border-radius: 1px;
+  transition: width 160ms ease;
+}
+
+.quota-fill.critical {
+  background: var(--danger);
+}
+
+.composer-auth-banner {
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }

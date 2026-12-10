@@ -4,9 +4,16 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EventEnvelopeV1 } from '@sapcode/contracts';
 import {
+  AntigravityAcpAdapter,
   ClaudeCodeCliAdapter,
   CodexAppServerAdapter,
+  parseAgyModelsOutput,
+  parseAgyUsageJson,
+  parseClaudeAuthStatus,
   parseClaudeStreamLine,
+  parseCodexLoginStatus,
+  parseCodexModelList,
+  parseCodexRateLimits,
   StrictAcpAdapter,
 } from '../index.js';
 
@@ -161,7 +168,9 @@ describe('@sapcode/agent-adapters', () => {
 
     const realClaude = new ClaudeCodeCliAdapter();
     const claudeHealth = await realClaude.healthCheck();
-    expect(['ready', 'missing_binary', 'binary_crashed', 'error']).toContain(claudeHealth.status);
+    expect(['ready', 'auth_required', 'missing_binary', 'binary_crashed', 'error']).toContain(
+      claudeHealth.status,
+    );
   });
 
   it('drives CodexAppServerAdapter initialize -> initialized -> thread/start -> turn/start -> turn/completed lifecycle', async () => {
@@ -226,5 +235,228 @@ process.stdin.on('data', (chunk) => {
     expect(events[1]?.payload.text).toBe('Hello Codex [REDACTED]');
 
     await codex.dispose('ses_codex_fake');
+  });
+
+  it('parses Antigravity models & usage JSON cleanly', () => {
+    const models = parseAgyModelsOutput(
+      `Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n`,
+    );
+    expect(models).toEqual([
+      { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', isDefault: true },
+      { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+    ]);
+
+    const usage = parseAgyUsageJson(
+      JSON.stringify({
+        status: 'SUCCESS',
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Gemini Models',
+                buckets: [
+                  {
+                    id: 'gemini-5h',
+                    window: '5h',
+                    remaining_fraction: 0.44,
+                    reset_time: '2026-12-10T18:21:14Z',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    expect(usage.ok).toBe(true);
+    expect(usage.windows).toEqual([
+      {
+        id: 'gemini-5h',
+        label: 'Gemini Models · 5-hour',
+        usedPercent: 56,
+        resetsAt: '2026-12-10T18:21:14.000Z',
+      },
+    ]);
+  });
+
+  it('parses Codex & Claude subscription auth status, models, and rate limits cleanly', () => {
+    expect(parseCodexLoginStatus('Logged in using ChatGPT\n', '', 0)).toMatchObject({
+      status: 'authenticated',
+      method: 'chatgpt',
+      plan: 'ChatGPT Subscription',
+    });
+    expect(parseCodexLoginStatus('Not logged in', '', 1)).toMatchObject({
+      status: 'unauthenticated',
+      loginCommand: ['codex', 'login'],
+    });
+    expect(
+      parseCodexRateLimits({
+        rateLimitsByLimitId: {
+          codex: {
+            primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1796900000 },
+            secondary: { usedPercent: 10, windowDurationMins: 10080 },
+          },
+        },
+      }),
+    ).toEqual([
+      {
+        id: 'primary',
+        label: 'Codex · Session',
+        usedPercent: 25,
+        resetsAt: new Date(1796900000 * 1000).toISOString(),
+      },
+      {
+        id: 'secondary',
+        label: 'Codex · Weekly',
+        usedPercent: 10,
+      },
+    ]);
+    expect(
+      parseCodexModelList({
+        data: [
+          {
+            id: 'gpt-5.3-codex',
+            displayName: 'GPT-5.3 Codex',
+            isDefault: true,
+            supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'xhigh' }],
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: 'gpt-5.3-codex',
+        name: 'GPT-5.3 Codex',
+        isDefault: true,
+        efforts: ['low', 'xhigh'],
+      },
+    ]);
+
+    expect(
+      parseClaudeAuthStatus(
+        JSON.stringify({ loggedIn: true, authMethod: 'claudeai', email: 'dev@example.com' }),
+        0,
+        false,
+      ),
+    ).toMatchObject({
+      status: 'authenticated',
+      method: 'claudeai',
+      plan: 'Claude Pro / Max Subscription',
+      accountLabel: 'dev@example.com',
+    });
+    expect(parseClaudeAuthStatus(JSON.stringify({ loggedIn: false }), 0, false)).toMatchObject({
+      status: 'unauthenticated',
+      loginCommand: ['claude', 'auth', 'login'],
+    });
+  });
+
+  it('drives AntigravityAcpAdapter and Claude bidirectional stream-json approvals cleanly', async () => {
+    const dir = makeTempDir('sapcode-agy-claude-fake-');
+    const fakeAgy = path.join(dir, 'fake-agy.mjs');
+    fs.writeFileSync(
+      fakeAgy,
+      `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  process.stdout.write('agy 1.8.0\\n');
+  process.exit(0);
+}
+if (args[0] === 'usage') {
+  process.stdout.write(JSON.stringify({
+    status: 'SUCCESS',
+    command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5h', window: '5h', remaining_fraction: 0.8 }] }] } }
+  }) + '\\n');
+  process.exit(0);
+}
+if (args[0] === 'models') {
+  process.stdout.write('gemini-4-neon-high\\tGemini 4 Neon (High)\\n');
+  process.exit(0);
+}
+`,
+      'utf8',
+    );
+    fs.chmodSync(fakeAgy, 0o755);
+
+    const agy = new AntigravityAcpAdapter({ command: fakeAgy, probeUsageInHealth: true });
+    const agyHealth = await agy.healthCheck();
+    expect(agyHealth.status).toBe('ready');
+    expect(agyHealth.auth?.status).toBe('authenticated');
+    expect(agyHealth.usageWindows?.[0]?.usedPercent).toBe(20);
+    expect(await agy.listModelOptions()).toEqual([
+      { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', isDefault: true },
+    ]);
+
+    const fakeClaude = path.join(dir, 'fake-claude.mjs');
+    fs.writeFileSync(
+      fakeClaude,
+      `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  process.stdout.write('2.1.310 (Claude Code)\\n');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  process.stdout.write(JSON.stringify({ loggedIn: false, authMethod: 'none' }) + '\\n');
+  process.exit(0);
+}
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  const lines = buf.split('\\n');
+  buf = lines.pop() || '';
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.type === 'user') {
+      process.stdout.write(JSON.stringify({
+        type: 'control_request',
+        request_id: 'req_1',
+        request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } }
+      }) + '\\n');
+    } else if (msg.type === 'control_response') {
+      const behavior = msg.response?.response?.behavior;
+      process.stdout.write(JSON.stringify({
+        type: 'result',
+        is_error: false,
+        session_id: 'cl_ses_9',
+        result: 'Approved:' + behavior
+      }) + '\\n');
+    }
+  }
+});
+`,
+      'utf8',
+    );
+    fs.chmodSync(fakeClaude, 0o755);
+
+    const claude = new ClaudeCodeCliAdapter({ command: fakeClaude });
+    const clHealth = await claude.healthCheck();
+    expect(clHealth.status).toBe('auth_required');
+    expect(clHealth.auth?.loginCommand).toEqual([fakeClaude, 'auth', 'login']);
+
+    await claude.createSession({
+      sessionId: 'ses_claude_ctrl',
+      cwd: dir,
+      policyProfile: 'balanced',
+    });
+    const clEvents: EventEnvelopeV1[] = [];
+    await claude.sendMessage('ses_claude_ctrl', 'List files', (ev) => {
+      clEvents.push(ev);
+      if (ev.type === 'approval.requested') {
+        void claude.respondToApproval('ses_claude_ctrl', {
+          approvalId: String(ev.payload.approvalId),
+          actionDigest: String(ev.payload.actionDigest),
+          decision: 'allow',
+          decidedBy: 'user',
+        });
+      }
+    });
+    expect(clEvents.map((e) => e.type)).toEqual([
+      'approval.requested',
+      'approval.resolved',
+      'message.completed',
+    ]);
+    expect(clEvents[2]?.payload.text).toBe('Approved:allow');
+    await claude.dispose('ses_claude_ctrl');
   });
 });

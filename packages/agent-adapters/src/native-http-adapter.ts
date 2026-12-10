@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   ActionCategory,
   AgentHealth,
+  AgentModelOption,
   CapabilityMatrix,
   EventEnvelopeV1,
   NativeProviderConfig,
@@ -342,6 +343,8 @@ export class NativeHttpModelAdapter implements AgentAdapter {
   readonly runtimeId: string;
   readonly displayName: string;
   readonly protocol: NativeProviderConfig['kind'];
+  readonly source = 'native-http' as const;
+  readonly subscriptionSupported = false;
 
   readonly #config: NativeProviderConfig;
   readonly #vault: CredentialVault;
@@ -473,6 +476,28 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async listModelOptions(): Promise<AgentModelOption[]> {
+    try {
+      const models = await this.listModels();
+      if (models.length > 0) {
+        return models.map((id) => ({
+          id,
+          name: id,
+          ...(id === this.#config.defaultModel ? { isDefault: true } : {}),
+        }));
+      }
+    } catch {
+      // Fallback to configured defaultModel when endpoint doesn't expose /models
+    }
+    return [
+      {
+        id: this.#config.defaultModel,
+        name: this.#config.defaultModel,
+        isDefault: true,
+      },
+    ];
   }
 
   async healthCheck(): Promise<AgentHealth> {

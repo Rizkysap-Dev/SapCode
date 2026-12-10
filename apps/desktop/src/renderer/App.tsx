@@ -352,6 +352,46 @@ export function App(): React.ReactElement {
     setPtyDockOpen(true);
   }, []);
 
+  const handleStartProviderLogin = useCallback(
+    async (runtimeId: string): Promise<void> => {
+      if (!api) return;
+      setErrorMsg(null);
+      try {
+        const flow = await api.startAgentLogin(runtimeId);
+        if (flow.command && flow.command.length > 0) {
+          const targetProjectId = selectedProjectId || projects[0]?.id;
+          const cmdText = flow.command
+            .map((part) => (/[\s"'$`\\]/u.test(part) ? `'${part.replaceAll("'", "'\\''")}'` : part))
+            .join(' ');
+          try {
+            const spawned = await api.spawnPty({
+              ...(targetProjectId ? { projectId: targetProjectId } : {}),
+            });
+            setPtyTabs((prev) => [
+              ...prev,
+              { id: spawned.ptyId, title: `Sign In: ${runtimeId}` },
+            ]);
+            setActivePtyId(spawned.ptyId);
+            setPtyDockOpen(true);
+            setTimeout(() => {
+              void api.writePty(spawned.ptyId, `${cmdText}\n`).catch(() => undefined);
+            }, 350);
+          } catch {
+            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+              await navigator.clipboard.writeText(cmdText).catch(() => undefined);
+            }
+            setErrorMsg(`${flow.instructions} (Command: ${cmdText})`);
+          }
+          return;
+        }
+        setErrorMsg(flow.instructions);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [api, projects, selectedProjectId],
+  );
+
   const handlePtyClosed = useCallback((ptyId?: string): void => {
     setPtyTabs((prev) => {
       const target = ptyId ?? activePtyId;
@@ -876,6 +916,12 @@ export function App(): React.ReactElement {
                           if (!api || !activeProject) return [];
                           return api.listFileIndex(activeProject.id);
                         }}
+                        onListAgentModels={async (runtimeId) => {
+                          if (!api) return [];
+                          const res = await api.listAgentModels(runtimeId);
+                          return res.models;
+                        }}
+                        onStartProviderLogin={handleStartProviderLogin}
                       />
                     </div>
 
@@ -912,6 +958,7 @@ export function App(): React.ReactElement {
                           onOpenFileInEditor={openFileInEditor}
                           onGitStatusUpdated={setGitStatus}
                           onAgentsChanged={refreshAgents}
+                          onStartProviderLogin={handleStartProviderLogin}
                         />
                       </>
                     ) : null}
@@ -931,6 +978,7 @@ export function App(): React.ReactElement {
                     onEmergencyStop={handleEmergencyStop}
                     onOpenFileInEditor={openFileInEditor}
                     onAgentsChanged={refreshAgents}
+                    onStartProviderLogin={handleStartProviderLogin}
                     forcedTab={
                       section === 'memory'
                         ? 'memory'

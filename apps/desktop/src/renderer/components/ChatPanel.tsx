@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentDescriptor,
+  AgentModelOption,
+  AgentReasoningEffort,
   EventEnvelopeV1,
   ImageAttachment,
   ImageMimeType,
@@ -53,6 +55,8 @@ interface ChatPanelProps {
   readonly onHandoffSession: (targetRuntimeId: string) => Promise<void>;
   readonly onForkSession?: () => Promise<void>;
   readonly onListProjectFiles?: () => Promise<string[]>;
+  readonly onListAgentModels?: (runtimeId: string) => Promise<AgentModelOption[]>;
+  readonly onStartProviderLogin?: (runtimeId: string) => Promise<void>;
 }
 
 interface PendingApprovalView {
@@ -323,18 +327,19 @@ function ToolCallAccordion({
   );
 }
 
-const MODEL_PRESETS = [
-  { label: 'Default Model', value: '' },
-  { label: 'gpt-5.3-codex', value: 'gpt-5.3-codex' },
-  { label: 'o3', value: 'o3' },
-  { label: 'claude-sonnet-4-5', value: 'claude-sonnet-4-5' },
-  { label: 'claude-opus-4-1', value: 'claude-opus-4-1' },
+const FALLBACK_MODEL_OPTIONS: ReadonlyArray<AgentModelOption> = [
+  { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex' },
+  { id: 'o3', name: 'o3' },
+  { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6' },
+  { id: 'claude-opus-4-6', name: 'claude-opus-4-6' },
 ];
 
 export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   const [prompt, setPrompt] = useState('');
   const [sending, setSending] = useState(false);
   const [selectedModel, setSelectedModel] = useState('');
+  const [selectedEffort, setSelectedEffort] = useState<'' | AgentReasoningEffort>('');
+  const [modelsByRuntime, setModelsByRuntime] = useState<Record<string, AgentModelOption[]>>({});
   const [includeContext, setIncludeContext] = useState(true);
   const [handoffRuntime, setHandoffRuntime] = useState('claude');
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -445,19 +450,6 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     }
   }
 
-  const modelOptions = useMemo(() => {
-    const activeAgent = props.agents.find((a) => a.runtimeId === props.session?.runtimeId);
-    const detected = activeAgent?.health.version?.trim();
-    if (!detected || MODEL_PRESETS.some((p) => p.value === detected)) {
-      return MODEL_PRESETS;
-    }
-    return [
-      MODEL_PRESETS[0]!,
-      { label: `Default (${detected})`, value: detected },
-      ...MODEL_PRESETS.slice(1),
-    ];
-  }, [props.agents, props.session?.runtimeId]);
-
   async function handleCopyMessage(id: string, text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -470,6 +462,44 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     }
   }
 
+  useEffect(() => {
+    const runtimeId = props.session?.runtimeId;
+    if (!runtimeId || runtimeId === 'unassigned' || !props.onListAgentModels) return;
+    if (modelsByRuntime[runtimeId] !== undefined) return;
+    let active = true;
+    void props
+      .onListAgentModels(runtimeId)
+      .then((list) => {
+        if (!active) return;
+        setModelsByRuntime((prev) => ({ ...prev, [runtimeId]: list }));
+      })
+      .catch(() => {
+        if (!active) return;
+        setModelsByRuntime((prev) => ({ ...prev, [runtimeId]: [] }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [props.session?.runtimeId, props.onListAgentModels, modelsByRuntime]);
+
+  const activeAgent = useMemo(
+    () => props.agents.find((a) => a.runtimeId === props.session?.runtimeId),
+    [props.agents, props.session?.runtimeId],
+  );
+
+  const modelOptions = useMemo(() => {
+    const runtimeId = props.session?.runtimeId ?? '';
+    const fetched = modelsByRuntime[runtimeId];
+    const source = fetched && fetched.length > 0 ? fetched : FALLBACK_MODEL_OPTIONS;
+    return [
+      { label: 'Default Model', value: '' },
+      ...source.map((m) => ({
+        label: m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
+        value: m.id,
+      })),
+    ];
+  }, [props.session?.runtimeId, modelsByRuntime]);
+
   async function handleRetryPrompt(text: string): Promise<void> {
     if (!props.session || sending || isRunning) return;
     setSending(true);
@@ -478,6 +508,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
         prompt: text,
         includeProjectContext: includeContext,
         ...(selectedModel ? { model: selectedModel } : {}),
+        ...(selectedEffort ? { effort: selectedEffort } : {}),
       });
     } finally {
       setSending(false);
@@ -577,6 +608,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
         prompt: trimmed,
         includeProjectContext: includeContext,
         ...(selectedModel ? { model: selectedModel } : {}),
+        ...(selectedEffort ? { effort: selectedEffort } : {}),
         ...(mergedMentions.length > 0 ? { mentionedFiles: mergedMentions } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
       });
@@ -852,6 +884,22 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
 
       {props.session ? (
         <form className="zen-composer-dock" onSubmit={(e) => void handleSubmit(e)}>
+          {activeAgent?.health.status === 'auth_required' ? (
+            <div className="composer-auth-banner" role="status">
+              <span className="item-sub">
+                <strong>{activeAgent.displayName}</strong> requires sign-in to use your subscription.
+              </span>
+              {props.onStartProviderLogin ? (
+                <button
+                  type="button"
+                  className="btn-cta btn-xs"
+                  onClick={() => void props.onStartProviderLogin?.(activeAgent.runtimeId)}
+                >
+                  Sign In
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="zen-composer">
             {mentionState && mentionMatches.length > 0 ? (
               <div className="mention-popover" role="listbox" aria-label="Mention project files">
@@ -1019,6 +1067,21 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                       {m.label}
                     </option>
                   ))}
+                </select>
+                <select
+                  aria-label="Reasoning effort"
+                  className="zen-select-ghost"
+                  value={selectedEffort}
+                  onChange={(e) =>
+                    setSelectedEffort(e.target.value as '' | AgentReasoningEffort)
+                  }
+                >
+                  <option value="">Effort: Auto</option>
+                  <option value="low">Effort: Low</option>
+                  <option value="medium">Effort: Medium</option>
+                  <option value="high">Effort: High</option>
+                  <option value="xhigh">Effort: XHigh</option>
+                  <option value="max">Effort: Max</option>
                 </select>
                 {isRunning ? (
                   <button

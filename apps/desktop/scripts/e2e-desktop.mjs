@@ -320,7 +320,7 @@ try {
   await cdp.evalJs(`window.__e2e.clickByText('button[type="submit"]', 'Add Native Provider');`);
 
   await cdp.waitFor(
-    `document.body.innerText.includes('E2E Native Coder') && document.body.innerText.includes('Runtimes & Models (5)') && document.body.innerText.includes('runtime: e2e-native')`,
+    `document.body.innerText.includes('E2E Native Coder') && document.body.innerText.includes('Runtimes & Models (9)') && document.body.innerText.includes('runtime: e2e-native')`,
     'Native provider registered and ready in runtime matrix',
   );
   await cdp.snap('e2e-01-native-provider.png');

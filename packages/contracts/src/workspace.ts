@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentReasoningEffortSchema } from './agents.js';
 
 export const FileEntryKindSchema = z.enum(['file', 'directory']);
 export type FileEntryKind = z.infer<typeof FileEntryKindSchema>;
@@ -40,6 +41,7 @@ export const SendTurnInputSchema = z.object({
   prompt: z.string().min(1).max(200_000),
   runtimeId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
+  effort: AgentReasoningEffortSchema.optional(),
   includeProjectContext: z.boolean().default(true),
   maxContextChars: z.number().int().min(200).max(32_000).default(8_000),
   skillIds: z.array(z.string().min(1)).optional(),

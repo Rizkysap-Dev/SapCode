@@ -78,6 +78,86 @@ export const VaultStatusSchema = z.object({
 });
 export type VaultStatus = z.infer<typeof VaultStatusSchema>;
 
+export const AgentAuthStatusSchema = z.enum([
+  'authenticated',
+  'unauthenticated',
+  'unknown',
+  'not_required',
+]);
+export type AgentAuthStatus = z.infer<typeof AgentAuthStatusSchema>;
+
+export const AgentAuthInfoSchema = z.object({
+  status: AgentAuthStatusSchema,
+  method: z.string().min(1).optional(),
+  plan: z.string().min(1).optional(),
+  accountLabel: z.string().min(1).optional(),
+  loginCommand: z.array(z.string().min(1)).optional(),
+  loginHint: z.string().min(1).optional(),
+});
+export type AgentAuthInfo = z.infer<typeof AgentAuthInfoSchema>;
+
+export const AgentUsageWindowSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  usedPercent: z.number().min(0).max(100),
+  resetsAt: z.string().min(1).optional(),
+});
+export type AgentUsageWindow = z.infer<typeof AgentUsageWindowSchema>;
+
+export const AgentModelOptionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  efforts: z.array(z.string().min(1)).optional(),
+  isDefault: z.boolean().optional(),
+});
+export type AgentModelOption = z.infer<typeof AgentModelOptionSchema>;
+
+export const AgentLoginFlowResponseSchema = z.object({
+  runtimeId: z.string().min(1),
+  mode: z.enum(['url', 'terminal']),
+  url: z.string().url().optional(),
+  command: z.array(z.string().min(1)).optional(),
+  instructions: z.string().min(1),
+});
+export type AgentLoginFlowResponse = z.infer<typeof AgentLoginFlowResponseSchema>;
+
+export const AgentReasoningEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+export type AgentReasoningEffort = z.infer<typeof AgentReasoningEffortSchema>;
+
+export const CustomAcpProviderConfigSchema = z.object({
+  id: NativeProviderIdSchema,
+  displayName: z.string().min(1).max(80),
+  command: z.string().min(1).max(260),
+  args: z.array(z.string().max(260)).max(32).default(['acp']),
+  healthArgs: z.array(z.string().max(260)).max(16).default(['--version']),
+  loginCommand: z.array(z.string().min(1).max(260)).max(16).optional(),
+  enabled: z.boolean().default(true),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type CustomAcpProviderConfig = z.infer<typeof CustomAcpProviderConfigSchema>;
+
+export const CreateCustomAcpProviderInputSchema = z.object({
+  id: NativeProviderIdSchema,
+  displayName: z.string().min(1).max(80),
+  command: z.string().min(1).max(260),
+  args: z.array(z.string().max(260)).max(32).optional(),
+  healthArgs: z.array(z.string().max(260)).max(16).optional(),
+  loginCommand: z.array(z.string().min(1).max(260)).max(16).optional(),
+  enabled: z.boolean().optional(),
+});
+export type CreateCustomAcpProviderInput = z.infer<typeof CreateCustomAcpProviderInputSchema>;
+
+export const UpdateCustomAcpProviderInputSchema = z.object({
+  displayName: z.string().min(1).max(80).optional(),
+  command: z.string().min(1).max(260).optional(),
+  args: z.array(z.string().max(260)).max(32).optional(),
+  healthArgs: z.array(z.string().max(260)).max(16).optional(),
+  loginCommand: z.array(z.string().min(1).max(260)).max(16).nullable().optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateCustomAcpProviderInput = z.infer<typeof UpdateCustomAcpProviderInputSchema>;
+
 export const AgentHealthStatusSchema = z.enum([
   'ready',
   'missing_binary',
@@ -93,6 +173,8 @@ export const AgentHealthSchema = z.object({
   version: z.string().optional(),
   binaryPath: z.string().optional(),
   diagnostic: z.string().optional(),
+  auth: AgentAuthInfoSchema.optional(),
+  usageWindows: z.array(AgentUsageWindowSchema).optional(),
 });
 export type AgentHealth = z.infer<typeof AgentHealthSchema>;
 
@@ -102,5 +184,8 @@ export const AgentDescriptorSchema = z.object({
   protocol: AgentProtocolSchema,
   capabilities: CapabilityMatrixSchema,
   health: AgentHealthSchema,
+  source: z.enum(['builtin', 'custom-acp', 'native-http']).optional(),
+  subscriptionSupported: z.boolean().optional(),
+  loginCommand: z.array(z.string().min(1)).optional(),
 });
 export type AgentDescriptor = z.infer<typeof AgentDescriptorSchema>;

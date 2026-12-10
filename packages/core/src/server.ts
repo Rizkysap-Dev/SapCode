@@ -8,6 +8,7 @@ import {
   ApprovalDecisionInputSchema,
   ContextEntryKindSchema,
   CreateContextEntryInputSchema,
+  CreateCustomAcpProviderInputSchema,
   CreateCustomAgentInputSchema,
   CreateHandoffInputSchema,
   CreateMcpServerInputSchema,
@@ -20,6 +21,7 @@ import {
   CreateSessionInputSchema,
   CreateWorkflowDefinitionInputSchema,
   CreateWorktreeInputSchema,
+  type CustomAcpProviderConfig,
   CustomAgentExportBundleSchema,
   DiagnosticsBundleSchema,
   type EventEnvelopeV1,
@@ -48,6 +50,7 @@ import {
   SetVaultSecretInputSchema,
   TriggerWorkflowRunInputSchema,
   UpdateContextEntryInputSchema,
+  UpdateCustomAcpProviderInputSchema,
   UpdateCustomAgentInputSchema,
   UpdateMcpServerInputSchema,
   UpdateMemoryEntryInputSchema,
@@ -62,6 +65,7 @@ import {
 } from '@sapcode/contracts';
 import { AgentRegistry } from '@sapcode/agent-core';
 import {
+  AntigravityAcpAdapter,
   ClaudeCodeCliAdapter,
   CodexAppServerAdapter,
   NativeHttpModelAdapter,
@@ -128,6 +132,11 @@ import {
   saveVaultKeyIndex,
   syncNativeProvidersToRegistry,
 } from './native-providers.js';
+import {
+  loadCustomAcpProviders,
+  saveCustomAcpProviders,
+  syncCustomAcpProvidersToRegistry,
+} from './custom-acp-providers.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import { discoverProjectSkills } from './skills-manager.js';
@@ -180,14 +189,29 @@ export interface CoreServerHandle {
 
 function createDefaultAgentRegistry(): AgentRegistry {
   const registry = new AgentRegistry();
+  registry.register(new AntigravityAcpAdapter());
   registry.register(new CodexAppServerAdapter());
   registry.register(new ClaudeCodeCliAdapter());
+  registry.register(
+    new StrictAcpAdapter({
+      runtimeId: 'cursor',
+      displayName: 'Cursor Agent (ACP)',
+      command: 'cursor-agent',
+      args: ['--disable-auto-update', 'acp'],
+      loginCommand: ['cursor-agent', 'login'],
+      subscriptionSupported: true,
+      source: 'builtin',
+    }),
+  );
   registry.register(
     new StrictAcpAdapter({
       runtimeId: 'gemini',
       displayName: 'Google Gemini CLI (ACP)',
       command: 'gemini',
       args: ['--acp'],
+      loginCommand: ['gemini'],
+      subscriptionSupported: true,
+      source: 'builtin',
     }),
   );
   registry.register(
@@ -196,6 +220,31 @@ function createDefaultAgentRegistry(): AgentRegistry {
       displayName: 'OpenCode (ACP)',
       command: 'opencode',
       args: ['acp'],
+      loginCommand: ['opencode', 'auth', 'login'],
+      subscriptionSupported: true,
+      source: 'builtin',
+    }),
+  );
+  registry.register(
+    new StrictAcpAdapter({
+      runtimeId: 'kiro',
+      displayName: 'Kiro CLI (ACP)',
+      command: 'kiro-cli',
+      args: ['acp'],
+      loginCommand: ['kiro-cli', 'login'],
+      subscriptionSupported: true,
+      source: 'builtin',
+    }),
+  );
+  registry.register(
+    new StrictAcpAdapter({
+      runtimeId: 'copilot',
+      displayName: 'GitHub Copilot CLI (ACP)',
+      command: 'copilot',
+      args: ['--acp'],
+      loginCommand: ['copilot', 'login'],
+      subscriptionSupported: true,
+      source: 'builtin',
     }),
   );
   return registry;
@@ -217,6 +266,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const nativeSyncOptions = createNativeProviderSyncOptions(storage, vault);
   const initialNativeProviders = await loadNativeProviders(storage);
   syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault, nativeSyncOptions);
+  const initialCustomAcpProviders = await loadCustomAcpProviders(storage);
+  syncCustomAcpProvidersToRegistry(initialCustomAcpProviders, agentRegistry);
   const ticketManager = new WsTicketManager();
   const pairingTokens = new PairingTokenManager();
   const requestPrincipals = new WeakMap<
@@ -259,6 +310,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (urlPath === '/v1/system/telemetry' && method !== 'GET') return true;
     if (urlPath === '/v1/vault/secrets' || urlPath.startsWith('/v1/vault/secrets/')) return true;
     if (urlPath === '/v1/providers/native' || urlPath.startsWith('/v1/providers/native/')) return true;
+    if (urlPath === '/v1/providers/acp' || urlPath.startsWith('/v1/providers/acp/')) return true;
+    if (/^\/v1\/agents\/[^/]+\/login$/u.test(urlPath)) return true;
     return false;
   }
 
@@ -459,9 +512,180 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
-  app.get('/v1/agents', async () => {
-    return agentRegistry.listDescriptors();
+  app.get<{ Querystring: { refresh?: string } }>('/v1/agents', async (request) => {
+    const forceRefresh = request.query.refresh === '1' || request.query.refresh === 'true';
+    return agentRegistry.listDescriptors(forceRefresh);
   });
+
+  app.get<{ Params: { runtimeId: string } }>(
+    '/v1/agents/:runtimeId/models',
+    async (request, reply) => {
+      const adapter = agentRegistry.get(request.params.runtimeId);
+      if (!adapter) {
+        return reply.code(404).send({ error: 'AGENT_NOT_FOUND' });
+      }
+      const models = adapter.listModelOptions ? await adapter.listModelOptions() : [];
+      return { runtimeId: adapter.runtimeId, models };
+    },
+  );
+
+  app.get<{ Params: { runtimeId: string } }>(
+    '/v1/agents/:runtimeId/usage',
+    async (request, reply) => {
+      const adapter = agentRegistry.get(request.params.runtimeId);
+      if (!adapter) {
+        return reply.code(404).send({ error: 'AGENT_NOT_FOUND' });
+      }
+      const windows = adapter.readUsageLimits ? await adapter.readUsageLimits() : [];
+      return { runtimeId: adapter.runtimeId, windows };
+    },
+  );
+
+  app.post<{ Params: { runtimeId: string } }>(
+    '/v1/agents/:runtimeId/login',
+    async (request, reply) => {
+      const adapter = agentRegistry.get(request.params.runtimeId);
+      if (!adapter) {
+        return reply.code(404).send({ error: 'AGENT_NOT_FOUND' });
+      }
+      if (!adapter.startLogin) {
+        return reply.code(400).send({
+          error: 'LOGIN_UNSUPPORTED',
+          message: `${adapter.displayName} does not expose an interactive subscription login flow.`,
+        });
+      }
+      const flow = await adapter.startLogin();
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'agent.login.start',
+        target: adapter.runtimeId,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return flow;
+    },
+  );
+
+  app.get('/v1/providers/acp', async () => {
+    return loadCustomAcpProviders(storage);
+  });
+
+  app.post('/v1/providers/acp', async (request, reply) => {
+    const parsed = CreateCustomAcpProviderInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const existingList = await loadCustomAcpProviders(storage);
+    const existingAdapter = agentRegistry.get(parsed.data.id);
+    if (
+      (existingAdapter !== undefined && existingAdapter.source !== 'custom-acp') ||
+      existingList.some((p) => p.id === parsed.data.id)
+    ) {
+      return reply.code(409).send({
+        error: 'PROVIDER_EXISTS',
+        message: `Provider or runtime ID "${parsed.data.id}" already exists`,
+      });
+    }
+    const now = new Date().toISOString();
+    const created: CustomAcpProviderConfig = {
+      id: parsed.data.id,
+      displayName: parsed.data.displayName,
+      command: parsed.data.command,
+      args: parsed.data.args ?? ['acp'],
+      healthArgs: parsed.data.healthArgs ?? ['--version'],
+      ...(parsed.data.loginCommand !== undefined ? { loginCommand: parsed.data.loginCommand } : {}),
+      enabled: parsed.data.enabled ?? true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextList = [...existingList, created];
+    await saveCustomAcpProviders(storage, nextList);
+    syncCustomAcpProvidersToRegistry(nextList, agentRegistry);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'provider.acp.create',
+      target: created.id,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return reply.code(201).send(created);
+  });
+
+  app.patch<{ Params: { providerId: string } }>(
+    '/v1/providers/acp/:providerId',
+    async (request, reply) => {
+      const idCheck = NativeProviderIdSchema.safeParse(request.params.providerId);
+      if (!idCheck.success) {
+        return reply.code(400).send({ error: 'INVALID_PROVIDER_ID' });
+      }
+      const parsed = UpdateCustomAcpProviderInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const existingList = await loadCustomAcpProviders(storage);
+      const index = existingList.findIndex((p) => p.id === idCheck.data);
+      const current = existingList[index];
+      if (index === -1 || !current) {
+        return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
+      }
+      const { loginCommand, ...rest } = parsed.data;
+      const updated: CustomAcpProviderConfig = {
+        ...current,
+        ...(rest.displayName !== undefined ? { displayName: rest.displayName } : {}),
+        ...(rest.command !== undefined ? { command: rest.command } : {}),
+        ...(rest.args !== undefined ? { args: rest.args } : {}),
+        ...(rest.healthArgs !== undefined ? { healthArgs: rest.healthArgs } : {}),
+        ...(rest.enabled !== undefined ? { enabled: rest.enabled } : {}),
+        ...(loginCommand === null
+          ? {}
+          : loginCommand !== undefined
+            ? { loginCommand }
+            : current.loginCommand !== undefined
+              ? { loginCommand: current.loginCommand }
+              : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      if (loginCommand === null) {
+        delete (updated as { loginCommand?: readonly string[] }).loginCommand;
+      }
+      const nextList = existingList.map((p, i) => (i === index ? updated : p));
+      await saveCustomAcpProviders(storage, nextList);
+      syncCustomAcpProvidersToRegistry(nextList, agentRegistry);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'provider.acp.update',
+        target: updated.id,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return updated;
+    },
+  );
+
+  app.delete<{ Params: { providerId: string } }>(
+    '/v1/providers/acp/:providerId',
+    async (request, reply) => {
+      const idCheck = NativeProviderIdSchema.safeParse(request.params.providerId);
+      if (!idCheck.success) {
+        return reply.code(400).send({ error: 'INVALID_PROVIDER_ID' });
+      }
+      const existingList = await loadCustomAcpProviders(storage);
+      const nextList = existingList.filter((p) => p.id !== idCheck.data);
+      if (nextList.length === existingList.length) {
+        return reply.code(404).send({ error: 'PROVIDER_NOT_FOUND' });
+      }
+      await saveCustomAcpProviders(storage, nextList);
+      syncCustomAcpProvidersToRegistry(nextList, agentRegistry);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'provider.acp.delete',
+        target: idCheck.data,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return { ok: true };
+    },
+  );
 
   app.get('/v1/providers/native', async () => {
     return loadNativeProviders(storage);
@@ -1369,6 +1593,30 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     '/v1/sessions/:sessionId/cancel',
     async (request) => {
       return sessionRunner.cancelSession(request.params.sessionId);
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/steer',
+    async (request, reply) => {
+      const parsed = SendTurnInputSchema.pick({ prompt: true }).safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        return await sessionRunner.steerTurn(request.params.sessionId, parsed.data.prompt);
+      } catch (err) {
+        if (err instanceof SessionRunnerError) {
+          const status =
+            err.code === 'SESSION_NOT_FOUND'
+              ? 404
+              : err.code === 'TURN_NOT_ACTIVE' || err.code === 'STEER_UNSUPPORTED'
+                ? 409
+                : 400;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
     },
   );
 

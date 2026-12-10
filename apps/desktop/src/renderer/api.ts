@@ -1,8 +1,13 @@
 import type {
   AgentDescriptor,
+  AgentLoginFlowResponse,
+  AgentModelOption,
+  AgentReasoningEffort,
+  AgentUsageWindow,
   ApprovalDecisionInput,
   ContextEntry,
   ContextEntryKind,
+  CreateCustomAcpProviderInput,
   CreateCustomAgentInput,
   CreateMcpServerInput,
   CreateNativeProviderInput,
@@ -10,6 +15,7 @@ import type {
   CreatePtyInput,
   CreateSessionInput,
   CreateWorkflowDefinitionInput,
+  CustomAcpProviderConfig,
   CustomAgent,
   CustomAgentExportBundle,
   DiagnosticsBundle,
@@ -47,6 +53,7 @@ import type {
   TriggerWorkflowRunInput,
   TriggerWorkflowRunResponse,
   UpdateContextEntryInput,
+  UpdateCustomAcpProviderInput,
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
   UpdateNativeProviderInput,
@@ -64,6 +71,7 @@ export interface SendTurnRequestInput {
   readonly prompt: string;
   readonly runtimeId?: string;
   readonly model?: string;
+  readonly effort?: AgentReasoningEffort;
   readonly includeProjectContext?: boolean;
   readonly maxContextChars?: number;
   readonly skillIds?: readonly string[];
@@ -661,6 +669,14 @@ export class CoreApiClient {
     return this.#request<PtyInfo>('POST', '/v1/pty', input);
   }
 
+  async writePty(ptyId: string, data: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'POST',
+      `/v1/pty/${encodeURIComponent(ptyId)}/write`,
+      { data },
+    );
+  }
+
   async getPtySnapshot(ptyId: string): Promise<{ readonly ptyId: string; readonly data: string }> {
     return this.#request<{ readonly ptyId: string; readonly data: string }>(
       'GET',
@@ -803,6 +819,67 @@ export class CoreApiClient {
     return this.#request<{ readonly providerId: string; readonly models: string[] }>(
       'GET',
       `/v1/providers/native/${encodeURIComponent(providerId)}/models`,
+    );
+  }
+
+  async listAgentModels(
+    runtimeId: string,
+  ): Promise<{ readonly runtimeId: string; readonly models: AgentModelOption[] }> {
+    return this.#request<{ readonly runtimeId: string; readonly models: AgentModelOption[] }>(
+      'GET',
+      `/v1/agents/${encodeURIComponent(runtimeId)}/models`,
+    );
+  }
+
+  async getAgentUsage(
+    runtimeId: string,
+  ): Promise<{ readonly runtimeId: string; readonly windows: AgentUsageWindow[] }> {
+    return this.#request<{ readonly runtimeId: string; readonly windows: AgentUsageWindow[] }>(
+      'GET',
+      `/v1/agents/${encodeURIComponent(runtimeId)}/usage`,
+    );
+  }
+
+  async startAgentLogin(runtimeId: string): Promise<AgentLoginFlowResponse> {
+    return this.#request<AgentLoginFlowResponse>(
+      'POST',
+      `/v1/agents/${encodeURIComponent(runtimeId)}/login`,
+    );
+  }
+
+  async steerSession(sessionId: string, prompt: string): Promise<{ readonly steered: true }> {
+    return this.#request<{ readonly steered: true }>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/steer`,
+      { prompt },
+    );
+  }
+
+  async listCustomAcpProviders(): Promise<CustomAcpProviderConfig[]> {
+    return this.#request<CustomAcpProviderConfig[]>('GET', '/v1/providers/acp');
+  }
+
+  async createCustomAcpProvider(
+    input: CreateCustomAcpProviderInput,
+  ): Promise<CustomAcpProviderConfig> {
+    return this.#request<CustomAcpProviderConfig>('POST', '/v1/providers/acp', input);
+  }
+
+  async updateCustomAcpProvider(
+    providerId: string,
+    patch: UpdateCustomAcpProviderInput,
+  ): Promise<CustomAcpProviderConfig> {
+    return this.#request<CustomAcpProviderConfig>(
+      'PATCH',
+      `/v1/providers/acp/${encodeURIComponent(providerId)}`,
+      patch,
+    );
+  }
+
+  async deleteCustomAcpProvider(providerId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'DELETE',
+      `/v1/providers/acp/${encodeURIComponent(providerId)}`,
     );
   }
 

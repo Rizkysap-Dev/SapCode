@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import type {
   AgentHealth,
+  AgentLoginFlowResponse,
+  AgentModelOption,
   CapabilityMatrix,
   EventEnvelopeV1,
 } from '@sapcode/contracts';
@@ -22,6 +24,10 @@ export interface StrictAcpAdapterOptions {
   readonly command: string;
   readonly args?: readonly string[];
   readonly healthArgs?: readonly string[];
+  readonly source?: 'builtin' | 'custom-acp';
+  readonly subscriptionSupported?: boolean;
+  readonly loginCommand?: readonly string[];
+  readonly extraArgsForSession?: (config: AgentSessionConfig) => readonly string[];
 }
 
 interface AcpSessionState {
@@ -50,18 +56,31 @@ export class StrictAcpAdapter implements AgentAdapter {
   readonly runtimeId: string;
   readonly displayName: string;
   readonly protocol = 'acp' as const;
+  readonly source: 'builtin' | 'custom-acp';
+  readonly subscriptionSupported: boolean;
+  readonly loginCommand?: readonly string[];
 
   readonly #command: string;
   readonly #args: readonly string[];
   readonly #healthArgs: readonly string[];
+  readonly #extraArgsForSession?: (config: AgentSessionConfig) => readonly string[];
   readonly #sessions = new Map<string, AcpSessionState>();
+  #cachedModels: AgentModelOption[] = [];
 
   constructor(options: StrictAcpAdapterOptions) {
     this.runtimeId = options.runtimeId;
     this.displayName = options.displayName;
+    this.source = options.source ?? 'builtin';
+    this.subscriptionSupported = options.subscriptionSupported ?? false;
+    if (options.loginCommand !== undefined) {
+      this.loginCommand = options.loginCommand;
+    }
     this.#command = options.command;
     this.#args = options.args ?? ['--acp'];
     this.#healthArgs = options.healthArgs ?? ['--version'];
+    if (options.extraArgsForSession !== undefined) {
+      this.#extraArgsForSession = options.extraArgsForSession;
+    }
   }
 
   discoverCapabilities(): CapabilityMatrix {
@@ -76,12 +95,50 @@ export class StrictAcpAdapter implements AgentAdapter {
     };
   }
 
-  healthCheck(): Promise<AgentHealth> {
-    return probeBinary(this.runtimeId, this.#command, this.#healthArgs);
+  async healthCheck(): Promise<AgentHealth> {
+    const base = await probeBinary(this.runtimeId, this.#command, this.#healthArgs);
+    if (base.status === 'ready') {
+      return {
+        ...base,
+        auth: {
+          status: this.subscriptionSupported ? 'unknown' : 'not_required',
+          ...(this.loginCommand ? { loginCommand: [...this.loginCommand] } : {}),
+        },
+      };
+    }
+    return this.loginCommand
+      ? {
+          ...base,
+          auth: {
+            status: 'unknown',
+            loginCommand: [...this.loginCommand],
+          },
+        }
+      : base;
+  }
+
+  async listModelOptions(): Promise<AgentModelOption[]> {
+    return [...this.#cachedModels];
+  }
+
+  async startLogin(): Promise<AgentLoginFlowResponse> {
+    if (!this.loginCommand || this.loginCommand.length === 0) {
+      throw new Error(`Interactive login is not configured for ${this.displayName}`);
+    }
+    return {
+      runtimeId: this.runtimeId,
+      mode: 'terminal',
+      command: [...this.loginCommand],
+      instructions: `Run \`${this.loginCommand.join(' ')}\` in the terminal to authenticate ${this.displayName}.`,
+    };
   }
 
   async createSession(config: AgentSessionConfig): Promise<AgentSessionHandle> {
-    const child = spawn(this.#command, [...this.#args], {
+    const sessionArgs = [
+      ...this.#args,
+      ...(this.#extraArgsForSession ? this.#extraArgsForSession(config) : []),
+    ];
+    const child = spawn(this.#command, sessionArgs, {
       cwd: config.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...(config.env ?? {}) },
@@ -131,10 +188,42 @@ export class StrictAcpAdapter implements AgentAdapter {
     const newSess = (await this.#sendRequest(state, 'session/new', {
       cwd: config.cwd,
       mcpServers: [],
-    })) as { sessionId?: string } | undefined;
+    })) as
+      | {
+          sessionId?: string;
+          models?: { availableModels?: ReadonlyArray<{ modelId?: unknown; id?: unknown; name?: unknown }>; currentModelId?: unknown };
+          availableModels?: ReadonlyArray<{ modelId?: unknown; id?: unknown; name?: unknown }>;
+        }
+      | undefined;
 
     if (newSess?.sessionId) {
       state.providerSessionId = newSess.sessionId;
+    }
+
+    const rawModels = newSess?.models?.availableModels ?? newSess?.availableModels;
+    const currentModelId = typeof newSess?.models?.currentModelId === 'string' ? newSess.models.currentModelId : undefined;
+    if (Array.isArray(rawModels) && rawModels.length > 0) {
+      const discovered: AgentModelOption[] = [];
+      for (const m of rawModels) {
+        const id = typeof m?.modelId === 'string' ? m.modelId : typeof m?.id === 'string' ? m.id : '';
+        if (!id) continue;
+        const name = typeof m?.name === 'string' && m.name.trim() ? m.name.trim() : id;
+        discovered.push({
+          id,
+          name,
+          ...(id === currentModelId ? { isDefault: true } : {}),
+        });
+      }
+      if (discovered.length > 0) {
+        this.#cachedModels = discovered;
+      }
+    }
+
+    if (config.model && state.providerSessionId) {
+      await this.#sendRequest(state, 'session/set_model', {
+        sessionId: state.providerSessionId,
+        modelId: config.model,
+      }).catch(() => undefined);
     }
 
     return {

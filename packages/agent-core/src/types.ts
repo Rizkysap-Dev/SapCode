@@ -1,6 +1,10 @@
 import type {
   AgentHealth,
+  AgentLoginFlowResponse,
+  AgentModelOption,
   AgentProtocol,
+  AgentReasoningEffort,
+  AgentUsageWindow,
   CapabilityMatrix,
   EventEnvelopeV1,
   IsolationTier,
@@ -29,6 +33,8 @@ export interface AgentSessionConfig {
   readonly projectId?: string;
   readonly cwd: string;
   readonly model?: string;
+  readonly effort?: AgentReasoningEffort;
+  readonly resumeProviderSessionId?: string;
   readonly policyProfile: PermissionProfile;
   readonly isolationTier?: IsolationTier;
   readonly env?: Record<string, string>;
@@ -52,8 +58,15 @@ export interface AgentAdapter {
   readonly runtimeId: string;
   readonly displayName: string;
   readonly protocol: AgentProtocol;
+  readonly source?: 'builtin' | 'custom-acp' | 'native-http';
+  readonly subscriptionSupported?: boolean;
+  readonly loginCommand?: readonly string[];
   discoverCapabilities(): CapabilityMatrix;
   healthCheck(): Promise<AgentHealth>;
+  listModelOptions?(): Promise<AgentModelOption[]>;
+  readUsageLimits?(): Promise<AgentUsageWindow[]>;
+  startLogin?(): Promise<AgentLoginFlowResponse>;
+  steerTurn?(sessionId: string, prompt: string): Promise<void>;
   createSession(config: AgentSessionConfig): Promise<AgentSessionHandle>;
   sendMessage(
     sessionId: string,

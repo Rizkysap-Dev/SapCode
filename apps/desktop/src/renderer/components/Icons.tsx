@@ -593,6 +593,52 @@ export function IconProviderGitHub({ size = 14, className }: IconProps): React.R
   );
 }
 
+export function IconProviderAntigravity({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)} strokeWidth={1.7}>
+      <path d="M12 3L4.5 19.5L12 15.5L19.5 19.5L12 3Z" />
+      <circle cx="12" cy="11" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconProviderCursor({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)} strokeWidth={1.7}>
+      <path d="M5 3.5L19.5 11L12.5 13.5L10 20.5L5 3.5Z" />
+    </svg>
+  );
+}
+
+export function IconProviderKiro({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)} strokeWidth={1.7}>
+      <path d="M7 4v16" />
+      <path d="M18 4L9.5 12L18 20" />
+    </svg>
+  );
+}
+
+export function IconProviderCopilot({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)} strokeWidth={1.7}>
+      <rect x="3" y="7" width="18" height="10" rx="5" />
+      <circle cx="9" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconProviderOpenCode({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)} strokeWidth={1.7}>
+      <path d="m8 8-4 4 4 4" />
+      <path d="m16 8 4 4-4 4" />
+      <path d="m13 6-2 12" />
+    </svg>
+  );
+}
+
 export function IconProviderPostgres({ size = 14, className }: IconProps): React.ReactElement {
   return <IconDatabase size={size} {...(className !== undefined ? { className } : {})} />;
 }
@@ -668,10 +714,20 @@ export function AgentMarkBadge({
   const iconSize = Math.max(11, Math.round(size * 0.58));
 
   let glyph: React.ReactElement;
-  if (key.includes('claude') || key.includes('anthropic')) {
+  if (key.includes('antigravity') || key.includes('agy')) {
+    glyph = <IconProviderAntigravity size={iconSize} />;
+  } else if (key.includes('claude') || key.includes('anthropic')) {
     glyph = <IconProviderClaude size={iconSize} />;
   } else if (key.includes('codex') || key.includes('openai')) {
     glyph = <IconProviderCodex size={iconSize} />;
+  } else if (key.includes('cursor')) {
+    glyph = <IconProviderCursor size={iconSize} />;
+  } else if (key.includes('kiro')) {
+    glyph = <IconProviderKiro size={iconSize} />;
+  } else if (key.includes('copilot')) {
+    glyph = <IconProviderCopilot size={iconSize} />;
+  } else if (key.includes('opencode')) {
+    glyph = <IconProviderOpenCode size={iconSize} />;
   } else if (key.includes('gemini') || key.includes('google') || key.includes('acp')) {
     glyph = <IconProviderGemini size={iconSize} />;
   } else if (key.includes('ollama')) {

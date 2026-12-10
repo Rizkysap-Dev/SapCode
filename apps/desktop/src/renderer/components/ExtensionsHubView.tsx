@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import type {
   AgentDescriptor,
+  AgentModelOption,
+  AgentUsageWindow,
+  CustomAcpProviderConfig,
   McpHealthResult,
   McpServer,
   McpTransport,
@@ -26,6 +29,7 @@ interface ExtensionsHubViewProps {
   readonly project: Project | null;
   readonly agents: readonly AgentDescriptor[];
   readonly onAgentsChanged?: () => void;
+  readonly onStartProviderLogin?: (runtimeId: string) => Promise<void>;
   readonly onError: (msg: string) => void;
 }
 
@@ -76,6 +80,48 @@ const NATIVE_PROVIDER_PRESETS: ReadonlyArray<{
   },
 ];
 
+const CUSTOM_ACP_PRESETS: ReadonlyArray<{
+  readonly label: string;
+  readonly id: string;
+  readonly displayName: string;
+  readonly command: string;
+  readonly argsText: string;
+  readonly loginText: string;
+}> = [
+  {
+    label: 'Grok ACP',
+    id: 'grok-acp',
+    displayName: 'xAI Grok CLI (ACP)',
+    command: 'grok',
+    argsText: 'agent stdio',
+    loginText: 'grok auth login',
+  },
+  {
+    label: 'Qwen Code',
+    id: 'qwen-acp',
+    displayName: 'Qwen Code (ACP)',
+    command: 'qwen',
+    argsText: '--acp',
+    loginText: 'qwen',
+  },
+  {
+    label: 'Goose ACP',
+    id: 'goose-acp',
+    displayName: 'Goose Agent (ACP)',
+    command: 'goose',
+    argsText: 'acp',
+    loginText: 'goose configure',
+  },
+  {
+    label: 'Cline ACP',
+    id: 'cline-acp',
+    displayName: 'Cline CLI (ACP)',
+    command: 'cline',
+    argsText: '--acp',
+    loginText: 'cline auth',
+  },
+];
+
 function parseVaultEnvRefs(raw: string): {
   readonly ok: true;
   readonly refs: Record<string, string>;
@@ -114,7 +160,18 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   const [nativeProviders, setNativeProviders] = useState<NativeProviderConfig[]>([]);
   const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
   const [fetchingModelsId, setFetchingModelsId] = useState<string | null>(null);
+  const [customAcpProviders, setCustomAcpProviders] = useState<CustomAcpProviderConfig[]>([]);
+  const [runtimeModels, setRuntimeModels] = useState<Record<string, AgentModelOption[]>>({});
+  const [fetchingRuntimeModelsId, setFetchingRuntimeModelsId] = useState<string | null>(null);
+  const [runtimeUsage, setRuntimeUsage] = useState<Record<string, AgentUsageWindow[]>>({});
+  const [fetchingUsageId, setFetchingUsageId] = useState<string | null>(null);
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
+
+  const [acpId, setAcpId] = useState('');
+  const [acpName, setAcpName] = useState('');
+  const [acpCmd, setAcpCmd] = useState('');
+  const [acpArgsText, setAcpArgsText] = useState('acp');
+  const [acpLoginText, setAcpLoginText] = useState('');
 
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<McpTransport>('stdio');
@@ -134,11 +191,13 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   async function refreshGlobalProviders(): Promise<void> {
     if (!props.api) return;
     try {
-      const [providers, vault] = await Promise.all([
+      const [providers, acpList, vault] = await Promise.all([
         props.api.listNativeProviders(),
+        props.api.listCustomAcpProviders(),
         props.api.getVaultStatus(),
       ]);
       setNativeProviders(providers);
+      setCustomAcpProviders(acpList);
       setVaultStatus(vault);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
@@ -184,9 +243,62 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
       }
     } else {
       setNativeProviders([]);
+      setCustomAcpProviders([]);
       setVaultStatus(null);
     }
   }, [props.api, props.project?.id]);
+
+  useEffect(() => {
+    if (tab !== 'runtimes' || !props.api) return;
+    let cancelled = false;
+    for (const ag of props.agents) {
+      if (!ag.subscriptionSupported || ag.health.status !== 'ready') continue;
+      if (runtimeUsage[ag.runtimeId] !== undefined) continue;
+      void props.api
+        .getAgentUsage(ag.runtimeId)
+        .then((res) => {
+          if (cancelled) return;
+          setRuntimeUsage((prev) => ({ ...prev, [ag.runtimeId]: res.windows }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, props.api, props.agents]);
+
+  async function handleAddCustomAcpProvider(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !acpId.trim() || !acpName.trim() || !acpCmd.trim()) {
+      return;
+    }
+    const args = acpArgsText
+      .split(/\s+/u)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const loginCommand = acpLoginText
+      .split(/\s+/u)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      await props.api.createCustomAcpProvider({
+        id: acpId.trim(),
+        displayName: acpName.trim(),
+        command: acpCmd.trim(),
+        args: args.length > 0 ? args : ['acp'],
+        ...(loginCommand.length > 0 ? { loginCommand } : {}),
+      });
+      setAcpId('');
+      setAcpName('');
+      setAcpCmd('');
+      setAcpArgsText('acp');
+      setAcpLoginText('');
+      await refreshGlobalProviders();
+      props.onAgentsChanged?.();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   async function handleAddNativeProvider(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -851,6 +963,147 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
               </div>
             ) : null}
 
+            <form className="studio-card" onSubmit={(e) => void handleAddCustomAcpProvider(e)}>
+              <div className="item-row">
+                <div>
+                  <span className="section-label">CUSTOM ACP CLI PROVIDERS</span>
+                  <div className="item-sub">
+                    Register any local Agent Client Protocol (ACP) CLI agent alongside built-in Antigravity, Codex, Claude, Cursor, Gemini, OpenCode, Kiro &amp; Copilot runtimes.
+                  </div>
+                </div>
+                <div className="header-actions">
+                  {CUSTOM_ACP_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      onClick={() => {
+                        setAcpId(preset.id);
+                        setAcpName(preset.displayName);
+                        setAcpCmd(preset.command);
+                        setAcpArgsText(preset.argsText);
+                        setAcpLoginText(preset.loginText);
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="swarm-config-row">
+                <input
+                  aria-label="Custom ACP ID"
+                  className="mono"
+                  placeholder="id (e.g. grok-acp)"
+                  value={acpId}
+                  onChange={(e) => setAcpId(e.target.value)}
+                  style={{ width: '150px' }}
+                />
+                <input
+                  aria-label="Custom ACP display name"
+                  placeholder="Display name"
+                  value={acpName}
+                  onChange={(e) => setAcpName(e.target.value)}
+                  style={{ width: '170px' }}
+                />
+                <input
+                  aria-label="Custom ACP binary command"
+                  className="mono"
+                  placeholder="command (e.g. grok)"
+                  value={acpCmd}
+                  onChange={(e) => setAcpCmd(e.target.value)}
+                  style={{ width: '150px' }}
+                />
+                <input
+                  aria-label="Custom ACP CLI arguments"
+                  className="mono"
+                  placeholder="args (e.g. acp)"
+                  value={acpArgsText}
+                  onChange={(e) => setAcpArgsText(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <input
+                  aria-label="Custom ACP login command"
+                  className="mono"
+                  placeholder="optional login cmd (e.g. grok auth login)"
+                  value={acpLoginText}
+                  onChange={(e) => setAcpLoginText(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="submit"
+                  className="btn-secondary btn-xs"
+                  disabled={!props.api || !acpId.trim() || !acpName.trim() || !acpCmd.trim()}
+                >
+                  <IconPlus size={11} />
+                  Add ACP Provider
+                </button>
+              </div>
+            </form>
+
+            {customAcpProviders.length > 0 ? (
+              <div className="studio-stack-list">
+                {customAcpProviders.map((cp) => (
+                  <div key={cp.id} className="studio-card">
+                    <div className="item-row">
+                      <div className="header-actions">
+                        <AgentMarkBadge runtimeId={`${cp.id} acp`} size={20} />
+                        <strong>{cp.displayName}</strong>
+                        <span className={`status-pill ${cp.enabled ? 'status-running' : 'status-failed'}`}>
+                          {cp.enabled ? 'enabled' : 'disabled'}
+                        </span>
+                        <span className="tool-chip mono">{cp.id}</span>
+                      </div>
+                      <div className="header-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs"
+                          disabled={!props.api}
+                          onClick={() => {
+                            if (!props.api) return;
+                            void props.api
+                              .updateCustomAcpProvider(cp.id, { enabled: !cp.enabled })
+                              .then(() => refreshGlobalProviders())
+                              .then(() => props.onAgentsChanged?.())
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              );
+                          }}
+                        >
+                          {cp.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Delete custom ACP provider"
+                          disabled={!props.api}
+                          onClick={() => {
+                            if (!props.api) return;
+                            void props.api
+                              .deleteCustomAcpProvider(cp.id)
+                              .then(() => refreshGlobalProviders())
+                              .then(() => props.onAgentsChanged?.())
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              );
+                          }}
+                        >
+                          <IconTrash size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="item-sub mono">
+                      cmd: {cp.command} {cp.args.join(' ')}
+                      {cp.loginCommand && cp.loginCommand.length > 0
+                        ? ` · login: ${cp.loginCommand.join(' ')}`
+                        : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
             <div className="studio-grid-2">
               {props.agents.length === 0 ? (
                 <div className="empty-center">
@@ -858,52 +1111,186 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                   <span>No agent runtimes registered with Core daemon.</span>
                 </div>
               ) : (
-                props.agents.map((ag) => (
-                  <div key={ag.runtimeId} className="studio-card runtime-matrix-card">
-                    <div className="item-row">
-                      <div className="header-actions">
-                        <AgentMarkBadge runtimeId={`${ag.runtimeId} ${ag.protocol}`} size={20} />
-                        <span className={`health-dot health-${ag.health.status}`} />
-                        <strong>{ag.displayName}</strong>
+                props.agents.map((ag) => {
+                  const windows = runtimeUsage[ag.runtimeId] ?? ag.health.usageWindows ?? [];
+                  const models = runtimeModels[ag.runtimeId] ?? [];
+                  const loginCmd = ag.loginCommand ?? ag.health.auth?.loginCommand;
+                  const auth = ag.health.auth;
+                  return (
+                    <div key={ag.runtimeId} className="studio-card runtime-matrix-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <AgentMarkBadge runtimeId={`${ag.runtimeId} ${ag.protocol}`} size={20} />
+                          <span className={`health-dot health-${ag.health.status}`} />
+                          <strong>{ag.displayName}</strong>
+                        </div>
+                        <span className="status-pill">{ag.protocol}</span>
                       </div>
-                      <span className="status-pill">{ag.protocol}</span>
-                    </div>
-                    <div className="item-sub mono">
-                      runtime: {ag.runtimeId} · status: {ag.health.status}
-                      {ag.health.version
-                        ? ` · ${/^\d/u.test(ag.health.version) ? `v${ag.health.version}` : ag.health.version}`
-                        : ''}
-                    </div>
-                    {ag.health.binaryPath ? (
-                      <div className="item-sub mono" title={ag.health.binaryPath}>
-                        bin: {ag.health.binaryPath}
+                      <div className="item-sub mono">
+                        runtime: {ag.runtimeId} · status: {ag.health.status}
+                        {ag.health.version
+                          ? ` · ${/^\d/u.test(ag.health.version) ? `v${ag.health.version}` : ag.health.version}`
+                          : ''}
                       </div>
-                    ) : null}
-                    {ag.health.diagnostic ? (
-                      <div className="item-sub">{ag.health.diagnostic}</div>
-                    ) : null}
-                    <div className="mcp-tool-chips">
-                      <span className="tool-chip mono">
-                        isolation:{ag.capabilities.isolationTier}
-                      </span>
-                      {ag.capabilities.streaming ? (
-                        <span className="tool-chip mono">streaming</span>
+                      {auth ? (
+                        <div className="header-actions" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                          <span
+                            className={`status-pill ${
+                              auth.status === 'authenticated'
+                                ? 'auth-pill-ok'
+                                : auth.status === 'unauthenticated'
+                                  ? 'auth-pill-needed'
+                                  : ''
+                            }`}
+                          >
+                            {auth.status === 'authenticated'
+                              ? `Signed in · ${auth.plan ?? auth.method ?? 'Active'}`
+                              : auth.status === 'unauthenticated'
+                                ? 'Sign in required'
+                                : auth.plan ?? 'CLI auth probe'}
+                          </span>
+                          {auth.accountLabel ? (
+                            <span className="tool-chip mono">{auth.accountLabel}</span>
+                          ) : null}
+                        </div>
                       ) : null}
-                      {ag.capabilities.structuredApprovals ? (
-                        <span className="tool-chip mono">approvals</span>
+                      {ag.health.binaryPath ? (
+                        <div className="item-sub mono" title={ag.health.binaryPath}>
+                          bin: {ag.health.binaryPath}
+                        </div>
                       ) : null}
-                      {ag.capabilities.cancellation ? (
-                        <span className="tool-chip mono">cancel</span>
+                      {ag.health.diagnostic ? (
+                        <div className="item-sub">{ag.health.diagnostic}</div>
                       ) : null}
-                      {ag.capabilities.sessionResume ? (
-                        <span className="tool-chip mono">resume</span>
+                      {windows.length > 0 ? (
+                        <div className="quota-list" aria-label={`Quota for ${ag.displayName}`}>
+                          {windows.map((w) => {
+                            const leftPct = Math.max(0, Math.min(100, 100 - w.usedPercent));
+                            return (
+                              <div key={w.id} className="quota-row">
+                                <div className="quota-meta">
+                                  <span className="mono">{w.label}</span>
+                                  <span className="mono muted">{leftPct}% left</span>
+                                </div>
+                                <div className="quota-track">
+                                  <div
+                                    className={`quota-fill ${w.usedPercent >= 90 ? 'critical' : ''}`}
+                                    style={{ width: `${Math.min(100, Math.max(2, w.usedPercent))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       ) : null}
-                      {ag.capabilities.mcpSupport ? (
-                        <span className="tool-chip mono">mcp</span>
+                      <div className="mcp-tool-chips">
+                        <span className="tool-chip mono">
+                          isolation:{ag.capabilities.isolationTier}
+                        </span>
+                        {ag.capabilities.streaming ? (
+                          <span className="tool-chip mono">streaming</span>
+                        ) : null}
+                        {ag.capabilities.structuredApprovals ? (
+                          <span className="tool-chip mono">approvals</span>
+                        ) : null}
+                        {ag.capabilities.cancellation ? (
+                          <span className="tool-chip mono">cancel</span>
+                        ) : null}
+                        {ag.capabilities.sessionResume ? (
+                          <span className="tool-chip mono">resume</span>
+                        ) : null}
+                        {ag.capabilities.mcpSupport ? (
+                          <span className="tool-chip mono">mcp</span>
+                        ) : null}
+                      </div>
+                      <div className="header-actions" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs"
+                          disabled={!props.api || fetchingRuntimeModelsId === ag.runtimeId}
+                          onClick={() => {
+                            if (!props.api) return;
+                            setFetchingRuntimeModelsId(ag.runtimeId);
+                            void props.api
+                              .listAgentModels(ag.runtimeId)
+                              .then((res) => {
+                                setRuntimeModels((prev) => ({
+                                  ...prev,
+                                  [ag.runtimeId]: res.models,
+                                }));
+                              })
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              )
+                              .finally(() =>
+                                setFetchingRuntimeModelsId((cur) =>
+                                  cur === ag.runtimeId ? null : cur,
+                                ),
+                              );
+                          }}
+                        >
+                          <IconRefresh size={11} />
+                          <span>
+                            {fetchingRuntimeModelsId === ag.runtimeId ? 'Loading…' : 'Models'}
+                          </span>
+                        </button>
+                        {ag.subscriptionSupported && ag.health.status === 'ready' ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            disabled={!props.api || fetchingUsageId === ag.runtimeId}
+                            onClick={() => {
+                              if (!props.api) return;
+                              setFetchingUsageId(ag.runtimeId);
+                              void props.api
+                                .getAgentUsage(ag.runtimeId)
+                                .then((res) => {
+                                  setRuntimeUsage((prev) => ({
+                                    ...prev,
+                                    [ag.runtimeId]: res.windows,
+                                  }));
+                                })
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                )
+                                .finally(() =>
+                                  setFetchingUsageId((cur) =>
+                                    cur === ag.runtimeId ? null : cur,
+                                  ),
+                                );
+                            }}
+                          >
+                            <span>{fetchingUsageId === ag.runtimeId ? 'Checking…' : 'Quota'}</span>
+                          </button>
+                        ) : null}
+                        {loginCmd && loginCmd.length > 0 && props.onStartProviderLogin ? (
+                          <button
+                            type="button"
+                            className={
+                              ag.health.status === 'auth_required'
+                                ? 'btn-cta btn-xs'
+                                : 'btn-secondary btn-xs'
+                            }
+                            onClick={() => void props.onStartProviderLogin?.(ag.runtimeId)}
+                          >
+                            <span>
+                              {auth?.status === 'authenticated' ? 'Re-auth' : 'Sign In'}
+                            </span>
+                          </button>
+                        ) : null}
+                      </div>
+                      {models.length > 0 ? (
+                        <div className="model-chip-list">
+                          {models.slice(0, 12).map((m) => (
+                            <span key={m.id} className="tool-chip mono" title={m.name}>
+                              {m.id}
+                            </span>
+                          ))}
+                        </div>
                       ) : null}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
