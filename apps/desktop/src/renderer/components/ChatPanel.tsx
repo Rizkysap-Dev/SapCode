@@ -9,9 +9,13 @@ import type {
 import type { SendTurnRequestInput } from '../api.js';
 import {
   IconArrowUp,
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconCopy,
   IconFileCode,
+  IconGitBranch,
+  IconRefresh,
   IconShield,
   IconStop,
   IconTerminal,
@@ -42,6 +46,7 @@ interface ChatPanelProps {
   readonly onRecoverSession: () => Promise<void>;
   readonly onUpdateSessionPolicy: (policyProfile: PermissionProfile) => Promise<void>;
   readonly onHandoffSession: (targetRuntimeId: string) => Promise<void>;
+  readonly onForkSession?: () => Promise<void>;
 }
 
 interface PendingApprovalView {
@@ -54,6 +59,12 @@ interface PendingApprovalView {
   readonly args?: Record<string, unknown>;
 }
 
+interface MessageUsage {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly latencyMs?: number;
+}
+
 type TimelineItem =
   | { readonly kind: 'user'; readonly id: string; readonly seq: number; readonly text: string }
   | {
@@ -63,6 +74,7 @@ type TimelineItem =
       readonly endSeq: number;
       readonly text: string;
       readonly streaming: boolean;
+      readonly usage?: MessageUsage;
     }
   | {
       readonly kind: 'tool';
@@ -71,8 +83,33 @@ type TimelineItem =
       readonly label: string;
       readonly completed: boolean;
       readonly payload: Record<string, unknown>;
+      readonly callId?: string;
+      readonly startedTs?: string;
+      readonly durationMs?: number;
+      readonly resultPayload?: Record<string, unknown>;
     }
   | { readonly kind: 'error'; readonly id: string; readonly seq: number; readonly text: string };
+
+function extractUsage(payload: Record<string, unknown>): MessageUsage | undefined {
+  const raw = payload.usage;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const inputTokens = typeof obj.inputTokens === 'number' ? obj.inputTokens : undefined;
+  const outputTokens = typeof obj.outputTokens === 'number' ? obj.outputTokens : undefined;
+  const latencyMs = typeof obj.latencyMs === 'number' ? obj.latencyMs : undefined;
+  if (inputTokens === undefined && outputTokens === undefined && latencyMs === undefined) {
+    return undefined;
+  }
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(latencyMs !== undefined ? { latencyMs } : {}),
+  };
+}
+
+function formatDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
 
 function extractTextFromEvent(ev: EventEnvelopeV1): string {
   if (typeof ev.payload.text === 'string' && ev.payload.text.length > 0) {
@@ -117,6 +154,36 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
             : ev.type;
       const target = typeof ev.payload.target === 'string' ? ev.payload.target : '';
       const label = target && target !== rawName ? `${rawName} · ${target}` : rawName;
+      const callId = typeof ev.payload.callId === 'string' ? ev.payload.callId : undefined;
+
+      if (ev.type === 'tool.completed' && callId) {
+        let matchIdx = -1;
+        for (let k = items.length - 1; k >= 0; k -= 1) {
+          const prev = items[k];
+          if (prev && prev.kind === 'tool' && prev.callId === callId && !prev.completed) {
+            matchIdx = k;
+            break;
+          }
+        }
+        if (matchIdx !== -1) {
+          const prev = items[matchIdx] as Extract<TimelineItem, { readonly kind: 'tool' }>;
+          const startMs = prev.startedTs ? Date.parse(prev.startedTs) : Number.NaN;
+          const endMs = Date.parse(ev.timestamp);
+          const durationMs =
+            Number.isFinite(startMs) && Number.isFinite(endMs)
+              ? Math.max(0, endMs - startMs)
+              : undefined;
+          items[matchIdx] = {
+            ...prev,
+            label: label.length > prev.label.length ? label : prev.label,
+            completed: true,
+            resultPayload: ev.payload,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+          };
+          continue;
+        }
+      }
+
       items.push({
         kind: 'tool',
         id: ev.eventId,
@@ -124,6 +191,8 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
         label,
         completed: ev.type === 'tool.completed',
         payload: ev.payload,
+        ...(callId !== undefined ? { callId } : {}),
+        ...(ev.type === 'tool.started' ? { startedTs: ev.timestamp } : {}),
       });
       continue;
     }
@@ -153,6 +222,7 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
       }
 
       // message.completed for assistant
+      const usage = extractUsage(ev.payload);
       if (last && last.kind === 'assistant' && last.streaming) {
         const finalText = text.length > 0 ? text : last.text;
         items[items.length - 1] = {
@@ -160,6 +230,7 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
           endSeq: ev.seq,
           text: finalText,
           streaming: false,
+          ...(usage !== undefined ? { usage } : {}),
         };
       } else {
         items.push({
@@ -169,6 +240,7 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
           endSeq: ev.seq,
           text: text || JSON.stringify(ev.payload),
           streaming: false,
+          ...(usage !== undefined ? { usage } : {}),
         });
       }
     }
@@ -192,7 +264,10 @@ function ToolCallAccordion({
   readonly item: Extract<TimelineItem, { readonly kind: 'tool' }>;
 }): React.ReactElement {
   const [expanded, setExpanded] = useState(false);
-  const failed = item.completed && item.payload.ok === false;
+  const failed = item.completed && (item.resultPayload?.ok === false || item.payload.ok === false);
+  const detailsPayload = item.resultPayload
+    ? { request: item.payload, result: item.resultPayload }
+    : item.payload;
   return (
     <div className="tool-card">
       <button
@@ -211,11 +286,12 @@ function ToolCallAccordion({
             failed ? 'status-failed' : item.completed ? 'status-succeeded' : 'status-running'
           }`}
         >
-          {failed ? 'failed' : item.completed ? 'done' : 'running'} · #{item.seq}
+          {failed ? 'failed' : item.completed ? 'done' : 'running'}
+          {item.durationMs !== undefined ? ` · ${formatDuration(item.durationMs)}` : ''} · #{item.seq}
         </span>
       </button>
       {expanded ? (
-        <pre className="tool-payload-pre">{JSON.stringify(item.payload, null, 2)}</pre>
+        <pre className="tool-payload-pre">{JSON.stringify(detailsPayload, null, 2)}</pre>
       ) : null}
     </div>
   );
@@ -236,7 +312,47 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   const [includeContext, setIncludeContext] = useState(true);
   const [handoffRuntime, setHandoffRuntime] = useState('claude');
   const [userScrolledUp, setUserScrolledUp] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
+
+  const modelOptions = useMemo(() => {
+    const activeAgent = props.agents.find((a) => a.runtimeId === props.session?.runtimeId);
+    const detected = activeAgent?.health.version?.trim();
+    if (!detected || MODEL_PRESETS.some((p) => p.value === detected)) {
+      return MODEL_PRESETS;
+    }
+    return [
+      MODEL_PRESETS[0]!,
+      { label: `Default (${detected})`, value: detected },
+      ...MODEL_PRESETS.slice(1),
+    ];
+  }, [props.agents, props.session?.runtimeId]);
+
+  async function handleCopyMessage(id: string, text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => {
+        setCopiedId((cur) => (cur === id ? null : cur));
+      }, 1500);
+    } catch {
+      // Ignore clipboard write errors in restricted contexts
+    }
+  }
+
+  async function handleRetryPrompt(text: string): Promise<void> {
+    if (!props.session || sending || isRunning) return;
+    setSending(true);
+    try {
+      await props.onSendTurn({
+        prompt: text,
+        includeProjectContext: includeContext,
+        ...(selectedModel ? { model: selectedModel } : {}),
+      });
+    } finally {
+      setSending(false);
+    }
+  }
 
   const effectiveHandoffTarget =
     props.agents.some((a) => a.runtimeId === handoffRuntime)
@@ -384,6 +500,17 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             >
               Handoff
             </button>
+            {props.onForkSession ? (
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                onClick={() => void props.onForkSession?.()}
+                title="Fork session into a new branch thread"
+              >
+                <IconGitBranch size={11} />
+                <span>Fork</span>
+              </button>
+            ) : null}
 
             {isRunning ? (
               <button
@@ -426,7 +553,19 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                   <div className="msg-user">
                     <div className="msg-header">
                       <span>You</span>
-                      <span>#{item.seq}</span>
+                      <span className="header-actions" style={{ gap: '6px' }}>
+                        <span>#{item.seq}</span>
+                        <button
+                          type="button"
+                          className="msg-action-btn"
+                          title="Retry this prompt"
+                          aria-label="Retry prompt"
+                          disabled={sending || isRunning}
+                          onClick={() => void handleRetryPrompt(item.text)}
+                        >
+                          <IconRefresh size={11} />
+                        </button>
+                      </span>
                     </div>
                     <div className="md-p">{item.text}</div>
                   </div>
@@ -456,11 +595,30 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                     <span className="header-actions" style={{ gap: '6px' }}>
                       <span>{props.session?.runtimeId ?? 'Assistant'}</span>
                       {item.streaming ? <span className="msg-streaming-dot" title="Streaming" /> : null}
+                      {item.usage ? (
+                        <span className="msg-usage-pill mono" title="Session usage">
+                          {item.usage.inputTokens ?? 0} in / {item.usage.outputTokens ?? 0} out
+                          {item.usage.latencyMs !== undefined
+                            ? ` · ${formatDuration(item.usage.latencyMs)}`
+                            : ''}
+                        </span>
+                      ) : null}
                     </span>
-                    <span>
-                      {item.startSeq === item.endSeq
-                        ? `#${item.endSeq}`
-                        : `#${item.startSeq}-${item.endSeq}`}
+                    <span className="header-actions" style={{ gap: '6px' }}>
+                      <span>
+                        {item.startSeq === item.endSeq
+                          ? `#${item.endSeq}`
+                          : `#${item.startSeq}-${item.endSeq}`}
+                      </span>
+                      <button
+                        type="button"
+                        className="msg-action-btn"
+                        title="Copy response"
+                        aria-label="Copy response"
+                        onClick={() => void handleCopyMessage(item.id, item.text)}
+                      >
+                        {copiedId === item.id ? <IconCheck size={11} /> : <IconCopy size={11} />}
+                      </button>
                     </span>
                   </div>
                   <MarkdownRenderer content={item.text} />
@@ -571,8 +729,8 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
                 >
-                  {MODEL_PRESETS.map((m) => (
-                    <option key={m.value} value={m.value}>
+                  {modelOptions.map((m) => (
+                    <option key={m.value || '__default'} value={m.value}>
                       {m.label}
                     </option>
                   ))}

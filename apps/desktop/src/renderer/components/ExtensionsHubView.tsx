@@ -104,6 +104,8 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   const [mcpProbeMap, setMcpProbeMap] = useState<Record<string, McpHealthResult>>({});
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [nativeProviders, setNativeProviders] = useState<NativeProviderConfig[]>([]);
+  const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
+  const [fetchingModelsId, setFetchingModelsId] = useState<string | null>(null);
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
 
   const [mcpName, setMcpName] = useState('');
@@ -740,6 +742,35 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                         <button
                           type="button"
                           className="btn-secondary btn-xs"
+                          disabled={!props.api || fetchingModelsId === prov.id}
+                          onClick={() => {
+                            if (!props.api) return;
+                            setFetchingModelsId(prov.id);
+                            void props.api
+                              .listNativeProviderModels(prov.id)
+                              .then((res) => {
+                                setFetchedModels((prev) => ({
+                                  ...prev,
+                                  [prov.id]: res.models,
+                                }));
+                              })
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              )
+                              .finally(() =>
+                                setFetchingModelsId((cur) => (cur === prov.id ? null : cur)),
+                              );
+                          }}
+                          title="Fetch live models from endpoint"
+                        >
+                          <IconRefresh size={11} />
+                          <span>
+                            {fetchingModelsId === prov.id ? 'Fetching…' : 'Fetch Models'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs"
                           disabled={!props.api}
                           onClick={() => {
                             if (!props.api) return;
@@ -778,6 +809,33 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                       {prov.baseUrl} · model: {prov.defaultModel} · auth:{' '}
                       {prov.apiKeyRef ?? 'none (local endpoint)'}
                     </div>
+                    {fetchedModels[prov.id] && fetchedModels[prov.id]!.length > 0 ? (
+                      <div className="model-chip-list">
+                        {fetchedModels[prov.id]!.slice(0, 16).map((modelName) => (
+                          <button
+                            key={modelName}
+                            type="button"
+                            className={`model-chip-btn mono ${
+                              prov.defaultModel === modelName ? 'active' : ''
+                            }`}
+                            disabled={!props.api}
+                            title={`Set ${modelName} as default model`}
+                            onClick={() => {
+                              if (!props.api) return;
+                              void props.api
+                                .updateNativeProvider(prov.id, { defaultModel: modelName })
+                                .then(() => refreshGlobalProviders())
+                                .then(() => props.onAgentsChanged?.())
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            {modelName}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>

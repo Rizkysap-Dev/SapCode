@@ -66,6 +66,12 @@ export interface SendTurnRequestInput {
   readonly skillIds?: readonly string[];
 }
 
+export interface FileSearchMatch {
+  readonly relativePath: string;
+  readonly line: number;
+  readonly text: string;
+}
+
 export type ExternalIdeKind = 'code' | 'cursor' | 'zed' | 'default';
 
 export interface DesktopCoreConnection {
@@ -193,6 +199,13 @@ export class CoreApiClient {
     return this.#request<{ readonly sessionId: string; readonly status: 'paused' }>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sessionId)}/recover`,
+    );
+  }
+
+  async forkSession(sessionId: string): Promise<Session> {
+    return this.#request<Session>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/fork`,
     );
   }
 
@@ -474,6 +487,37 @@ export class CoreApiClient {
     );
   }
 
+  async deleteFile(projectId: string, relativePath: string): Promise<{ readonly relativePath: string }> {
+    return this.#request<{ readonly relativePath: string }>(
+      'DELETE',
+      `/v1/projects/${encodeURIComponent(projectId)}/files?path=${encodeURIComponent(relativePath)}`,
+    );
+  }
+
+  async renameFile(
+    projectId: string,
+    fromPath: string,
+    toPath: string,
+  ): Promise<{ readonly fromPath: string; readonly toPath: string }> {
+    return this.#request<{ readonly fromPath: string; readonly toPath: string }>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/files/rename`,
+      { fromPath, toPath },
+    );
+  }
+
+  async searchFiles(
+    projectId: string,
+    query: string,
+    limit = 80,
+  ): Promise<{ readonly query: string; readonly matches: FileSearchMatch[] }> {
+    const q = new URLSearchParams({ q: query, limit: String(limit) });
+    return this.#request<{ readonly query: string; readonly matches: FileSearchMatch[] }>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/files/search?${q.toString()}`,
+    );
+  }
+
   async getGitStatus(projectId: string): Promise<GitStatus> {
     return this.#request<GitStatus>('GET', `/v1/projects/${encodeURIComponent(projectId)}/git/status`);
   }
@@ -554,6 +598,16 @@ export class CoreApiClient {
       'POST',
       `/v1/projects/${encodeURIComponent(projectId)}/git/checkpoints`,
       { id },
+    );
+  }
+
+  async restoreGitCheckpoint(
+    projectId: string,
+    checkpointId: string,
+  ): Promise<{ readonly checkpointId: string; readonly commitSha: string }> {
+    return this.#request<{ readonly checkpointId: string; readonly commitSha: string }>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
     );
   }
 
@@ -698,6 +752,15 @@ export class CoreApiClient {
     return this.#request<{ readonly ok: true }>(
       'DELETE',
       `/v1/providers/native/${encodeURIComponent(providerId)}`,
+    );
+  }
+
+  async listNativeProviderModels(
+    providerId: string,
+  ): Promise<{ readonly providerId: string; readonly models: string[] }> {
+    return this.#request<{ readonly providerId: string; readonly models: string[] }>(
+      'GET',
+      `/v1/providers/native/${encodeURIComponent(providerId)}/models`,
     );
   }
 

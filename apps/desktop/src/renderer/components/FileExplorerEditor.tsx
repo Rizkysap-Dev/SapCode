@@ -1,17 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
-import { javascript } from '@codemirror/lang-javascript';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import type { FileEntry, Project } from '@sapcode/contracts';
-import type { CoreApiClient } from '../api.js';
+import type { CoreApiClient, FileSearchMatch } from '../api.js';
+import { getLanguageExtension } from '../editor-languages.js';
 import {
   IconChevronDown,
   IconChevronRight,
   IconFileCode,
   IconFolder,
   IconPanelLeft,
+  IconPencil,
+  IconPlus,
   IconRefresh,
+  IconSearch,
+  IconTrash,
   IconX,
 } from './Icons.js';
 
@@ -51,6 +55,7 @@ interface FileExplorerEditorProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
   readonly externalOpenRequest: { readonly path: string; readonly nonce: number } | null;
+  readonly searchFocusNonce?: number;
   readonly onError: (msg: string) => void;
   readonly onFileSaved?: () => void;
   readonly theme?: 'dark' | 'light';
@@ -63,9 +68,18 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
   const [activePath, setActivePath] = useState<string | null>(null);
   const [treeOpen, setTreeOpen] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [searchMode, setSearchMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatches, setSearchMatches] = useState<FileSearchMatch[]>([]);
+  const [searching, setSearching] = useState(false);
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeTab = tabs.find((t) => t.relativePath === activePath) ?? null;
 
@@ -127,6 +141,107 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
     }
   }, [props.externalOpenRequest?.nonce]);
 
+  useEffect(() => {
+    if ((props.searchFocusNonce ?? 0) > 0) {
+      setTreeOpen(true);
+      setSearchMode(true);
+      setTimeout(() => searchInputRef.current?.focus(), 0);
+    }
+  }, [props.searchFocusNonce]);
+
+  async function refreshTree(): Promise<void> {
+    const dirs = Array.from(expandedDirs);
+    if (!dirs.includes('.')) dirs.unshift('.');
+    await Promise.all(dirs.map((d) => loadDir(d)));
+  }
+
+  async function handleCreateFile(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !props.project) return;
+    const cleanPath = newFileName.trim().replace(/\\/gu, '/').replace(/^\/+/u, '');
+    if (!cleanPath) return;
+    try {
+      await props.api.writeFile(props.project.id, cleanPath, '');
+      setNewFileName('');
+      setNewFileOpen(false);
+      await refreshTree();
+      await openFile(cleanPath);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRenameSubmit(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !props.project || !renamingPath) return;
+    const nextPath = renameValue.trim().replace(/\\/gu, '/').replace(/^\/+/u, '');
+    if (!nextPath || nextPath === renamingPath) {
+      setRenamingPath(null);
+      return;
+    }
+    try {
+      const res = await props.api.renameFile(props.project.id, renamingPath, nextPath);
+      const nextName = res.toPath.split('/').pop() ?? res.toPath;
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.relativePath === res.fromPath
+            ? { ...t, relativePath: res.toPath, name: nextName }
+            : t,
+        ),
+      );
+      if (activePath === res.fromPath) {
+        setActivePath(res.toPath);
+      }
+      setRenamingPath(null);
+      await refreshTree();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleDeleteEntry(entry: FileEntry): Promise<void> {
+    if (!props.api || !props.project) return;
+    if (!window.confirm(`Delete "${entry.relativePath}" from workspace?`)) return;
+    try {
+      await props.api.deleteFile(props.project.id, entry.relativePath);
+      const prefix = `${entry.relativePath}/`;
+      setTabs((prev) => {
+        const remaining = prev.filter(
+          (t) => t.relativePath !== entry.relativePath && !t.relativePath.startsWith(prefix),
+        );
+        if (
+          activePath &&
+          (activePath === entry.relativePath || activePath.startsWith(prefix))
+        ) {
+          setActivePath(remaining[0]?.relativePath ?? null);
+        }
+        return remaining;
+      });
+      await refreshTree();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRunSearch(e?: React.FormEvent): Promise<void> {
+    e?.preventDefault();
+    if (!props.api || !props.project) return;
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchMatches([]);
+      return;
+    }
+    setSearching(true);
+    try {
+      const res = await props.api.searchFiles(props.project.id, q);
+      setSearchMatches(res.matches);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSearching(false);
+    }
+  }
+
   function toggleDir(dirPath: string): void {
     setExpandedDirs((prev) => {
       const next = new Set(prev);
@@ -183,6 +298,14 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
   }
 
   function closeTab(relPath: string): void {
+    const closing = tabs.find((t) => t.relativePath === relPath);
+    if (
+      closing &&
+      closing.draftContent !== closing.savedContent &&
+      !window.confirm(`Close "${closing.name}" with unsaved changes?`)
+    ) {
+      return;
+    }
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.relativePath === relPath);
       const next = prev.filter((t) => t.relativePath !== relPath);
@@ -211,7 +334,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
       doc: initialDoc,
       extensions: [
         basicSetup,
-        javascript({ typescript: true }),
+        getLanguageExtension(currentTab?.relativePath ?? ''),
         EditorView.theme({}, { dark: isDark }),
         syntaxHighlighting(isDark ? obsidianHighlightStyle : porcelainHighlightStyle),
         EditorView.editable.of(!isReadOnly),
@@ -255,21 +378,68 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
 
       return (
         <React.Fragment key={entry.relativePath}>
-          <button
-            type="button"
-            className={`tree-node-btn ${isSelected ? 'active' : ''}`}
-            style={{ paddingLeft: `${10 + depth * 14}px` }}
-            title={entry.relativePath}
-            onClick={() => (isDir ? toggleDir(entry.relativePath) : void openFile(entry.relativePath))}
-          >
-            <span className="tree-chevron">
-              {isDir ? (
-                isExpanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />
-              ) : null}
-            </span>
-            {isDir ? <IconFolder size={13} /> : <IconFileCode size={13} />}
-            <span className="tree-node-label">{entry.name}</span>
-          </button>
+          {renamingPath === entry.relativePath ? (
+            <form
+              className="tree-inline-form"
+              style={{ paddingLeft: `${10 + depth * 14}px` }}
+              onSubmit={(e) => void handleRenameSubmit(e)}
+            >
+              <input
+                type="text"
+                className="tree-inline-input mono"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRenamingPath(null);
+                }}
+                autoFocus
+                aria-label="Rename path"
+              />
+            </form>
+          ) : (
+            <div className={`tree-row-wrap ${isSelected ? 'active' : ''}`}>
+              <button
+                type="button"
+                className={`tree-node-btn ${isSelected ? 'active' : ''}`}
+                style={{ paddingLeft: `${10 + depth * 14}px` }}
+                title={entry.relativePath}
+                onClick={() =>
+                  isDir ? toggleDir(entry.relativePath) : void openFile(entry.relativePath)
+                }
+              >
+                <span className="tree-chevron">
+                  {isDir ? (
+                    isExpanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />
+                  ) : null}
+                </span>
+                {isDir ? <IconFolder size={13} /> : <IconFileCode size={13} />}
+                <span className="tree-node-label">{entry.name}</span>
+              </button>
+              <span className="tree-row-actions">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Rename"
+                  aria-label={`Rename ${entry.name}`}
+                  onClick={() => {
+                    setRenamingPath(entry.relativePath);
+                    setRenameValue(entry.relativePath);
+                  }}
+                >
+                  <IconPencil size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Delete"
+                  aria-label={`Delete ${entry.name}`}
+                  onClick={() => void handleDeleteEntry(entry)}
+                >
+                  <IconTrash size={11} />
+                </button>
+              </span>
+            </div>
+          )}
           {isDir && isExpanded ? renderTreeRows(entry.relativePath, depth + 1) : null}
         </React.Fragment>
       );
@@ -291,24 +461,108 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
       {treeOpen ? (
         <div className="recursive-tree">
           <div className="tree-toolbar">
-            <span className="section-label">FILES</span>
-            <button
-              type="button"
-              className="icon-btn"
-              title="Refresh workspace tree"
-              aria-label="Refresh file tree"
-              onClick={() => void loadDir('.')}
-            >
-              <IconRefresh size={12} />
-            </button>
+            <span className="section-label">{searchMode ? 'SEARCH' : 'FILES'}</span>
+            <div className="header-actions" style={{ gap: '4px' }}>
+              <button
+                type="button"
+                className={`icon-btn ${searchMode ? 'active' : ''}`}
+                title="Search workspace files (⌘⇧F)"
+                aria-label="Search workspace files"
+                onClick={() => {
+                  setSearchMode((prev) => !prev);
+                  setTimeout(() => searchInputRef.current?.focus(), 0);
+                }}
+              >
+                <IconSearch size={12} />
+              </button>
+              <button
+                type="button"
+                className={`icon-btn ${newFileOpen ? 'active' : ''}`}
+                title="New file"
+                aria-label="New file"
+                onClick={() => {
+                  setSearchMode(false);
+                  setNewFileOpen((prev) => !prev);
+                }}
+              >
+                <IconPlus size={12} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Refresh workspace tree"
+                aria-label="Refresh file tree"
+                onClick={() => void refreshTree()}
+              >
+                <IconRefresh size={12} />
+              </button>
+            </div>
           </div>
-          <div className="tree-scroll">
-            {props.project ? (
-              renderTreeRows('.', 0)
-            ) : (
-              <div className="tree-empty">Select a workspace</div>
-            )}
-          </div>
+
+          {newFileOpen ? (
+            <form className="tree-inline-form" onSubmit={(e) => void handleCreateFile(e)}>
+              <input
+                type="text"
+                className="tree-inline-input mono"
+                placeholder="path/to/file.ts"
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setNewFileOpen(false);
+                }}
+                autoFocus
+                aria-label="New file relative path"
+              />
+            </form>
+          ) : null}
+
+          {searchMode ? (
+            <div className="tree-search-pane">
+              <form className="tree-inline-form" onSubmit={(e) => void handleRunSearch(e)}>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  className="tree-inline-input mono"
+                  placeholder="Search text… (Enter)"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Workspace search query"
+                />
+              </form>
+              <div className="tree-scroll">
+                {searching ? (
+                  <div className="tree-empty">Searching…</div>
+                ) : searchMatches.length === 0 ? (
+                  <div className="tree-empty">
+                    {searchQuery.trim() ? 'No matches' : 'Type query & press Enter'}
+                  </div>
+                ) : (
+                  searchMatches.map((m, idx) => (
+                    <button
+                      key={`${m.relativePath}:${m.line}:${idx}`}
+                      type="button"
+                      className="tree-search-hit"
+                      onClick={() => void openFile(m.relativePath)}
+                      title={`${m.relativePath}:${m.line}`}
+                    >
+                      <span className="mono tree-search-path">
+                        {m.relativePath}:{m.line}
+                      </span>
+                      <span className="mono tree-search-snippet">{m.text}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="tree-scroll">
+              {props.project ? (
+                renderTreeRows('.', 0)
+              ) : (
+                <div className="tree-empty">Select a workspace</div>
+              )}
+            </div>
+          )}
         </div>
       ) : null}
 

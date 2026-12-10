@@ -47,6 +47,7 @@ export function App(): React.ReactElement {
     readonly path: string;
     readonly nonce: number;
   } | null>(null);
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0);
 
   const [ptyDockOpen, setPtyDockOpen] = useState(false);
   const [ptyDockHeight, setPtyDockHeight] = useState(210);
@@ -373,6 +374,12 @@ export function App(): React.ReactElement {
         e.preventDefault();
         setPaletteMode('commands');
         setPaletteOpen((prev) => !prev);
+      } else if (e.shiftKey && key === 'f') {
+        e.preventDefault();
+        setSection('workspace');
+        setInspectorOpen(true);
+        setDrawerTab('files');
+        setSearchFocusNonce((n) => n + 1);
       } else if (key === 'p') {
         e.preventDefault();
         openQuickFileModal();
@@ -854,6 +861,17 @@ export function App(): React.ReactElement {
                             setErrorMsg(err instanceof Error ? err.message : String(err));
                           }
                         }}
+                        onForkSession={async () => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            const forked = await api.forkSession(activeSession.id);
+                            setSessions((prev) => [forked, ...prev]);
+                            setSelectedSessionId(forked.id);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
                       />
                     </div>
 
@@ -886,6 +904,7 @@ export function App(): React.ReactElement {
                           theme={theme}
                           forcedTab={drawerTab}
                           externalOpenRequest={externalOpenReq}
+                          searchFocusNonce={searchFocusNonce}
                           onOpenFileInEditor={openFileInEditor}
                           onGitStatusUpdated={setGitStatus}
                           onAgentsChanged={refreshAgents}

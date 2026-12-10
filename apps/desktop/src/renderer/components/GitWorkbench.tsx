@@ -120,6 +120,9 @@ function parseUnifiedDiffLines(raw: string): ParsedDiffLine[] {
       out.push({ kind: 'hunk', oldNum: '', newNum: '', text: line });
     } else if (
       line.startsWith('diff --git ') ||
+      line.startsWith('new file mode ') ||
+      line.startsWith('deleted file mode ') ||
+      line.startsWith('Binary files ') ||
       line.startsWith('index ') ||
       line.startsWith('--- ') ||
       line.startsWith('+++ ')
@@ -281,6 +284,27 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
       await refreshAll(viewStaged, selectedFile);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRestoreCheckpoint(checkpointId: string): Promise<void> {
+    if (!props.api || !props.project) return;
+    if (
+      !window.confirm(
+        `Restore checkpoint "${checkpointId}" into the working tree? Working-tree changes tracked by that checkpoint will be overwritten.`,
+      )
+    ) {
+      return;
+    }
+    setBusyPath(checkpointId);
+    try {
+      await props.api.restoreGitCheckpoint(props.project.id, checkpointId);
+      setSelectedFile(null);
+      await refreshAll(viewStaged, null);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyPath(null);
     }
   }
 
@@ -590,10 +614,22 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
           </button>
         </form>
         <div className="checkpoint-list">
-          {checkpoints.slice(0, 6).map((cp) => (
+          {checkpoints.slice(0, 10).map((cp) => (
             <div key={cp.refName} className="checkpoint-row mono">
               <span>{cp.id}</span>
-              <span className="muted">{cp.commitSha.slice(0, 7)}</span>
+              <span className="header-actions" style={{ gap: '6px' }}>
+                <span className="muted">{cp.commitSha.slice(0, 7)}</span>
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  disabled={busyPath === cp.id}
+                  onClick={() => void handleRestoreCheckpoint(cp.id)}
+                  title={`Restore ${cp.id} to working tree`}
+                >
+                  <IconRotateCcw size={11} />
+                  <span>Restore</span>
+                </button>
+              </span>
             </div>
           ))}
         </div>

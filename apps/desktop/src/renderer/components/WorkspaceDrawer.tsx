@@ -38,6 +38,7 @@ interface WorkspaceDrawerProps {
   readonly onToggleTheme?: () => void;
   readonly onEmergencyStop?: () => void;
   readonly externalOpenRequest?: { readonly path: string; readonly nonce: number } | null;
+  readonly searchFocusNonce?: number;
   readonly onOpenFileInEditor?: (relativePath: string) => void;
   readonly onGitStatusUpdated?: (status: GitStatus | null) => void;
   readonly onAgentsChanged?: () => void;
@@ -145,6 +146,9 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
           api={props.api}
           project={props.project}
           externalOpenRequest={props.externalOpenRequest ?? null}
+          {...(props.searchFocusNonce !== undefined
+            ? { searchFocusNonce: props.searchFocusNonce }
+            : {})}
           {...(props.theme !== undefined ? { theme: props.theme } : {})}
           onError={props.onError}
         />
