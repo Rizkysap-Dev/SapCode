@@ -9,6 +9,7 @@ import type {
   ContextEntryKind,
   CreateCustomAcpProviderInput,
   CreateCustomAgentInput,
+  CreateGitPrInput,
   CreateMcpServerInput,
   CreateNativeProviderInput,
   CreateOrchestrationRunInput,
@@ -20,17 +21,24 @@ import type {
   CustomAgentExportBundle,
   DiagnosticsBundle,
   EventEnvelopeV1,
+  ExternalSessionSource,
+  ExternalSessionSummary,
   FileEntry,
+  GenerateCommitMessageResponse,
   GitBranchInfo,
   GitCheckpoint,
   GitCommitInput,
   GitCommitResult,
   GitDiffResult,
   GitLogEntry,
+  GitPrStatusResponse,
+  GitPullRequestInfo,
   GitStatus,
   HandoffBundle,
   HealthResponse,
   ImageAttachment,
+  ImportExternalSessionInput,
+  ImportExternalSessionResponse,
   McpHealthResult,
   McpServer,
   MemoryEntryView,
@@ -852,6 +860,48 @@ export class CoreApiClient {
       'POST',
       `/v1/sessions/${encodeURIComponent(sessionId)}/steer`,
       { prompt },
+    );
+  }
+
+  async listExternalSessions(source?: ExternalSessionSource): Promise<ExternalSessionSummary[]> {
+    const query = source ? `?source=${encodeURIComponent(source)}` : '';
+    return this.#request<ExternalSessionSummary[]>('GET', `/v1/external-sessions${query}`);
+  }
+
+  async importExternalSession(
+    projectId: string,
+    input: ImportExternalSessionInput,
+  ): Promise<ImportExternalSessionResponse> {
+    return this.#request<ImportExternalSessionResponse>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/sessions/import-external`,
+      input,
+    );
+  }
+
+  async generateCommitMessage(
+    projectId: string,
+    staged?: boolean,
+  ): Promise<GenerateCommitMessageResponse> {
+    return this.#request<GenerateCommitMessageResponse>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/commit-message`,
+      staged !== undefined ? { staged } : {},
+    );
+  }
+
+  async getGitPrStatus(projectId: string): Promise<GitPrStatusResponse> {
+    return this.#request<GitPrStatusResponse>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/pr`,
+    );
+  }
+
+  async createGitPr(projectId: string, input: CreateGitPrInput): Promise<GitPullRequestInfo> {
+    return this.#request<GitPullRequestInfo>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/pr`,
+      input,
     );
   }
 

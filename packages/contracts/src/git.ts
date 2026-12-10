@@ -104,3 +104,54 @@ export const GitApplyHunkInputSchema = z.object({
   action: z.enum(['stage', 'unstage', 'discard']),
 });
 export type GitApplyHunkInput = z.infer<typeof GitApplyHunkInputSchema>;
+
+export const GitPrCheckSchema = z.object({
+  name: z.string().min(1),
+  status: z.string().min(1),
+  conclusion: z.string().optional(),
+});
+export type GitPrCheck = z.infer<typeof GitPrCheckSchema>;
+
+export const GitPullRequestInfoSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string().min(1),
+  url: z.string().url(),
+  state: z.string().min(1),
+  isDraft: z.boolean(),
+  headRefName: z.string().min(1),
+  baseRefName: z.string().min(1),
+  reviewDecision: z.string().optional(),
+  mergeable: z.string().optional(),
+  checks: z.array(GitPrCheckSchema),
+});
+export type GitPullRequestInfo = z.infer<typeof GitPullRequestInfoSchema>;
+
+export const GitPrStatusResponseSchema = z.object({
+  ghAvailable: z.boolean(),
+  authenticated: z.boolean(),
+  branch: z.string().nullable(),
+  pr: GitPullRequestInfoSchema.nullable(),
+  diagnostic: z.string().optional(),
+});
+export type GitPrStatusResponse = z.infer<typeof GitPrStatusResponseSchema>;
+
+export const CreateGitPrInputSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  body: z.string().max(16_000).default(''),
+  base: z.string().trim().min(1).max(200).optional(),
+  draft: z.boolean().default(false),
+});
+export type CreateGitPrInput = z.infer<typeof CreateGitPrInputSchema>;
+
+export const GenerateCommitMessageInputSchema = z.object({
+  staged: z.boolean().optional(),
+});
+export type GenerateCommitMessageInput = z.infer<typeof GenerateCommitMessageInputSchema>;
+
+export const GenerateCommitMessageResponseSchema = z.object({
+  message: z.string().min(1),
+  staged: z.boolean(),
+  filesChanged: z.number().int().nonnegative(),
+  source: z.enum(['heuristic', 'ai']),
+});
+export type GenerateCommitMessageResponse = z.infer<typeof GenerateCommitMessageResponseSchema>;

@@ -6,6 +6,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconDatabase,
+  IconDownload,
   IconFolder,
   IconFolderPlus,
   IconGitBranch,
@@ -58,6 +59,7 @@ interface SidebarProps {
   readonly onToggleSidebar: () => void;
   readonly onToggleTheme: () => void;
   readonly onEmergencyStop: () => void;
+  readonly onOpenImportExternal?: () => void;
   readonly agents: readonly AgentDescriptor[];
 }
 
@@ -244,15 +246,28 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                       <div className="sb-nested-threads">
                         <div className="sb-sub-hdr">
                           <span>Threads ({props.sessions.length})</span>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Configure new thread"
-                            aria-label="Toggle custom new thread form"
-                            onClick={() => setShowNewSessionForm((prev) => !prev)}
-                          >
-                            <IconPlus size={11} />
-                          </button>
+                          <span className="header-actions" style={{ gap: '4px' }}>
+                            {props.onOpenImportExternal ? (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Import session from Codex or Claude Code"
+                                aria-label="Import external CLI session"
+                                onClick={props.onOpenImportExternal}
+                              >
+                                <IconDownload size={11} />
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="Configure new thread"
+                              aria-label="Toggle custom new thread form"
+                              onClick={() => setShowNewSessionForm((prev) => !prev)}
+                            >
+                              <IconPlus size={11} />
+                            </button>
+                          </span>
                         </div>
 
                         {showNewSessionForm ? (

@@ -109,9 +109,13 @@ export class SessionRunner {
     const runId = `run_${crypto.randomUUID()}`;
     const correlationId = `cor_${crypto.randomUUID()}`;
 
+    let autoCheckpointId: string | undefined;
     if (fs.existsSync(path.join(project.rootPath, '.git'))) {
       const checkpointId = `auto-${runId.slice(4, 16)}`;
-      await createHiddenCheckpoint(project.rootPath, checkpointId).catch(() => undefined);
+      const created = await createHiddenCheckpoint(project.rootPath, checkpointId).catch(() => null);
+      if (created) {
+        autoCheckpointId = checkpointId;
+      }
     }
 
     const ensureKey = `${sessionId}:${adapter.runtimeId}`;
@@ -221,6 +225,7 @@ export class SessionRunner {
           skillsApplied: activeSkills.skillNames,
           ...(mentionedIncluded.length > 0 ? { mentionedFiles: mentionedIncluded } : {}),
           ...(attachmentNames.length > 0 ? { attachmentNames } : {}),
+          ...(autoCheckpointId !== undefined ? { checkpointId: autoCheckpointId } : {}),
         },
       },
       { nextStatus: 'running' },

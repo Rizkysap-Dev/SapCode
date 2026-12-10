@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { VaultCredentialRefSchema } from './extensions.js';
+import { SessionSchema } from './projects.js';
 import { CapabilityMatrixSchema } from './rpc.js';
 
 export const AgentProtocolSchema = z.enum([
@@ -189,3 +190,33 @@ export const AgentDescriptorSchema = z.object({
   loginCommand: z.array(z.string().min(1)).optional(),
 });
 export type AgentDescriptor = z.infer<typeof AgentDescriptorSchema>;
+
+export const ExternalSessionSourceSchema = z.enum(['codex', 'claude']);
+export type ExternalSessionSource = z.infer<typeof ExternalSessionSourceSchema>;
+
+export const ExternalSessionSummarySchema = z.object({
+  externalId: z.string().min(1),
+  source: ExternalSessionSourceSchema,
+  title: z.string().min(1),
+  cwd: z.string().optional(),
+  updatedAt: z.string().datetime(),
+  messageCount: z.number().int().nonnegative(),
+  filePath: z.string().min(1),
+});
+export type ExternalSessionSummary = z.infer<typeof ExternalSessionSummarySchema>;
+
+export const ImportExternalSessionInputSchema = z.object({
+  source: ExternalSessionSourceSchema,
+  externalId: z.string().min(1),
+  targetRuntimeId: z.string().min(1).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+});
+export type ImportExternalSessionInput = z.infer<typeof ImportExternalSessionInputSchema>;
+
+export const ImportExternalSessionResponseSchema = z.object({
+  session: SessionSchema,
+  importedMessages: z.number().int().nonnegative(),
+  source: ExternalSessionSourceSchema,
+  externalId: z.string().min(1),
+});
+export type ImportExternalSessionResponse = z.infer<typeof ImportExternalSessionResponseSchema>;

@@ -12,6 +12,7 @@ import type {
 import { CoreApiClient, type DesktopCoreConnection, type SendTurnRequestInput } from './api.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette.js';
+import { ExternalImportModal } from './components/ExternalImportModal.js';
 import {
   IconFileCode,
   IconGitBranch,
@@ -56,6 +57,7 @@ export function App(): React.ReactElement {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'commands' | 'files'>('commands');
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       return localStorage.getItem('sapcode:theme') === 'light' ? 'light' : 'dark';
@@ -683,6 +685,7 @@ export function App(): React.ReactElement {
               onToggleSidebar={() => setSidebarOpen(false)}
               onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               onEmergencyStop={handleEmergencyStop}
+              onOpenImportExternal={() => setImportModalOpen(true)}
               agents={agents}
             />
             <div
@@ -922,6 +925,26 @@ export function App(): React.ReactElement {
                           return res.models;
                         }}
                         onStartProviderLogin={handleStartProviderLogin}
+                        onSteerSession={async (steerPrompt) => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            await api.steerSession(activeSession.id, steerPrompt);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onRestoreCheckpoint={async (checkpointId) => {
+                          if (!api || !activeProject) return;
+                          setErrorMsg(null);
+                          try {
+                            await api.restoreGitCheckpoint(activeProject.id, checkpointId);
+                            const nextStatus = await api.getGitStatus(activeProject.id).catch(() => null);
+                            setGitStatus(nextStatus);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
                       />
                     </div>
 
@@ -1044,6 +1067,21 @@ export function App(): React.ReactElement {
         files={fileIndex}
         onSelectFile={openFileInEditor}
         onClose={() => setPaletteOpen(false)}
+      />
+
+      <ExternalImportModal
+        open={importModalOpen}
+        api={api}
+        projectId={selectedProjectId}
+        onImported={async (newSessionId) => {
+          if (api && selectedProjectId) {
+            await refreshProjectData(api, selectedProjectId);
+          }
+          setSelectedSessionId(newSessionId);
+          setSection('workspace');
+        }}
+        onClose={() => setImportModalOpen(false)}
+        onError={(msg) => setErrorMsg(msg)}
       />
 
       {errorMsg ? (

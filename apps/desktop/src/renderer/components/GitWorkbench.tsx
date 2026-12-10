@@ -4,6 +4,7 @@ import type {
   GitCheckpoint,
   GitDiffResult,
   GitLogEntry,
+  GitPrStatusResponse,
   GitStatus,
   Project,
   WorktreeInfo,
@@ -12,11 +13,13 @@ import type { CoreApiClient } from '../api.js';
 import {
   IconCheck,
   IconColumns,
+  IconExternalLink,
   IconFileCode,
   IconGitBranch,
   IconPlus,
   IconRefresh,
   IconRotateCcw,
+  IconSparkles,
 } from './Icons.js';
 
 interface GitWorkbenchProps {
@@ -206,6 +209,12 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
   const [discardConfirmPath, setDiscardConfirmPath] = useState<string | null>(null);
   const [checkpointInput, setCheckpointInput] = useState('');
   const [busyPath, setBusyPath] = useState<string | null>(null);
+  const [generatingMsg, setGeneratingMsg] = useState(false);
+  const [prStatus, setPrStatus] = useState<GitPrStatusResponse | null>(null);
+  const [prTitle, setPrTitle] = useState('');
+  const [prBody, setPrBody] = useState('');
+  const [prDraft, setPrDraft] = useState(false);
+  const [creatingPr, setCreatingPr] = useState(false);
 
   async function refreshAll(overrideStaged = viewStaged, overrideFile = selectedFile): Promise<void> {
     if (!props.api || !props.project) return;
@@ -223,6 +232,10 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
       setBranches(brs);
       setCommitLog(log);
       props.onStatusUpdated?.(st);
+      void props.api
+        .getGitPrStatus(props.project.id)
+        .then(setPrStatus)
+        .catch(() => setPrStatus(null));
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
     }
@@ -232,6 +245,7 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
     setStatus(null);
     setDiffResult(null);
     setCheckpoints([]);
+    setPrStatus(null);
     setSelectedFile(null);
     if (props.api && props.project) {
       void refreshAll(viewStaged, null);
@@ -321,6 +335,44 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
       props.onError(err instanceof Error ? err.message : String(err));
     } finally {
       setCommitting(false);
+    }
+  }
+
+  async function handleGenerateCommitMessage(): Promise<void> {
+    if (!props.api || !props.project) return;
+    setGeneratingMsg(true);
+    try {
+      const res = await props.api.generateCommitMessage(
+        props.project.id,
+        stagedFiles.length > 0,
+      );
+      setCommitMsg(res.message);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGeneratingMsg(false);
+    }
+  }
+
+  async function handleCreatePr(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !props.project || !prTitle.trim()) return;
+    setCreatingPr(true);
+    try {
+      await props.api.createGitPr(props.project.id, {
+        title: prTitle.trim(),
+        body: prBody.trim(),
+        draft: prDraft,
+      });
+      setPrTitle('');
+      setPrBody('');
+      setPrDraft(false);
+      const nextPr = await props.api.getGitPrStatus(props.project.id);
+      setPrStatus(nextPr);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingPr(false);
     }
   }
 
@@ -839,6 +891,17 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
           onChange={(e) => setCommitMsg(e.target.value)}
         />
         <button
+          type="button"
+          className="btn-secondary btn-xs"
+          title="Generate commit message from diff"
+          aria-label="Generate commit message"
+          disabled={generatingMsg || !status || status.files.length === 0}
+          onClick={() => void handleGenerateCommitMessage()}
+        >
+          <IconSparkles size={11} />
+          <span>{generatingMsg ? '...' : 'Generate'}</span>
+        </button>
+        <button
           type="submit"
           className="btn-cta btn-xs"
           disabled={committing || stagedFiles.length === 0 || !commitMsg.trim()}
@@ -894,6 +957,85 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
               <span className="muted commit-author">{entry.author}</span>
             </div>
           ))}
+        </div>
+      </details>
+
+      <details className="git-checkpoints">
+        <summary>
+          Pull Request {prStatus?.pr ? `(#${prStatus.pr.number} · ${prStatus.pr.state})` : ''}
+        </summary>
+        <div className="checkpoint-list">
+          {!prStatus ? (
+            <div className="item-sub">Checking GitHub CLI (gh) status…</div>
+          ) : prStatus.pr ? (
+            <div className="pr-card">
+              <div className="item-row">
+                <strong>
+                  #{prStatus.pr.number} {prStatus.pr.title}
+                </strong>
+                <a
+                  href={prStatus.pr.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-secondary btn-xs"
+                  title="Open PR on GitHub"
+                >
+                  <IconExternalLink size={11} />
+                  <span>Open</span>
+                </a>
+              </div>
+              <div className="item-sub mono">
+                {prStatus.pr.headRefName} → {prStatus.pr.baseRefName}
+                {prStatus.pr.isDraft ? ' · DRAFT' : ''}
+                {prStatus.pr.reviewDecision ? ` · review: ${prStatus.pr.reviewDecision}` : ''}
+              </div>
+              {prStatus.pr.checks.length > 0 ? (
+                <div className="mcp-tool-chips" style={{ marginTop: '4px' }}>
+                  {prStatus.pr.checks.slice(0, 8).map((c) => (
+                    <span key={c.name} className="tool-chip mono">
+                      {c.name}: {c.conclusion || c.status}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : prStatus.ghAvailable && prStatus.authenticated ? (
+            <form className="stack-form" onSubmit={(e) => void handleCreatePr(e)}>
+              <input
+                aria-label="Pull Request title"
+                placeholder="PR title..."
+                value={prTitle}
+                onChange={(e) => setPrTitle(e.target.value)}
+              />
+              <input
+                aria-label="Pull Request description"
+                placeholder="Summary / body (optional)..."
+                value={prBody}
+                onChange={(e) => setPrBody(e.target.value)}
+              />
+              <div className="item-row">
+                <label className="header-actions item-sub" style={{ gap: '6px' }}>
+                  <input
+                    type="checkbox"
+                    checked={prDraft}
+                    onChange={(e) => setPrDraft(e.target.checked)}
+                  />
+                  <span>Draft PR</span>
+                </label>
+                <button
+                  type="submit"
+                  className="btn-cta btn-xs"
+                  disabled={creatingPr || !prTitle.trim()}
+                >
+                  {creatingPr ? 'Creating…' : 'Create PR'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="item-sub">
+              {prStatus.diagnostic ?? 'GitHub PR status unavailable for this repository.'}
+            </div>
+          )}
         </div>
       </details>
     </div>

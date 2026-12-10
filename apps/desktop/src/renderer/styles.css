@@ -4150,3 +4150,39 @@ textarea:focus {
   justify-content: space-between;
   gap: 10px;
 }
+
+.import-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.import-row:last-child {
+  border-bottom: none;
+}
+
+.import-row:hover {
+  background: var(--bg-panel);
+}
+
+.import-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-well);
+  border: 1px solid var(--line-hairline);
+}

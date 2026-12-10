@@ -22,6 +22,7 @@ import {
   IconGitBranch,
   IconPaperclip,
   IconRefresh,
+  IconRotateCcw,
   IconShield,
   IconStop,
   IconTerminal,
@@ -57,6 +58,8 @@ interface ChatPanelProps {
   readonly onListProjectFiles?: () => Promise<string[]>;
   readonly onListAgentModels?: (runtimeId: string) => Promise<AgentModelOption[]>;
   readonly onStartProviderLogin?: (runtimeId: string) => Promise<void>;
+  readonly onSteerSession?: (prompt: string) => Promise<void>;
+  readonly onRestoreCheckpoint?: (checkpointId: string) => Promise<void>;
 }
 
 interface PendingApprovalView {
@@ -83,6 +86,8 @@ type TimelineItem =
       readonly text: string;
       readonly mentionedFiles?: readonly string[];
       readonly attachmentNames?: readonly string[];
+      readonly checkpointId?: string;
+      readonly steered?: boolean;
     }
   | {
       readonly kind: 'assistant';
@@ -155,6 +160,11 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
       const attachmentNames = Array.isArray(ev.payload.attachmentNames)
         ? ev.payload.attachmentNames.filter((v): v is string => typeof v === 'string')
         : undefined;
+      const checkpointId =
+        typeof ev.payload.checkpointId === 'string' && ev.payload.checkpointId.trim()
+          ? ev.payload.checkpointId.trim()
+          : undefined;
+      const steered = ev.payload.steered === true;
       items.push({
         kind: 'user',
         id: ev.eventId,
@@ -162,6 +172,8 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
         text,
         ...(mentionedFiles && mentionedFiles.length > 0 ? { mentionedFiles } : {}),
         ...(attachmentNames && attachmentNames.length > 0 ? { attachmentNames } : {}),
+        ...(checkpointId !== undefined ? { checkpointId } : {}),
+        ...(steered ? { steered: true } : {}),
       });
       continue;
     }
@@ -589,10 +601,27 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     setUserScrolledUp(false);
   }
 
+  async function handleSteer(): Promise<void> {
+    const trimmed = prompt.trim();
+    if (!trimmed || !props.session || !props.onSteerSession || sending) return;
+    setSending(true);
+    try {
+      await props.onSteerSession(trimmed);
+      setPrompt('');
+      setUserScrolledUp(false);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function handleSubmit(e?: React.FormEvent): Promise<void> {
     if (e) e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || !props.session || sending) return;
+    if (isRunning && props.onSteerSession && props.session.runtimeId === 'codex') {
+      await handleSteer();
+      return;
+    }
     setSending(true);
     const inlineMentions: string[] = [];
     const tokenMatches = trimmed.matchAll(/@([^\s@]+)/gu);
@@ -729,9 +758,32 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 <div key={item.id} className="msg-row">
                   <div className="msg-user">
                     <div className="msg-header">
-                      <span>You</span>
+                      <span className="header-actions" style={{ gap: '6px' }}>
+                        <span>You</span>
+                        {item.steered ? <span className="tool-chip mono">steered</span> : null}
+                      </span>
                       <span className="header-actions" style={{ gap: '6px' }}>
                         <span>#{item.seq}</span>
+                        {item.checkpointId && props.onRestoreCheckpoint ? (
+                          <button
+                            type="button"
+                            className="msg-action-btn"
+                            title={`Rewind workspace to checkpoint ${item.checkpointId}`}
+                            aria-label={`Rewind to checkpoint ${item.checkpointId}`}
+                            disabled={sending || isRunning}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Restore workspace to checkpoint before turn #${item.seq} (${item.checkpointId})? Uncommitted changes may be overwritten.`,
+                                )
+                              ) {
+                                void props.onRestoreCheckpoint?.(item.checkpointId!);
+                              }
+                            }}
+                          >
+                            <IconRotateCcw size={11} />
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="msg-action-btn"
@@ -1084,14 +1136,27 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                   <option value="max">Effort: Max</option>
                 </select>
                 {isRunning ? (
-                  <button
-                    type="button"
-                    className="btn-danger-ghost btn-xs"
-                    onClick={() => void props.onCancelSession()}
-                  >
-                    <IconStop size={11} />
-                    <span>Stop</span>
-                  </button>
+                  <>
+                    {props.onSteerSession && props.session.runtimeId === 'codex' && prompt.trim() ? (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-xs"
+                        disabled={sending}
+                        title="Steer running turn with this follow-up instruction"
+                        onClick={() => void handleSteer()}
+                      >
+                        Steer
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn-danger-ghost btn-xs"
+                      onClick={() => void props.onCancelSession()}
+                    >
+                      <IconStop size={11} />
+                      <span>Stop</span>
+                    </button>
+                  </>
                 ) : null}
                 <button
                   type="submit"

@@ -1,0 +1,335 @@
+import { spawn } from 'node:child_process';
+import type {
+  CreateGitPrInput,
+  GitPrCheck,
+  GitPrStatusResponse,
+  GitPullRequestInfo,
+  GitStatus,
+} from '@sapcode/contracts';
+import { getGitStatus, GitOperationError } from './driver.js';
+
+function inferCommitScope(files: readonly string[]): string | undefined {
+  const scopes = new Set<string>();
+  for (const file of files) {
+    const parts = file.split('/').filter(Boolean);
+    if ((parts[0] === 'packages' || parts[0] === 'apps' || parts[0] === 'native') && parts[1]) {
+      scopes.add(parts[1]);
+    } else if (parts[0] === 'scripts' || parts[0] === 'docs') {
+      scopes.add(parts[0]);
+    }
+  }
+  if (scopes.size === 1) {
+    return Array.from(scopes)[0];
+  }
+  return undefined;
+}
+
+/**
+ * Generates a concise conventional commit message from the current git diff and file status.
+ */
+export function synthesizeCommitMessage(
+  diff: string,
+  status: GitStatus,
+  staged: boolean,
+): string {
+  const targetFiles = status.files.filter((f) =>
+    staged ? f.indexStatus !== ' ' && f.indexStatus !== '?' : true,
+  );
+  const paths = targetFiles.map((f) => f.path);
+  if (paths.length === 0) {
+    return 'chore: update repository changes';
+  }
+
+  const allDocs = paths.every((p) => p.endsWith('.md') || p.startsWith('docs/'));
+  const allTests = paths.every(
+    (p) => p.includes('__tests__/') || /\.(test|spec)\.[cm]?[jt]sx?$/u.test(p),
+  );
+  const hasAdded = targetFiles.some(
+    (f) => f.indexStatus === 'A' || f.worktreeStatus === '?' || f.indexStatus === '?',
+  );
+  const allDeleted = targetFiles.every(
+    (f) => f.indexStatus === 'D' || f.worktreeStatus === 'D',
+  );
+  const lowerDiff = diff.toLowerCase();
+  const hasFixSignal =
+    /\b(?:fix|bug|error|guard|prevent|hotfix|crash|fallback)\b/iu.test(lowerDiff) ||
+    paths.some((p) => /\bfix\b/iu.test(p));
+
+  let addedLines = 0;
+  let removedLines = 0;
+  for (const line of diff.split(/\r?\n/u)) {
+    if (line.startsWith('+') && !line.startsWith('+++')) addedLines += 1;
+    if (line.startsWith('-') && !line.startsWith('---')) removedLines += 1;
+  }
+
+  let type = 'chore';
+  if (allDocs) {
+    type = 'docs';
+  } else if (allTests) {
+    type = 'test';
+  } else if (allDeleted) {
+    type = 'refactor';
+  } else if (hasAdded) {
+    type = 'feat';
+  } else if (hasFixSignal && addedLines <= 60) {
+    type = 'fix';
+  } else if (addedLines > removedLines) {
+    type = 'feat';
+  }
+
+  const scope = inferCommitScope(paths);
+  const prefix = scope ? `${type}(${scope}):` : `${type}:`;
+  const basenames = paths.map((p) => p.split('/').pop() ?? p);
+  const verb = allDeleted ? 'remove' : hasAdded && targetFiles.every((f) => f.indexStatus === 'A' || f.worktreeStatus === '?') ? 'add' : 'update';
+
+  let subject: string;
+  if (basenames.length === 1) {
+    subject = `${prefix} ${verb} ${basenames[0]}`;
+  } else if (basenames.length === 2) {
+    const candidate = `${prefix} ${verb} ${basenames[0]} and ${basenames[1]}`;
+    subject = candidate.length <= 72 ? candidate : `${prefix} ${verb} 2 files`;
+  } else {
+    subject = `${prefix} ${verb} ${basenames.length} files`;
+  }
+
+  return subject.slice(0, 72);
+}
+
+interface RawPrCheck {
+  readonly name?: unknown;
+  readonly context?: unknown;
+  readonly status?: unknown;
+  readonly state?: unknown;
+  readonly conclusion?: unknown;
+}
+
+export function parseGhPrJson(raw: string): GitPullRequestInfo | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const number = typeof parsed.number === 'number' ? parsed.number : Number(parsed.number);
+  const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+  const url = typeof parsed.url === 'string' ? parsed.url.trim() : '';
+  const state = typeof parsed.state === 'string' ? parsed.state.trim() : 'OPEN';
+  const headRefName = typeof parsed.headRefName === 'string' ? parsed.headRefName.trim() : '';
+  const baseRefName = typeof parsed.baseRefName === 'string' ? parsed.baseRefName.trim() : 'main';
+  if (!Number.isFinite(number) || number <= 0 || !title || !url || !headRefName) {
+    return null;
+  }
+
+  const checksRaw = Array.isArray(parsed.statusCheckRollup)
+    ? (parsed.statusCheckRollup as RawPrCheck[])
+    : [];
+  const checks: GitPrCheck[] = [];
+  for (const item of checksRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const name =
+      typeof item.name === 'string' && item.name.trim()
+        ? item.name.trim()
+        : typeof item.context === 'string' && item.context.trim()
+          ? item.context.trim()
+          : '';
+    if (!name) continue;
+    const status =
+      typeof item.status === 'string' && item.status.trim()
+        ? item.status.trim()
+        : typeof item.state === 'string' && item.state.trim()
+          ? item.state.trim()
+          : 'UNKNOWN';
+    const conclusion =
+      typeof item.conclusion === 'string' && item.conclusion.trim()
+        ? item.conclusion.trim()
+        : undefined;
+    checks.push({
+      name,
+      status,
+      ...(conclusion !== undefined ? { conclusion } : {}),
+    });
+  }
+
+  return {
+    number,
+    title,
+    url,
+    state,
+    isDraft: parsed.isDraft === true,
+    headRefName,
+    baseRefName,
+    ...(typeof parsed.reviewDecision === 'string' && parsed.reviewDecision.trim()
+      ? { reviewDecision: parsed.reviewDecision.trim() }
+      : {}),
+    ...(typeof parsed.mergeable === 'string' && parsed.mergeable.trim()
+      ? { mergeable: parsed.mergeable.trim() }
+      : {}),
+    checks,
+  };
+}
+
+function execGh(
+  cwd: string,
+  command: string,
+  args: readonly string[],
+  timeoutMs = 5_000,
+): Promise<{
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
+}> {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const child = spawn(command, [...args], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env },
+    });
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      resolve({
+        exitCode: null,
+        stdout,
+        stderr,
+        errorCode: 'ETIMEDOUT',
+        errorMessage: `gh timed out after ${timeoutMs}ms`,
+      });
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        exitCode: null,
+        stdout,
+        stderr,
+        ...(err.code ? { errorCode: err.code } : {}),
+        errorMessage: err.message,
+      });
+    });
+    child.on('exit', (exitCode) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ exitCode, stdout, stderr });
+    });
+  });
+}
+
+export async function getPullRequestStatus(
+  repoRoot: string,
+  ghCommand = 'gh',
+): Promise<GitPrStatusResponse> {
+  const status = await getGitStatus(repoRoot).catch(() => null);
+  const branch = status?.branch ?? null;
+
+  const ver = await execGh(repoRoot, ghCommand, ['--version'], 3_000);
+  if (ver.errorCode === 'ENOENT' || ver.exitCode === null) {
+    return {
+      ghAvailable: false,
+      authenticated: false,
+      branch,
+      pr: null,
+      diagnostic: 'GitHub CLI (gh) not found on PATH.',
+    };
+  }
+
+  const view = await execGh(
+    repoRoot,
+    ghCommand,
+    [
+      'pr',
+      'view',
+      '--json',
+      'number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,mergeable,statusCheckRollup',
+    ],
+    5_000,
+  );
+  if (view.exitCode === 0) {
+    return {
+      ghAvailable: true,
+      authenticated: true,
+      branch,
+      pr: parseGhPrJson(view.stdout),
+    };
+  }
+
+  const errText = (view.stderr || view.stdout || view.errorMessage || '').trim();
+  if (/not logged|auth login|authentication/iu.test(errText)) {
+    return {
+      ghAvailable: true,
+      authenticated: false,
+      branch,
+      pr: null,
+      diagnostic: 'Run `gh auth login` to enable PR status & creation.',
+    };
+  }
+
+  return {
+    ghAvailable: true,
+    authenticated: true,
+    branch,
+    pr: null,
+    ...(errText ? { diagnostic: errText } : {}),
+  };
+}
+
+export async function createPullRequest(
+  repoRoot: string,
+  input: CreateGitPrInput,
+  ghCommand = 'gh',
+): Promise<GitPullRequestInfo> {
+  const args = [
+    'pr',
+    'create',
+    '--title',
+    input.title,
+    '--body',
+    input.body,
+    ...(input.base ? ['--base', input.base] : []),
+    ...(input.draft ? ['--draft'] : []),
+  ];
+  const created = await execGh(repoRoot, ghCommand, args, 15_000);
+  if (created.exitCode !== 0) {
+    throw new GitOperationError(
+      'GIT_COMMAND_FAILED',
+      (created.stderr || created.stdout || created.errorMessage || 'gh pr create failed').trim(),
+    );
+  }
+
+  const refreshed = await getPullRequestStatus(repoRoot, ghCommand);
+  if (refreshed.pr) {
+    return refreshed.pr;
+  }
+
+  const urlMatch = created.stdout.match(/https:\/\/\S+/u);
+  const prUrl = urlMatch?.[0] ?? 'https://github.com';
+  const numMatch = prUrl.match(/\/pull\/(\d+)/u);
+  const prNumber = numMatch?.[1] ? Number(numMatch[1]) : 1;
+  return {
+    number: prNumber,
+    title: input.title,
+    url: prUrl,
+    state: 'OPEN',
+    isDraft: input.draft,
+    headRefName: refreshed.branch ?? 'HEAD',
+    baseRefName: input.base ?? 'main',
+    checks: [],
+  };
+}

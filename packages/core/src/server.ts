@@ -10,6 +10,7 @@ import {
   CreateContextEntryInputSchema,
   CreateCustomAcpProviderInputSchema,
   CreateCustomAgentInputSchema,
+  CreateGitPrInputSchema,
   CreateHandoffInputSchema,
   CreateMcpServerInputSchema,
   CreateMemoryEntryInputSchema,
@@ -25,11 +26,14 @@ import {
   CustomAgentExportBundleSchema,
   DiagnosticsBundleSchema,
   type EventEnvelopeV1,
+  ExternalSessionSourceSchema,
+  GenerateCommitMessageInputSchema,
   GitApplyHunkInputSchema,
   GitCommitInputSchema,
   GitPathsInputSchema,
   GitSwitchBranchInputSchema,
   HealthResponseSchema,
+  ImportExternalSessionInputSchema,
   McpToolCallInputSchema,
   MemoryExportBundleSchema,
   MemoryScopeSchema,
@@ -73,11 +77,15 @@ import {
 } from '@sapcode/agent-adapters';
 import {
   applyHunkPatch,
+  commitChanges,
   createHiddenCheckpoint,
+  createPullRequest,
   createWorktree,
+  discardFiles,
   getCommitLog,
   getGitDiff,
   getGitStatus,
+  getPullRequestStatus,
   GitOperationError,
   listBranches,
   listHiddenCheckpoints,
@@ -86,9 +94,8 @@ import {
   restoreHiddenCheckpoint,
   stageFiles,
   switchBranch,
+  synthesizeCommitMessage,
   unstageFiles,
-  discardFiles,
-  commitChanges,
 } from '@sapcode/git';
 import {
   assertPathWithinRoot,
@@ -133,6 +140,11 @@ import {
   syncNativeProvidersToRegistry,
 } from './native-providers.js';
 import {
+  listExternalSessions,
+  readExternalSessionTranscript,
+  type ExternalSessionsScanOptions,
+} from './external-sessions.js';
+import {
   loadCustomAcpProviders,
   saveCustomAcpProviders,
   syncCustomAcpProvidersToRegistry,
@@ -167,6 +179,7 @@ export interface CoreServerOptions {
   readonly agentRegistry?: AgentRegistry;
   readonly vault?: CredentialVault;
   readonly ptyHostBinaryPath?: string;
+  readonly externalSessionsOptions?: ExternalSessionsScanOptions;
 }
 
 export interface CoreServerHandle {
@@ -312,6 +325,9 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (urlPath === '/v1/providers/native' || urlPath.startsWith('/v1/providers/native/')) return true;
     if (urlPath === '/v1/providers/acp' || urlPath.startsWith('/v1/providers/acp/')) return true;
     if (/^\/v1\/agents\/[^/]+\/login$/u.test(urlPath)) return true;
+    if (urlPath === '/v1/external-sessions' || urlPath.startsWith('/v1/external-sessions/')) return true;
+    if (/^\/v1\/projects\/[^/]+\/sessions\/import-external$/u.test(urlPath)) return true;
+    if (/^\/v1\/projects\/[^/]+\/git\/pr$/u.test(urlPath) && method === 'POST') return true;
     return false;
   }
 
@@ -943,6 +959,104 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     return storage.listSessions(request.params.projectId);
   });
 
+  app.get<{ Querystring: { source?: string; limit?: string } }>(
+    '/v1/external-sessions',
+    async (request, reply) => {
+      let source: 'codex' | 'claude' | undefined;
+      if (request.query.source !== undefined) {
+        const parsed = ExternalSessionSourceSchema.safeParse(request.query.source);
+        if (!parsed.success) {
+          return reply.code(400).send({ error: 'INVALID_SOURCE' });
+        }
+        source = parsed.data;
+      }
+      const rawLimit = Number(request.query.limit ?? '40');
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, rawLimit) : 40;
+      return listExternalSessions({
+        ...(options.externalSessionsOptions ?? {}),
+        ...(source !== undefined ? { source } : {}),
+        limit,
+      });
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/sessions/import-external',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+
+      const parsed = ImportExternalSessionInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+
+      const transcript = await readExternalSessionTranscript(
+        parsed.data.source,
+        parsed.data.externalId,
+        options.externalSessionsOptions,
+      );
+      if (!transcript) {
+        return reply.code(404).send({ error: 'EXTERNAL_SESSION_NOT_FOUND' });
+      }
+
+      const runtimeId = parsed.data.targetRuntimeId ?? parsed.data.source;
+      const created = await storage.createSession(project.id, {
+        title: parsed.data.title ?? `${parsed.data.source}: ${transcript.summary.title}`,
+        runtimeId,
+        policyProfile: 'balanced',
+        isolationTier: 'protocol_gated',
+      });
+
+      const capped = transcript.messages.slice(-200);
+      const corrId = `cor_import_${created.id}`;
+      const runId = `run_import_${created.id}`;
+      for (const msg of capped) {
+        await storage.appendEventWithOutbox(created.id, {
+          correlationId: corrId,
+          runId,
+          type: 'message.completed',
+          payload: {
+            role: msg.role,
+            text: msg.text,
+            importedFrom: parsed.data.source,
+            externalId: parsed.data.externalId,
+          },
+        });
+      }
+      await storage.appendEventWithOutbox(
+        created.id,
+        {
+          correlationId: corrId,
+          runId,
+          type: 'session.status',
+          payload: {
+            status: 'paused',
+            importedFrom: parsed.data.source,
+            externalId: parsed.data.externalId,
+          },
+        },
+        { nextStatus: 'paused' },
+      );
+
+      const hydrated = (await storage.getSession(created.id)) ?? created;
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'session.import_external',
+        target: `${parsed.data.source}:${parsed.data.externalId}->${created.id}`,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+
+      return reply.code(201).send({
+        session: hydrated,
+        importedMessages: capped.length,
+        source: parsed.data.source,
+        externalId: parsed.data.externalId,
+      });
+    },
+  );
+
   app.delete<{ Params: { projectId: string } }>('/v1/projects/:projectId', async (request, reply) => {
     const deleted = await storage.deleteProject(request.params.projectId);
     if (!deleted) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
@@ -1321,6 +1435,69 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         return reply.code(201).send({ commitSha, message: parsed.data.message });
       } catch (err) {
         if (err instanceof PathSecurityError || err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/commit-message',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GenerateCommitMessageInputSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const status = await getGitStatus(project.rootPath);
+      const hasStaged = status.files.some((f) => f.indexStatus !== ' ' && f.indexStatus !== '?');
+      const effectiveStaged = parsed.data.staged ?? hasStaged;
+      const diffRes = await getGitDiff(project.rootPath, { staged: effectiveStaged });
+      const message = synthesizeCommitMessage(diffRes.diff, status, effectiveStaged);
+      const filesChanged = status.files.filter((f) =>
+        effectiveStaged ? f.indexStatus !== ' ' && f.indexStatus !== '?' : true,
+      ).length;
+      return {
+        message,
+        staged: effectiveStaged,
+        filesChanged,
+        source: 'heuristic' as const,
+      };
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/pr',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return getPullRequestStatus(project.rootPath);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/pr',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = CreateGitPrInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const pr = await createPullRequest(project.rootPath, parsed.data);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.pr.create',
+          target: `${project.id}:#${pr.number}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return reply.code(201).send(pr);
+      } catch (err) {
+        if (err instanceof GitOperationError) {
           return reply.code(400).send({ error: err.code, message: err.message });
         }
         throw err;
