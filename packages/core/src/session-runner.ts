@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentHistoryMessage, AgentRegistry } from '@sapcode/agent-core';
+import type { AgentHistoryMessage, AgentRegistry, AgentSendOptions } from '@sapcode/agent-core';
 import { createHiddenCheckpoint } from '@sapcode/git';
 import type {
   ApprovalDecisionInput,
@@ -15,6 +15,7 @@ import type { StorageClient } from '@sapcode/storage';
 import { buildProjectContextBlock } from './context-builder.js';
 import { memoryHitsToContextEntries, searchScopedMemory } from './memory-service.js';
 import { loadActiveSkillInstructions } from './skills-manager.js';
+import { readWorkspaceFile } from './workspace-files.js';
 
 export type SessionRunnerErrorCode =
   | 'SESSION_NOT_FOUND'
@@ -156,15 +157,52 @@ export class SessionRunner {
       ...(input.skillIds !== undefined ? { skillIds: input.skillIds } : {}),
     });
 
+    const mentionedIncluded: string[] = [];
+    const mentionedBlocks: string[] = [];
+    let remainingMentionChars = 24_000;
+    if (input.mentionedFiles && input.mentionedFiles.length > 0) {
+      for (const relPath of Array.from(new Set(input.mentionedFiles))) {
+        if (remainingMentionChars <= 0) break;
+        try {
+          const fileData = await readWorkspaceFile(project.rootPath, relPath);
+          if (fileData.isBinary) continue;
+          const cap = Math.min(8_000, remainingMentionChars);
+          const snippet =
+            fileData.content.length > cap
+              ? `${fileData.content.slice(0, cap)}\n...[truncated]`
+              : fileData.content;
+          mentionedIncluded.push(fileData.relativePath);
+          mentionedBlocks.push(`--- ${fileData.relativePath} ---\n${snippet}`);
+          remainingMentionChars -= snippet.length;
+        } catch {
+          // Ignore missing or out-of-bounds mentioned files
+        }
+      }
+    }
+    const mentionedFilesSection =
+      mentionedBlocks.length > 0
+        ? `<sapcode_mentioned_files>\n${mentionedBlocks.join('\n\n')}\n</sapcode_mentioned_files>`
+        : '';
+
     const promptParts = [
       overrides.systemInstructions
         ? `<sapcode_agent_instructions>\n${overrides.systemInstructions}\n</sapcode_agent_instructions>`
         : '',
       activeSkills.text,
       builtCtx.text,
+      mentionedFilesSection,
       input.prompt,
     ].filter((part) => part.length > 0);
     const effectivePrompt = promptParts.join('\n\n');
+
+    const attachmentNames =
+      input.attachments && input.attachments.length > 0
+        ? input.attachments.map((a) => a.name)
+        : [];
+    const sendOptions: AgentSendOptions | undefined =
+      input.attachments && input.attachments.length > 0
+        ? { attachments: input.attachments }
+        : undefined;
 
     await this.#appendAndBroadcast(
       sessionId,
@@ -178,6 +216,8 @@ export class SessionRunner {
           runtimeId: adapter.runtimeId,
           contextEntriesIncluded: builtCtx.includedCount,
           skillsApplied: activeSkills.skillNames,
+          ...(mentionedIncluded.length > 0 ? { mentionedFiles: mentionedIncluded } : {}),
+          ...(attachmentNames.length > 0 ? { attachmentNames } : {}),
         },
       },
       { nextStatus: 'running' },
@@ -202,7 +242,13 @@ export class SessionRunner {
       promise: Promise.resolve(),
     };
     this.#activeTurns.set(sessionId, turnState);
-    turnState.promise = this.#executeTurn(sessionId, effectivePrompt, adapter, turnState);
+    turnState.promise = this.#executeTurn(
+      sessionId,
+      effectivePrompt,
+      adapter,
+      turnState,
+      sendOptions,
+    );
 
     return {
       accepted: true,
@@ -389,9 +435,13 @@ export class SessionRunner {
     prompt: string,
     adapter: NonNullable<ReturnType<AgentRegistry['get']>>,
     turnState: ActiveTurn,
+    sendOptions?: AgentSendOptions,
   ): Promise<void> {
     try {
-      await adapter.sendMessage(sessionId, prompt, (adapterEvent) => {
+      await adapter.sendMessage(
+        sessionId,
+        prompt,
+        (adapterEvent) => {
         void this.#enqueuePersist(sessionId, async () => {
           let nextStatus: SessionStatus | undefined;
 
@@ -449,7 +499,9 @@ export class SessionRunner {
             nextStatus !== undefined ? { nextStatus } : {},
           );
         });
-      });
+        },
+        sendOptions,
+      );
 
       await this.#flushPersistQueue(sessionId);
 

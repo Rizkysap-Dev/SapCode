@@ -23,8 +23,10 @@ import {
   CustomAgentExportBundleSchema,
   DiagnosticsBundleSchema,
   type EventEnvelopeV1,
+  GitApplyHunkInputSchema,
   GitCommitInputSchema,
   GitPathsInputSchema,
+  GitSwitchBranchInputSchema,
   HealthResponseSchema,
   McpToolCallInputSchema,
   MemoryExportBundleSchema,
@@ -66,16 +68,20 @@ import {
   StrictAcpAdapter,
 } from '@sapcode/agent-adapters';
 import {
+  applyHunkPatch,
   createHiddenCheckpoint,
   createWorktree,
+  getCommitLog,
   getGitDiff,
   getGitStatus,
   GitOperationError,
+  listBranches,
   listHiddenCheckpoints,
   listWorktrees,
   removeWorktree,
   restoreHiddenCheckpoint,
   stageFiles,
+  switchBranch,
   unstageFiles,
   discardFiles,
   commitChanges,
@@ -934,6 +940,106 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/branches',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      try {
+        return await listBranches(project.rootPath);
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/branches/switch',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GitSwitchBranchInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const switchInput = {
+          branch: parsed.data.branch,
+          ...(parsed.data.create !== undefined ? { create: parsed.data.create } : {}),
+          ...(parsed.data.baseRef !== undefined ? { baseRef: parsed.data.baseRef } : {}),
+        };
+        const status = await switchBranch(project.rootPath, switchInput);
+        const branches = await listBranches(project.rootPath);
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: 'git.branch.switch',
+          target: `${project.id}:${parsed.data.branch}`,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return { status, branches };
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get<{ Params: { projectId: string }; Querystring: { limit?: string } }>(
+    '/v1/projects/:projectId/git/log',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const rawLimit = Number(request.query.limit ?? '25');
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 25;
+      try {
+        return await getCommitLog(project.rootPath, limit);
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/hunk',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = GitApplyHunkInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      try {
+        const status = await applyHunkPatch(
+          project.rootPath,
+          parsed.data.patch,
+          parsed.data.action,
+        );
+        await storage.recordAudit({
+          actor: 'local-owner',
+          action: `git.hunk.${parsed.data.action}`,
+          target: project.id,
+          decision: 'allow',
+          correlationId: request.id,
+        });
+        return status;
+      } catch (err) {
+        if (err instanceof GitOperationError) {
+          return reply.code(400).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
   app.post<{ Params: { projectId: string } }>(
     '/v1/projects/:projectId/git/discard',
     async (request, reply) => {
@@ -1211,6 +1317,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
 
   app.post<{ Params: { sessionId: string } }>(
     '/v1/sessions/:sessionId/turns',
+    { bodyLimit: 20 * 1024 * 1024 },
     async (request, reply) => {
       const parsed = SendTurnInputSchema.safeParse(request.body);
       if (!parsed.success) {

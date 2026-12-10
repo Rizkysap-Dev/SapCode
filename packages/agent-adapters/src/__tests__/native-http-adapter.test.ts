@@ -669,4 +669,123 @@ describe('NativeHttpModelAdapter', () => {
     await expect(runPromise).resolves.toBeUndefined();
     expect(Date.now() - startedAt).toBeLessThan(3000);
   });
+
+  it('sends multimodal image attachments for OpenAI & Anthropic and compacts follow-up history', async () => {
+    const workspace = makeTempDir('sapcode-vision-');
+    const openAiRequests: Array<{ messages: unknown[] }> = [];
+    const openAiServer = await startMockServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += String(chunk);
+      });
+      req.on('end', () => {
+        openAiRequests.push(JSON.parse(body) as { messages: unknown[] });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { role: 'assistant', content: 'Saw image' } }],
+          }),
+        );
+      });
+    });
+
+    const oaAdapter = new NativeHttpModelAdapter({
+      config: makeConfig({ baseUrl: `${openAiServer.url}/v1` }),
+      vault: new InMemoryTestVault(),
+    });
+    await oaAdapter.createSession({
+      sessionId: 'sess_vision_oa',
+      cwd: workspace,
+      policyProfile: 'balanced',
+    });
+    await oaAdapter.sendMessage(
+      'sess_vision_oa',
+      'Inspect this screenshot',
+      () => undefined,
+      {
+        attachments: [
+          {
+            name: 'shot.png',
+            mimeType: 'image/png',
+            dataBase64: 'iVBORw0KGgo=',
+          },
+        ],
+      },
+    );
+    expect(openAiRequests[0]?.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Inspect this screenshot' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+        ],
+      },
+    ]);
+
+    // Follow-up turn must keep compact reference instead of re-sending base64
+    await oaAdapter.sendMessage('sess_vision_oa', 'What changed?', () => undefined);
+    expect(openAiRequests[1]?.messages[0]).toEqual({
+      role: 'user',
+      content: 'Inspect this screenshot\n[Attached images: shot.png]',
+    });
+
+    const anthropicRequests: Array<{ messages: unknown[] }> = [];
+    const anthropicServer = await startMockServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += String(chunk);
+      });
+      req.on('end', () => {
+        anthropicRequests.push(JSON.parse(body) as { messages: unknown[] });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            type: 'message',
+            content: [{ type: 'text', text: 'Anthropic saw image' }],
+          }),
+        );
+      });
+    });
+
+    const antAdapter = new NativeHttpModelAdapter({
+      config: makeConfig({
+        id: 'anthropic-vision',
+        kind: 'anthropic-api',
+        baseUrl: anthropicServer.url,
+        defaultModel: 'claude-sonnet-4-5',
+      }),
+      vault: new InMemoryTestVault(),
+    });
+    await antAdapter.createSession({
+      sessionId: 'sess_vision_ant',
+      cwd: workspace,
+      policyProfile: 'balanced',
+    });
+    await antAdapter.sendMessage(
+      'sess_vision_ant',
+      'Analyze diagram',
+      () => undefined,
+      {
+        attachments: [
+          {
+            name: 'diagram.webp',
+            mimeType: 'image/webp',
+            dataBase64: 'UklGRg==',
+          },
+        ],
+      },
+    );
+    expect(anthropicRequests[0]?.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: 'image/webp', data: 'UklGRg==' },
+          },
+          { type: 'text', text: 'Analyze diagram' },
+        ],
+      },
+    ]);
+  });
 });

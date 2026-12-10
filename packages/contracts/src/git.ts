@@ -74,3 +74,33 @@ export const GitCommitResultSchema = z.object({
   message: z.string().min(1),
 });
 export type GitCommitResult = z.infer<typeof GitCommitResultSchema>;
+
+export const GitBranchInfoSchema = z.object({
+  name: z.string().min(1),
+  current: z.boolean(),
+  commitSha: z.string().min(1),
+  upstream: z.string().nullable(),
+});
+export type GitBranchInfo = z.infer<typeof GitBranchInfoSchema>;
+
+export const GitLogEntrySchema = z.object({
+  sha: z.string().min(1),
+  shortSha: z.string().min(1),
+  author: z.string(),
+  date: z.string(),
+  subject: z.string(),
+});
+export type GitLogEntry = z.infer<typeof GitLogEntrySchema>;
+
+export const GitSwitchBranchInputSchema = z.object({
+  branch: z.string().min(1).max(200),
+  create: z.boolean().optional(),
+  baseRef: z.string().min(1).max(200).optional(),
+});
+export type GitSwitchBranchInput = z.infer<typeof GitSwitchBranchInputSchema>;
+
+export const GitApplyHunkInputSchema = z.object({
+  patch: z.string().min(1).max(500_000),
+  action: z.enum(['stage', 'unstage', 'discard']),
+});
+export type GitApplyHunkInput = z.infer<typeof GitApplyHunkInputSchema>;

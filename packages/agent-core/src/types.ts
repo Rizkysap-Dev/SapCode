@@ -14,6 +14,16 @@ export interface AgentHistoryMessage {
   readonly content: string;
 }
 
+export interface AgentMessageAttachment {
+  readonly name: string;
+  readonly mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  readonly dataBase64: string;
+}
+
+export interface AgentSendOptions {
+  readonly attachments?: readonly AgentMessageAttachment[];
+}
+
 export interface AgentSessionConfig {
   readonly sessionId: string;
   readonly projectId?: string;
@@ -49,6 +59,7 @@ export interface AgentAdapter {
     sessionId: string,
     prompt: string,
     onEvent: AgentEventListener,
+    options?: AgentSendOptions,
   ): Promise<void>;
   respondToApproval(sessionId: string, response: ApprovalResponseInput): Promise<void>;
   cancel(sessionId: string): Promise<void>;

@@ -589,4 +589,170 @@ rl.on('line', (line) => {
     expect(restoreRes.status).toBe(200);
     expect(fs.readFileSync(path.join(repoDir, 'cp.txt'), 'utf8')).toBe('v1\n');
   });
+
+  it('forwards @file mentioned files & image attachments without storing raw base64 and serves git branch/log/hunk routes', async () => {
+    const dir = makeTempDir('sapcode-sprint-c-core-');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(repoDir);
+    await runGit(repoDir, ['init', '-b', 'main']);
+    await runGit(repoDir, ['config', 'user.name', 'SapCode']);
+    await runGit(repoDir, ['config', 'user.email', 'sapcode@local']);
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src/mentioned-ctx.ts'),
+      'export const MENTION_TOKEN = "SECRET_CONTEXT_42";\n',
+      'utf8',
+    );
+    const lines = Array.from({ length: 12 }, (_, idx) => `export const n${idx + 1} = ${idx + 1};`);
+    fs.writeFileSync(path.join(repoDir, 'src/hunks.ts'), `${lines.join('\n')}\n`, 'utf8');
+    await runGit(repoDir, ['add', '.']);
+    await runGit(repoDir, ['commit', '-m', 'init sprint c repo']);
+
+    const capturedPayloads: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    const mockModelSrv = http.createServer((req, res) => {
+      if (req.url === '/v1/models' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'vision-model' }] }));
+        return;
+      }
+      if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+        let raw = '';
+        req.on('data', (c) => {
+          raw += c.toString('utf8');
+        });
+        req.on('end', () => {
+          capturedPayloads.push(JSON.parse(raw) as { messages: Array<{ role: string; content: unknown }> });
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.write('data: {"choices":[{"delta":{"content":"Analyzed mention + image."}}]}\n\n');
+          res.write('data: [DONE]\n\n');
+          res.end();
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    mockHttpServers.push(mockModelSrv);
+    await new Promise<void>((resolve) => mockModelSrv.listen(0, '127.0.0.1', () => resolve()));
+    const addr = mockModelSrv.address() as AddressInfo;
+
+    const srv = await startCoreServer({
+      dbPath: path.join(dir, 'core.sqlite'),
+      port: 0,
+      vault: new InMemoryTestVault(),
+    });
+    activeServers.push(srv);
+    const headers = { authorization: `Bearer ${srv.token}`, 'content-type': 'application/json' };
+
+    await fetch(`${srv.baseUrl}/v1/providers/native`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        id: 'vision-native',
+        displayName: 'Vision Native',
+        kind: 'openai-compatible',
+        baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+        defaultModel: 'vision-model',
+      }),
+    });
+
+    const project = (await (
+      await fetch(`${srv.baseUrl}/v1/projects`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: 'Sprint C Repo', rootPath: repoDir }),
+      })
+    ).json()) as { id: string };
+
+    const session = (await (
+      await fetch(`${srv.baseUrl}/v1/projects/${project.id}/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Vision Session', runtimeId: 'vision-native' }),
+      })
+    ).json()) as { id: string };
+
+    const turnRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/turns`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        prompt: 'Explain @src/mentioned-ctx.ts and this screenshot',
+        includeProjectContext: false,
+        mentionedFiles: ['src/mentioned-ctx.ts'],
+        attachments: [
+          {
+            name: 'ui-snap.png',
+            mimeType: 'image/png',
+            dataBase64: 'iVBORw0KGgoAAAANSUhEUg==',
+          },
+        ],
+      }),
+    });
+    expect(turnRes.status).toBe(202);
+    await srv.sessionRunner.waitForSessionTurn(session.id);
+
+    expect(capturedPayloads).toHaveLength(1);
+    const userMsgContent = capturedPayloads[0]?.messages[0]?.content;
+    expect(Array.isArray(userMsgContent)).toBe(true);
+    const contentParts = userMsgContent as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    expect(contentParts[0]?.type).toBe('text');
+    expect(contentParts[0]?.text).toContain('<sapcode_mentioned_files>');
+    expect(contentParts[0]?.text).toContain('SECRET_CONTEXT_42');
+    expect(contentParts[1]?.type).toBe('image_url');
+    expect(contentParts[1]?.image_url?.url).toBe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==');
+
+    const evRes = await fetch(`${srv.baseUrl}/v1/sessions/${session.id}/events`, { headers });
+    const eventsJsonText = await evRes.text();
+    expect(eventsJsonText).toContain('ui-snap.png');
+    expect(eventsJsonText).toContain('src/mentioned-ctx.ts');
+    expect(eventsJsonText).not.toContain('iVBORw0KGgoAAAANSUhEUg==');
+
+    // Git branch, commit log & hunk endpoints
+    const brRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/branches`, { headers });
+    expect(brRes.status).toBe(200);
+    const branches = (await brRes.json()) as Array<{ name: string; current: boolean }>;
+    expect(branches.some((b) => b.name === 'main' && b.current)).toBe(true);
+
+    const swRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/branches/switch`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ branch: 'feat/sprint-c', create: true }),
+    });
+    expect(swRes.status).toBe(200);
+    const swJson = (await swRes.json()) as { status: { branch: string } };
+    expect(swJson.status.branch).toBe('feat/sprint-c');
+
+    const logRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/log?limit=5`, { headers });
+    expect(logRes.status).toBe(200);
+    const commits = (await logRes.json()) as Array<{ subject: string }>;
+    expect(commits[0]?.subject).toBe('init sprint c repo');
+
+    const edited = [...lines];
+    edited[0] = 'export const n1 = 101;';
+    edited[11] = 'export const n12 = 1200;';
+    fs.writeFileSync(path.join(repoDir, 'src/hunks.ts'), `${edited.join('\n')}\n`, 'utf8');
+
+    const diffRes = await fetch(
+      `${srv.baseUrl}/v1/projects/${project.id}/git/diff?filePath=src/hunks.ts`,
+      { headers },
+    );
+    const diffJson = (await diffRes.json()) as { diff: string };
+    const diffLines = diffJson.diff.split(/\r?\n/);
+    const h1 = diffLines.findIndex((l) => l.startsWith('@@ '));
+    const h2 = diffLines.findIndex((l, idx) => idx > h1 && l.startsWith('@@ '));
+    const patch1 = `${[...diffLines.slice(0, h1), ...diffLines.slice(h1, h2)].join('\n')}\n`;
+
+    const hunkRes = await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/hunk`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ patch: patch1, action: 'stage' }),
+    });
+    expect(hunkRes.status).toBe(200);
+    const stagedDiff = (await (
+      await fetch(`${srv.baseUrl}/v1/projects/${project.id}/git/diff?staged=true&filePath=src/hunks.ts`, {
+        headers,
+      })
+    ).json()) as { diff: string };
+    expect(stagedDiff.diff).toContain('+export const n1 = 101;');
+    expect(stagedDiff.diff).not.toContain('1200');
+  });
 });

@@ -4,14 +4,17 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   abortMerge,
+  applyHunkPatch,
   commitChanges,
   computeRepoHooksDigest,
   createHiddenCheckpoint,
   createWorktree,
   discardFiles,
+  getCommitLog,
   getGitDiff,
   getGitStatus,
   GitOperationError,
+  listBranches,
   listHiddenCheckpoints,
   listWorktrees,
   mergeBranch,
@@ -19,6 +22,7 @@ import {
   restoreHiddenCheckpoint,
   runGit,
   stageFiles,
+  switchBranch,
   unstageFiles,
 } from '../index.js';
 
@@ -174,5 +178,67 @@ describe('@sapcode/git worktrees, checkpoints & safety', () => {
       'export const value = "checkpoint-state";\n',
     );
     await expect(restoreHiddenCheckpoint(repoDir, '../bad')).rejects.toBeInstanceOf(GitOperationError);
+  });
+
+  it('lists branches, switches branches, reads commit log, and applies per-hunk patches', async () => {
+    const repoDir = await initRepo();
+    const initialBranches = await listBranches(repoDir);
+    const defaultBranch = initialBranches.find((b) => b.current)?.name;
+    expect(defaultBranch).toBeTruthy();
+
+    // Create & switch to a feature branch
+    const swStatus = await switchBranch(repoDir, { branch: 'feat/hunk-test', create: true });
+    expect(swStatus.branch).toBe('feat/hunk-test');
+    await expect(switchBranch(repoDir, { branch: 'bad..branch' })).rejects.toBeInstanceOf(
+      GitOperationError,
+    );
+
+    // Create 15-line tracked file
+    const multiPath = path.join(repoDir, 'multi.ts');
+    const baseLines = Array.from({ length: 15 }, (_, idx) => `export const line${idx + 1} = ${idx + 1};`);
+    fs.writeFileSync(multiPath, `${baseLines.join('\n')}\n`);
+    await commitChanges(repoDir, { message: 'feat: add multi.ts for hunk tests' });
+
+    const logEntries = await getCommitLog(repoDir, 10);
+    expect(logEntries.length).toBeGreaterThanOrEqual(2);
+    expect(logEntries[0]?.subject).toBe('feat: add multi.ts for hunk tests');
+
+    // Modify line 1 and line 15 (2 distinct hunks)
+    const editedLines = [...baseLines];
+    editedLines[0] = 'export const line1 = 100;';
+    editedLines[14] = 'export const line15 = 1500;';
+    fs.writeFileSync(multiPath, `${editedLines.join('\n')}\n`);
+
+    const fullDiff = await getGitDiff(repoDir, { filePath: 'multi.ts' });
+    const diffLines = fullDiff.diff.split(/\r?\n/);
+    const firstHunkIdx = diffLines.findIndex((l) => l.startsWith('@@ '));
+    const secondHunkIdx = diffLines.findIndex((l, idx) => idx > firstHunkIdx && l.startsWith('@@ '));
+    expect(firstHunkIdx).toBeGreaterThan(0);
+    expect(secondHunkIdx).toBeGreaterThan(firstHunkIdx);
+
+    const header = diffLines.slice(0, firstHunkIdx);
+    const hunk1 = diffLines.slice(firstHunkIdx, secondHunkIdx);
+    const hunk1Patch = `${[...header, ...hunk1].join('\n')}\n`;
+
+    // Stage ONLY hunk 1
+    await applyHunkPatch(repoDir, hunk1Patch, 'stage');
+    const stagedDiff = await getGitDiff(repoDir, { staged: true, filePath: 'multi.ts' });
+    const remainingUnstaged = await getGitDiff(repoDir, { staged: false, filePath: 'multi.ts' });
+    expect(stagedDiff.diff).toContain('+export const line1 = 100;');
+    expect(stagedDiff.diff).not.toContain('1500');
+    expect(remainingUnstaged.diff).toContain('+export const line15 = 1500;');
+    expect(remainingUnstaged.diff).not.toContain('100;');
+
+    // Unstage hunk 1 -> Discard hunk 1 -> only line15 remains edited
+    await applyHunkPatch(repoDir, hunk1Patch, 'unstage');
+    await applyHunkPatch(repoDir, hunk1Patch, 'discard');
+    const contentAfterDiscard = fs.readFileSync(multiPath, 'utf8');
+    expect(contentAfterDiscard).toContain('export const line1 = 1;');
+    expect(contentAfterDiscard).toContain('export const line15 = 1500;');
+
+    // Discard cleanups & switch back to default branch
+    await discardFiles(repoDir, ['multi.ts']);
+    const backStatus = await switchBranch(repoDir, { branch: defaultBranch! });
+    expect(backStatus.branch).toBe(defaultBranch);
   });
 });

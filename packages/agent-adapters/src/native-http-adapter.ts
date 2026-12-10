@@ -10,6 +10,7 @@ import { SCHEMA_VERSION_V1 } from '@sapcode/contracts';
 import type {
   AgentAdapter,
   AgentEventListener,
+  AgentSendOptions,
   AgentSessionConfig,
   AgentSessionHandle,
   ApprovalResponseInput,
@@ -35,7 +36,7 @@ import {
 } from './native-tools.js';
 
 export type OpenAiChatMessage =
-  | { readonly role: 'user'; readonly content: string }
+  | { readonly role: 'user'; readonly content: string | ReadonlyArray<Record<string, unknown>> }
   | {
       readonly role: 'assistant';
       readonly content: string | null;
@@ -830,6 +831,7 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     sessionId: string,
     prompt: string,
     onEvent: AgentEventListener,
+    options?: AgentSendOptions,
   ): Promise<void> {
     const state = this.#sessions.get(sessionId);
     if (!state) {
@@ -858,11 +860,44 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     const allTools: readonly Pick<NativeToolDefinition, 'name' | 'description' | 'parameters' | 'category'>[] =
       [...BUILTIN_NATIVE_TOOLS, ...externalTools];
 
-    const workingOpenAi = [...state.openAiHistory, { role: 'user' as const, content: prompt }];
-    const workingAnthropic: AnthropicMessage[] = [
-      ...state.anthropicHistory,
-      { role: 'user', content: prompt },
-    ];
+    const attachments = options?.attachments ?? [];
+    const compactUserContent =
+      attachments.length > 0
+        ? `${prompt}\n[Attached images: ${attachments.map((a) => a.name).join(', ')}]`
+        : prompt;
+
+    const openAiUserMessage: OpenAiChatMessage =
+      attachments.length > 0
+        ? {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              ...attachments.map((a) => ({
+                type: 'image_url',
+                image_url: { url: `data:${a.mimeType};base64,${a.dataBase64}` },
+              })),
+            ],
+          }
+        : { role: 'user', content: prompt };
+
+    const anthropicUserMessage: AnthropicMessage =
+      attachments.length > 0
+        ? {
+            role: 'user',
+            content: [
+              ...attachments.map((a) => ({
+                type: 'image',
+                source: { type: 'base64', media_type: a.mimeType, data: a.dataBase64 },
+              })),
+              { type: 'text', text: prompt },
+            ],
+          }
+        : { role: 'user', content: prompt };
+
+    const openAiUserIdx = state.openAiHistory.length;
+    const anthropicUserIdx = state.anthropicHistory.length;
+    const workingOpenAi: OpenAiChatMessage[] = [...state.openAiHistory, openAiUserMessage];
+    const workingAnthropic: AnthropicMessage[] = [...state.anthropicHistory, anthropicUserMessage];
 
     try {
       for (let iteration = 0; iteration < this.#maxToolIterations; iteration += 1) {
@@ -898,6 +933,10 @@ export class NativeHttpModelAdapter implements AgentAdapter {
         totalOutputTokens += response.outputTokens;
 
         if (response.toolCalls.length === 0) {
+          if (attachments.length > 0) {
+            workingOpenAi[openAiUserIdx] = { role: 'user', content: compactUserContent };
+            workingAnthropic[anthropicUserIdx] = { role: 'user', content: compactUserContent };
+          }
           workingOpenAi.push({ role: 'assistant', content: response.text });
           workingAnthropic.push({ role: 'assistant', content: response.text });
           state.openAiHistory = workingOpenAi;

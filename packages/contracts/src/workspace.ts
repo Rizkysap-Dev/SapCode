@@ -26,6 +26,16 @@ export const WriteFileInputSchema = z.object({
 });
 export type WriteFileInput = z.infer<typeof WriteFileInputSchema>;
 
+export const ImageMimeTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+export type ImageMimeType = z.infer<typeof ImageMimeTypeSchema>;
+
+export const ImageAttachmentSchema = z.object({
+  name: z.string().min(1).max(200),
+  mimeType: ImageMimeTypeSchema,
+  dataBase64: z.string().min(1).max(10_000_000),
+});
+export type ImageAttachment = z.infer<typeof ImageAttachmentSchema>;
+
 export const SendTurnInputSchema = z.object({
   prompt: z.string().min(1).max(200_000),
   runtimeId: z.string().min(1).optional(),
@@ -33,6 +43,8 @@ export const SendTurnInputSchema = z.object({
   includeProjectContext: z.boolean().default(true),
   maxContextChars: z.number().int().min(200).max(32_000).default(8_000),
   skillIds: z.array(z.string().min(1)).optional(),
+  mentionedFiles: z.array(z.string().min(1).max(500)).max(20).optional(),
+  attachments: z.array(ImageAttachmentSchema).max(6).optional(),
 });
 export type SendTurnInput = z.infer<typeof SendTurnInputSchema>;
 

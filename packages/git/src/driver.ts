@@ -5,10 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import type {
   CreateWorktreeInput,
+  GitBranchInfo,
   GitCheckpoint,
   GitDiffResult,
   GitFileChange,
+  GitLogEntry,
   GitStatus,
+  GitSwitchBranchInput,
   RemoveWorktreeInput,
   WorktreeInfo,
 } from '@sapcode/contracts';
@@ -18,7 +21,9 @@ export type GitErrorCode =
   | 'GIT_COMMAND_FAILED'
   | 'DIRTY_WORKTREE'
   | 'INVALID_WORKTREE_PATH'
-  | 'INVALID_CHECKPOINT_ID';
+  | 'INVALID_CHECKPOINT_ID'
+  | 'INVALID_BRANCH_NAME'
+  | 'INVALID_PATCH';
 
 export class GitOperationError extends Error {
   readonly code: GitErrorCode;
@@ -39,10 +44,14 @@ export interface GitExecResult {
 export function runGit(
   cwd: string,
   args: readonly string[],
-  options: { readonly allowNonZero?: boolean; readonly env?: Record<string, string> } = {},
+  options: {
+    readonly allowNonZero?: boolean;
+    readonly env?: Record<string, string>;
+    readonly stdin?: string;
+  } = {},
 ): Promise<GitExecResult> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       [...args],
       {
@@ -74,6 +83,9 @@ export function runGit(
         );
       },
     );
+    if (options.stdin !== undefined) {
+      child.stdin?.end(options.stdin);
+    }
   });
 }
 
@@ -470,4 +482,105 @@ export async function mergeBranch(
 
 export async function abortMerge(repoPath: string): Promise<void> {
   await runGit(repoPath, ['merge', '--abort']);
+}
+
+function assertValidBranchName(branch: string): string {
+  const trimmed = branch.trim();
+  if (
+    !/^[A-Za-z0-9._/-]{1,200}$/.test(trimmed) ||
+    trimmed.startsWith('-') ||
+    trimmed.startsWith('/') ||
+    trimmed.endsWith('/') ||
+    trimmed.endsWith('.') ||
+    trimmed.endsWith('.lock') ||
+    trimmed.includes('..') ||
+    trimmed.includes('//')
+  ) {
+    throw new GitOperationError('INVALID_BRANCH_NAME', `Invalid branch name: ${branch}`);
+  }
+  return trimmed;
+}
+
+export async function listBranches(repoPath: string): Promise<GitBranchInfo[]> {
+  const res = await runGit(
+    repoPath,
+    [
+      'for-each-ref',
+      '--format=%(HEAD)\t%(refname:short)\t%(objectname:short)\t%(upstream:short)',
+      'refs/heads',
+    ],
+    { allowNonZero: true },
+  );
+  if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+  const lines = res.stdout.trim().split(/\r?\n/).filter((l) => l.length > 0);
+  const branches: GitBranchInfo[] = [];
+  for (const line of lines) {
+    const [head = '', name = '', commitSha = '', upstream = ''] = line.split('\t');
+    if (!name) continue;
+    branches.push({
+      name,
+      current: head === '*',
+      commitSha,
+      upstream: upstream.length > 0 ? upstream : null,
+    });
+  }
+  return branches;
+}
+
+export async function switchBranch(
+  repoPath: string,
+  input: GitSwitchBranchInput,
+): Promise<GitStatus> {
+  const targetBranch = assertValidBranchName(input.branch);
+  const args = ['checkout'];
+  if (input.create) {
+    args.push('-b', targetBranch);
+    if (input.baseRef) {
+      args.push(assertValidBranchName(input.baseRef));
+    }
+  } else {
+    args.push(targetBranch);
+  }
+  await runGit(repoPath, args);
+  return await getGitStatus(repoPath);
+}
+
+export async function getCommitLog(repoPath: string, limit = 25): Promise<GitLogEntry[]> {
+  const bounded = Math.max(1, Math.min(100, Math.floor(limit)));
+  const res = await runGit(
+    repoPath,
+    ['log', '-n', String(bounded), '--format=%H\x1f%h\x1f%an\x1f%aI\x1f%s'],
+    { allowNonZero: true },
+  );
+  if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+  const entries: GitLogEntry[] = [];
+  for (const line of res.stdout.trim().split(/\r?\n/)) {
+    if (!line) continue;
+    const [sha = '', shortSha = '', author = '', date = '', subject = ''] = line.split('\x1f');
+    if (!sha) continue;
+    entries.push({ sha, shortSha, author, date, subject });
+  }
+  return entries;
+}
+
+export async function applyHunkPatch(
+  repoPath: string,
+  patch: string,
+  action: 'stage' | 'unstage' | 'discard',
+): Promise<GitStatus> {
+  if (!patch.includes('diff --git ') || !patch.includes('@@ ')) {
+    throw new GitOperationError(
+      'INVALID_PATCH',
+      'Hunk patch must include diff header and @@ hunk range',
+    );
+  }
+  const normalizedPatch = patch.endsWith('\n') ? patch : `${patch}\n`;
+  const args =
+    action === 'stage'
+      ? ['apply', '--cached', '--unidiff-zero', '-']
+      : action === 'unstage'
+        ? ['apply', '--cached', '-R', '--unidiff-zero', '-']
+        : ['apply', '-R', '--unidiff-zero', '-'];
+  await runGit(repoPath, args, { stdin: normalizedPatch });
+  return await getGitStatus(repoPath);
 }
