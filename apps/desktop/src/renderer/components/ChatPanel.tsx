@@ -48,6 +48,10 @@ interface PendingApprovalView {
   readonly approvalId: string;
   readonly actionDigest: string;
   readonly target?: string;
+  readonly tool?: string;
+  readonly category?: string;
+  readonly summary?: string;
+  readonly args?: Record<string, unknown>;
 }
 
 type TimelineItem =
@@ -111,11 +115,13 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
           : typeof ev.payload.method === 'string'
             ? ev.payload.method
             : ev.type;
+      const target = typeof ev.payload.target === 'string' ? ev.payload.target : '';
+      const label = target && target !== rawName ? `${rawName} · ${target}` : rawName;
       items.push({
         kind: 'tool',
         id: ev.eventId,
         seq: ev.seq,
-        label: rawName,
+        label,
         completed: ev.type === 'tool.completed',
         payload: ev.payload,
       });
@@ -186,6 +192,7 @@ function ToolCallAccordion({
   readonly item: Extract<TimelineItem, { readonly kind: 'tool' }>;
 }): React.ReactElement {
   const [expanded, setExpanded] = useState(false);
+  const failed = item.completed && item.payload.ok === false;
   return (
     <div className="tool-card">
       <button
@@ -197,10 +204,14 @@ function ToolCallAccordion({
         <span className="header-actions" style={{ gap: '6px' }}>
           {expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
           <IconWrench size={13} />
-          <span>{item.label}</span>
+          <span className="mono">{item.label}</span>
         </span>
-        <span className={`status-pill ${item.completed ? 'status-succeeded' : 'status-running'}`}>
-          {item.completed ? 'done' : 'running'} · #{item.seq}
+        <span
+          className={`status-pill ${
+            failed ? 'status-failed' : item.completed ? 'status-succeeded' : 'status-running'
+          }`}
+        >
+          {failed ? 'failed' : item.completed ? 'done' : 'running'} · #{item.seq}
         </span>
       </button>
       {expanded ? (
@@ -254,11 +265,22 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
         const actionDigest =
           typeof ev.payload.actionDigest === 'string' ? ev.payload.actionDigest : '';
         const target = typeof ev.payload.target === 'string' ? ev.payload.target : undefined;
+        const tool = typeof ev.payload.tool === 'string' ? ev.payload.tool : undefined;
+        const category = typeof ev.payload.category === 'string' ? ev.payload.category : undefined;
+        const summary = typeof ev.payload.summary === 'string' ? ev.payload.summary : undefined;
+        const args =
+          ev.payload.args && typeof ev.payload.args === 'object' && !Array.isArray(ev.payload.args)
+            ? (ev.payload.args as Record<string, unknown>)
+            : undefined;
         if (approvalId && actionDigest && !resolvedIds.has(approvalId)) {
           pending.push({
             approvalId,
             actionDigest,
             ...(target !== undefined ? { target } : {}),
+            ...(tool !== undefined ? { tool } : {}),
+            ...(category !== undefined ? { category } : {}),
+            ...(summary !== undefined ? { summary } : {}),
+            ...(args !== undefined ? { args } : {}),
           });
         }
       }
@@ -468,10 +490,19 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
 
         {pendingApprovals.map((apr) => (
           <div key={apr.approvalId} className="approval-card" role="alert">
-            <div className="approval-title">Action Approval Required</div>
-            <div className="item-sub">
-              {apr.target ? `Target: ${apr.target} · ` : ''}ID: {apr.approvalId}
+            <div className="item-row">
+              <div className="approval-title">
+                {apr.summary ? `Approve Action: ${apr.summary}` : 'Action Approval Required'}
+              </div>
+              {apr.category ? <span className="tool-chip mono">{apr.category}</span> : null}
             </div>
+            <div className="item-sub mono">
+              {apr.tool ? `tool: ${apr.tool} · ` : ''}
+              {apr.target ? `target: ${apr.target} · ` : ''}ID: {apr.approvalId}
+            </div>
+            {apr.args ? (
+              <pre className="tool-payload-pre">{JSON.stringify(apr.args, null, 2)}</pre>
+            ) : null}
             <code className="digest-box" title={apr.actionDigest}>
               Digest: {apr.actionDigest}
             </code>

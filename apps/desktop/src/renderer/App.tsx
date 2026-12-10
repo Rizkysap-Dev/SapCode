@@ -185,6 +185,9 @@ export function App(): React.ReactElement {
             ),
           );
         }
+        if (ev.type === 'tool.completed' && selectedProjectId) {
+          void client.getGitStatus(selectedProjectId).then(setGitStatus).catch(() => undefined);
+        }
       };
     }
 
