@@ -12,7 +12,8 @@
     "build": "pnpm build:main && pnpm build:preload && pnpm build:renderer",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "start": "node scripts/start-desktop.mjs",
-    "smoke": "node scripts/smoke-desktop.mjs"
+    "smoke": "node scripts/smoke-desktop.mjs",
+    "test:e2e": "node scripts/e2e-desktop.mjs"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "^6.2.2",

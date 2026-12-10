@@ -801,7 +801,9 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                     </div>
                     <div className="item-sub mono">
                       runtime: {ag.runtimeId} · status: {ag.health.status}
-                      {ag.health.version ? ` · v${ag.health.version}` : ''}
+                      {ag.health.version
+                        ? ` · ${/^\d/u.test(ag.health.version) ? `v${ag.health.version}` : ag.health.version}`
+                        : ''}
                     </div>
                     {ag.health.binaryPath ? (
                       <div className="item-sub mono" title={ag.health.binaryPath}>

@@ -70,6 +70,7 @@ export function App(): React.ReactElement {
     x: 0,
     initialWidth: 248,
   });
+  const projectRefreshSeqRef = useRef(0);
 
   const api = useMemo(() => (conn ? new CoreApiClient(conn) : null), [conn]);
 
@@ -123,14 +124,18 @@ export function App(): React.ReactElement {
 
   const refreshProjectData = useCallback(
     async (client: CoreApiClient, projectId: string): Promise<void> => {
+      const reqSeq = ++projectRefreshSeqRef.current;
       const [sessionList, wtList, st] = await Promise.all([
         client.listSessions(projectId),
         client.listWorktrees(projectId).catch(() => []),
         client.getGitStatus(projectId).catch(() => null),
       ]);
-      setSessions(sessionList);
       setWorktrees(wtList);
       setGitStatus(st);
+      if (reqSeq !== projectRefreshSeqRef.current) {
+        return;
+      }
+      setSessions(sessionList);
       setSelectedSessionId((prev) =>
         sessionList.some((s) => s.id === prev) ? prev : (sessionList[0]?.id ?? ''),
       );
@@ -290,6 +295,7 @@ export function App(): React.ReactElement {
   async function handleCreateSession(title: string, runtimeId: string): Promise<Session | null> {
     if (!api || !selectedProjectId) return null;
     setErrorMsg(null);
+    projectRefreshSeqRef.current += 1;
     try {
       const created = await api.createSession(selectedProjectId, { title, runtimeId });
       setSessions((prev) => [created, ...prev]);
@@ -610,6 +616,7 @@ export function App(): React.ReactElement {
               onDeleteSession={async (sessionId) => {
                 if (!api) return;
                 setErrorMsg(null);
+                projectRefreshSeqRef.current += 1;
                 try {
                   await api.deleteSession(sessionId);
                   const remaining = sessions.filter((s) => s.id !== sessionId);

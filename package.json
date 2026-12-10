@@ -18,6 +18,7 @@
     "build:rust": "cargo build --release --manifest-path native/pty-host/Cargo.toml",
     "check:release": "node scripts/verify-release-readiness.mjs",
     "start:desktop": "pnpm --filter @sapcode/desktop start",
+    "test:e2e": "pnpm --filter @sapcode/desktop test:e2e",
     "check": "pnpm check:boundaries && pnpm lint && pnpm build && pnpm typecheck && pnpm test:rust && pnpm build:rust && pnpm test"
   },
   "devDependencies": {

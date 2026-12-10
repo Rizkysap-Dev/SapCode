@@ -272,7 +272,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
               <div className="item-row">
                 <div>
                   <strong>OS Keychain Credential Vault</strong>
-                  <div className="item-sub">
+                  <div className="item-sub" style={{ whiteSpace: 'normal' }}>
                     Store API keys in the host OS keychain and reference them via{' '}
                     <code className="md-inline-code">vault:&lt;key&gt;</code> in providers or MCP servers.
                     Raw secrets never leave the keychain or appear in logs.
