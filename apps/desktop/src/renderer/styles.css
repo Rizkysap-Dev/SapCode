@@ -1535,10 +1535,10 @@ textarea:focus {
 }
 
 .msg-assistant {
-  padding: 13px 16px;
-  border-radius: 12px;
-  background: var(--bg-panel);
-  border: 1px solid var(--line-hairline);
+  padding: 4px 2px 8px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
 }
 
 .msg-error {
@@ -1564,7 +1564,7 @@ textarea:focus {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--brand);
+  background: var(--ok);
   animation: pulse 1.2s ease-in-out infinite;
 }
 
@@ -1581,8 +1581,8 @@ textarea:focus {
   max-width: 820px;
   width: 100%;
   margin: 0 auto;
-  border-radius: 9px;
-  background: var(--bg-panel);
+  border-radius: 7px;
+  background: transparent;
   border: 1px solid var(--line-hairline);
   overflow: hidden;
 }
@@ -1653,8 +1653,8 @@ textarea:focus {
 .md-quote {
   margin: 0;
   padding: 6px 12px;
-  border-left: 2.5px solid var(--brand);
-  background: var(--bg-elevated);
+  border-left: 2px solid var(--line-strong);
+  background: var(--bg-panel);
   border-radius: 0 6px 6px 0;
   color: var(--ink-secondary);
 }
@@ -3393,18 +3393,51 @@ textarea:focus {
 .studio-stack-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
+  border-top: 1px solid var(--line-hairline);
+}
+
+.studio-stack-list > .studio-card {
+  padding: 14px 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.studio-stack-list > form.studio-card {
+  padding: 12px 14px;
+  margin: 12px 0;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
 }
 
 .studio-grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 12px;
+  gap: 0;
+  border-top: 1px solid var(--line-hairline);
+  border-left: 1px solid var(--line-hairline);
+}
+
+.studio-grid-2 > .studio-card {
+  padding: 14px 16px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--line-hairline);
+  border-bottom: 1px solid var(--line-hairline);
+  transition: background 120ms ease;
+}
+
+.studio-grid-2 > .studio-card:hover {
+  background: var(--bg-panel);
 }
 
 .studio-card {
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--bg-panel);
   border: 1px solid var(--line-hairline);
   display: flex;
@@ -3428,8 +3461,8 @@ textarea:focus {
 
 .swarm-worker-row {
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-chrome);
+  border-radius: 6px;
+  background: var(--bg-well);
   border: 1px solid var(--line-hairline);
   display: flex;
   flex-direction: column;
@@ -3454,8 +3487,8 @@ textarea:focus {
   flex: 1;
   min-width: 210px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-chrome);
+  border-radius: 6px;
+  background: var(--bg-well);
   border: 1px solid var(--line-hairline);
   display: flex;
   flex-direction: column;
@@ -3467,7 +3500,7 @@ textarea:focus {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--brand);
+  color: var(--ink-secondary);
 }
 
 /* Scoped Memory Center */
