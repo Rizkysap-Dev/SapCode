@@ -16,6 +16,14 @@ export class AgentRegistry {
     return this.#adapters.delete(runtimeId);
   }
 
+  invalidateHealthCache(runtimeId?: string): void {
+    if (runtimeId !== undefined) {
+      this.#healthCache.delete(runtimeId);
+    } else {
+      this.#healthCache.clear();
+    }
+  }
+
   get(runtimeId: string): AgentAdapter | undefined {
     return this.#adapters.get(runtimeId);
   }

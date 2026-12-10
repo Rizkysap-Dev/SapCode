@@ -15,6 +15,7 @@ import type {
   CreateOrchestrationRunInput,
   CreatePtyInput,
   CreateSessionInput,
+  CreateSubscriptionAccountInput,
   CreateWorkflowDefinitionInput,
   CustomAcpProviderConfig,
   CustomAgent,
@@ -25,6 +26,7 @@ import type {
   ExternalSessionSummary,
   FileEntry,
   GenerateCommitMessageResponse,
+  GeneratePrDraftResponse,
   GitBranchInfo,
   GitCheckpoint,
   GitCommitInput,
@@ -52,11 +54,15 @@ import type {
   PairingTokenResponse,
   PermissionProfile,
   Project,
+  ProjectConfigResponse,
   PtyInfo,
   ReadFileResponse,
+  SapCodeProjectConfig,
   Session,
   SetVaultSecretInput,
   SkillEntry,
+  SubscriptionAccountProfile,
+  SubscriptionProviderKind,
   TelemetryPreferences,
   TriggerWorkflowRunInput,
   TriggerWorkflowRunResponse,
@@ -902,6 +908,67 @@ export class CoreApiClient {
       'POST',
       `/v1/projects/${encodeURIComponent(projectId)}/git/pr`,
       input,
+    );
+  }
+
+  async generatePrDraft(projectId: string): Promise<GeneratePrDraftResponse> {
+    return this.#request<GeneratePrDraftResponse>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/pr-draft`,
+      {},
+    );
+  }
+
+  async getProjectConfig(projectId: string): Promise<ProjectConfigResponse> {
+    return this.#request<ProjectConfigResponse>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/config`,
+    );
+  }
+
+  async saveProjectConfig(
+    projectId: string,
+    config: SapCodeProjectConfig,
+  ): Promise<ProjectConfigResponse> {
+    return this.#request<ProjectConfigResponse>(
+      'PUT',
+      `/v1/projects/${encodeURIComponent(projectId)}/config`,
+      config,
+    );
+  }
+
+  async listSubscriptionAccounts(): Promise<SubscriptionAccountProfile[]> {
+    return this.#request<SubscriptionAccountProfile[]>('GET', '/v1/accounts');
+  }
+
+  async createSubscriptionAccount(
+    input: CreateSubscriptionAccountInput,
+  ): Promise<SubscriptionAccountProfile> {
+    return this.#request<SubscriptionAccountProfile>('POST', '/v1/accounts', input);
+  }
+
+  async activateSubscriptionAccount(accountId: string): Promise<SubscriptionAccountProfile> {
+    return this.#request<SubscriptionAccountProfile>(
+      'POST',
+      `/v1/accounts/${encodeURIComponent(accountId)}/activate`,
+      {},
+    );
+  }
+
+  async resetSubscriptionAccountDefault(
+    provider: SubscriptionProviderKind,
+  ): Promise<{ readonly ok: boolean; readonly provider: SubscriptionProviderKind }> {
+    return this.#request<{ readonly ok: boolean; readonly provider: SubscriptionProviderKind }>(
+      'POST',
+      `/v1/accounts/default/${encodeURIComponent(provider)}/activate`,
+      {},
+    );
+  }
+
+  async deleteSubscriptionAccount(accountId: string): Promise<{ readonly ok: boolean }> {
+    return this.#request<{ readonly ok: boolean }>(
+      'DELETE',
+      `/v1/accounts/${encodeURIComponent(accountId)}`,
     );
   }
 

@@ -313,6 +313,32 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                           </form>
                         ) : null}
 
+                        {(() => {
+                          const attentionSessions = props.sessions.filter(
+                            (s) => s.status === 'awaiting_approval',
+                          );
+                          return attentionSessions.length > 0 ? (
+                            <div className="sb-attention-strip">
+                              <span className="sb-attention-title mono">
+                                Needs Attention ({attentionSessions.length})
+                              </span>
+                              <div className="sb-attention-actions">
+                                {attentionSessions.slice(0, 3).map((att) => (
+                                  <button
+                                    key={att.id}
+                                    type="button"
+                                    className="sb-attention-btn"
+                                    onClick={() => props.onSelectSession(att.id)}
+                                    title={`Jump to approval needed in ${att.title}`}
+                                  >
+                                    {att.title}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null;
+                        })()}
+
                         {props.sessions.map((s) => {
                           const isSessAct =
                             props.section === 'workspace' && s.id === props.selectedSessionId;
@@ -368,6 +394,9 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                                       <span className="sb-thread-title">{s.title}</span>
                                       <span className="sb-thread-meta">
                                         {s.runtimeId} · {s.status}
+                                        {s.status === 'awaiting_approval' ? (
+                                          <span className="sb-attention-pill">Approval</span>
+                                        ) : null}
                                       </span>
                                     </span>
                                   </button>

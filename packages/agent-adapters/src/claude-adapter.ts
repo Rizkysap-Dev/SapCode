@@ -29,6 +29,7 @@ import { runShortCommand } from './cli-probe.js';
 export interface ClaudeAdapterOptions {
   readonly command?: string;
   readonly apiKey?: string;
+  readonly configDir?: string;
 }
 
 const DEFAULT_CLAUDE_MODELS: readonly AgentModelOption[] = [
@@ -244,6 +245,7 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
 
   readonly #command: string;
   readonly #apiKey?: string;
+  #configDir: string | undefined = undefined;
   readonly #sessions = new Map<string, ClaudeSessionState>();
 
   constructor(options: ClaudeAdapterOptions = {}) {
@@ -252,6 +254,17 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
     if (options.apiKey !== undefined) {
       this.#apiKey = options.apiKey;
     }
+    if (options.configDir !== undefined) {
+      this.#configDir = options.configDir;
+    }
+  }
+
+  setProfileHome(homeDir: string | undefined): void {
+    this.#configDir = homeDir !== undefined && homeDir.trim().length > 0 ? homeDir : undefined;
+  }
+
+  getProfileHome(): string | undefined {
+    return this.#configDir;
   }
 
   discoverCapabilities(): CapabilityMatrix {
@@ -280,7 +293,10 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
       };
     }
 
-    const statusRes = await runShortCommand(this.#command, ['auth', 'status'], { timeoutMs: 3_500 });
+    const statusRes = await runShortCommand(this.#command, ['auth', 'status'], {
+      timeoutMs: 3_500,
+      ...(this.#configDir ? { env: { CLAUDE_CONFIG_DIR: this.#configDir } } : {}),
+    });
     if (statusRes.errorCode === 'ETIMEDOUT') {
       return {
         ...base,
@@ -317,12 +333,14 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
   }
 
   async startLogin(): Promise<AgentLoginFlowResponse> {
+    const cmd = this.#configDir
+      ? ['env', `CLAUDE_CONFIG_DIR=${this.#configDir}`, this.#command, 'auth', 'login']
+      : [...this.loginCommand];
     return {
       runtimeId: this.runtimeId,
       mode: 'terminal',
-      command: [...this.loginCommand],
-      instructions:
-        'Run `claude auth login` in the terminal to sign in with your Claude Pro/Max/Team subscription or Anthropic Console.',
+      command: cmd,
+      instructions: `Run \`${cmd.join(' ')}\` in the terminal to sign in with your Claude Pro/Max/Team subscription or Anthropic Console.`,
     };
   }
 
@@ -383,6 +401,7 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
         env: {
           ...process.env,
           ...(this.#apiKey ? { ANTHROPIC_API_KEY: this.#apiKey } : {}),
+          ...(this.#configDir ? { CLAUDE_CONFIG_DIR: this.#configDir } : {}),
           ...(state.config.env ?? {}),
         },
       });

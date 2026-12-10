@@ -6,6 +6,8 @@ import type {
   HealthResponse,
   PermissionProfile,
   Project,
+  ProjectConfigResponse,
+  ProjectScript,
   Session,
   WorktreeInfo,
 } from '@sapcode/contracts';
@@ -19,6 +21,7 @@ import {
   IconGitCompare,
   IconGlobe,
   IconPanelLeft,
+  IconPlay,
   IconSearch,
   IconTerminal,
 } from './components/Icons.js';
@@ -34,6 +37,7 @@ export function App(): React.ReactElement {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [projectConfig, setProjectConfig] = useState<ProjectConfigResponse | null>(null);
   const [fileIndex, setFileIndex] = useState<string[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [selectedSessionId, setSelectedSessionId] = useState('');
@@ -128,16 +132,18 @@ export function App(): React.ReactElement {
   const refreshProjectData = useCallback(
     async (client: CoreApiClient, projectId: string): Promise<void> => {
       const reqSeq = ++projectRefreshSeqRef.current;
-      const [sessionList, wtList, st] = await Promise.all([
+      const [sessionList, wtList, st, cfg] = await Promise.all([
         client.listSessions(projectId),
         client.listWorktrees(projectId).catch(() => []),
         client.getGitStatus(projectId).catch(() => null),
+        client.getProjectConfig(projectId).catch(() => null),
       ]);
-      setWorktrees(wtList);
-      setGitStatus(st);
       if (reqSeq !== projectRefreshSeqRef.current) {
         return;
       }
+      setWorktrees(wtList);
+      setGitStatus(st);
+      setProjectConfig(cfg);
       setSessions(sessionList);
       setSelectedSessionId((prev) =>
         sessionList.some((s) => s.id === prev) ? prev : (sessionList[0]?.id ?? ''),
@@ -151,6 +157,7 @@ export function App(): React.ReactElement {
       setSessions([]);
       setWorktrees([]);
       setGitStatus(null);
+      setProjectConfig(null);
       setFileIndex([]);
       setSelectedSessionId('');
       return;
@@ -187,11 +194,52 @@ export function App(): React.ReactElement {
         setEvents((prev) => (prev.some((e) => e.eventId === ev.eventId) ? prev : [...prev, ev]));
         if (ev.type === 'session.status' && typeof ev.payload.status === 'string') {
           const nextStatus = ev.payload.status as Session['status'];
+          const updatedTitle =
+            typeof ev.payload.updatedTitle === 'string' && ev.payload.updatedTitle.trim()
+              ? ev.payload.updatedTitle.trim()
+              : undefined;
           setSessions((prev) =>
             prev.map((s) =>
-              s.id === ev.sessionId ? { ...s, status: nextStatus, lastSeq: ev.seq } : s,
+              s.id === ev.sessionId
+                ? {
+                    ...s,
+                    status: nextStatus,
+                    lastSeq: ev.seq,
+                    ...(updatedTitle !== undefined ? { title: updatedTitle } : {}),
+                  }
+                : s,
             ),
           );
+        }
+        if (
+          typeof document !== 'undefined' &&
+          document.hidden &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          if (ev.type === 'approval.requested') {
+            const toolName =
+              typeof ev.payload.tool === 'string' ? ev.payload.tool : 'command approval';
+            try {
+              new Notification('Approval Needed · SapCode', {
+                body: `${toolName} awaits your decision`,
+              });
+            } catch {
+              // Ignore OS notification error
+            }
+          } else if (ev.type === 'message.completed' && ev.payload.role === 'assistant') {
+            const snippet =
+              typeof ev.payload.text === 'string'
+                ? ev.payload.text.replace(/\s+/gu, ' ').trim().slice(0, 110)
+                : 'Agent finished its turn.';
+            try {
+              new Notification('Turn Completed · SapCode', {
+                body: snippet || 'Agent finished its turn.',
+              });
+            } catch {
+              // Ignore OS notification error
+            }
+          }
         }
         if (ev.type === 'tool.completed' && selectedProjectId) {
           void client.getGitStatus(selectedProjectId).then(setGitStatus).catch(() => undefined);
@@ -394,6 +442,51 @@ export function App(): React.ReactElement {
     [api, projects, selectedProjectId],
   );
 
+  const handleRunProjectScript = useCallback(
+    async (script: ProjectScript): Promise<void> => {
+      if (!api || !selectedProjectId) return;
+      setErrorMsg(null);
+      try {
+        const spawned = await api.spawnPty({ projectId: selectedProjectId });
+        setPtyTabs((prev) => [...prev, { id: spawned.ptyId, title: script.name }]);
+        setActivePtyId(spawned.ptyId);
+        setPtyDockOpen(true);
+        setTimeout(() => {
+          void api.writePty(spawned.ptyId, `${script.command}\n`).catch(() => undefined);
+        }, 350);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [api, selectedProjectId],
+  );
+
+  const handleInitProjectConfig = useCallback(async (): Promise<void> => {
+    if (!api || !selectedProjectId) return;
+    setErrorMsg(null);
+    try {
+      const saved = await api.saveProjectConfig(selectedProjectId, {
+        copyFiles: ['.env.example'],
+        worktreeSetupCommands: [],
+        scripts: [
+          {
+            name: 'Dev',
+            command: 'pnpm dev',
+            runOnWorktreeCreate: false,
+          },
+          {
+            name: 'Test',
+            command: 'pnpm test',
+            runOnWorktreeCreate: false,
+          },
+        ],
+      });
+      setProjectConfig(saved);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, [api, selectedProjectId]);
+
   const handlePtyClosed = useCallback((ptyId?: string): void => {
     setPtyTabs((prev) => {
       const target = ptyId ?? activePtyId;
@@ -471,6 +564,26 @@ export function App(): React.ReactElement {
               description: `Start an isolated agent thread in ${activeProject?.name ?? 'project'}.`,
               action: () => void handleCreateSession(`${readyRuntime.toUpperCase()} Thread`, readyRuntime),
             },
+            ...(projectConfig?.config?.scripts ?? []).map((sc, idx) => ({
+              id: `cmd-script-${idx}-${sc.name}`,
+              category: 'Project Script',
+              label: `Run Script: ${sc.name}`,
+              keywords: sc.command,
+              description: sc.command,
+              action: () => void handleRunProjectScript(sc),
+            })),
+            ...(!projectConfig?.exists
+              ? [
+                  {
+                    id: 'cmd-init-sapcode-json',
+                    category: 'Workspace',
+                    label: 'Initialize sapcode.json repo config',
+                    description:
+                      'Create sapcode.json with worktree copyFiles, setup hooks, and quick scripts.',
+                    action: () => void handleInitProjectConfig(),
+                  },
+                ]
+              : []),
           ]
         : []),
       {
@@ -580,8 +693,11 @@ export function App(): React.ReactElement {
     agents,
     activeProject?.name,
     handleEmergencyStop,
+    handleInitProjectConfig,
+    handleRunProjectScript,
     inspectorOpen,
     openQuickFileModal,
+    projectConfig,
     projects,
     ptyDockOpen,
     selectedProjectId,
@@ -729,6 +845,23 @@ export function App(): React.ReactElement {
               </div>
 
               <div className="sheet-hdr-right">
+                {section === 'workspace' && (projectConfig?.config?.scripts.length ?? 0) > 0 ? (
+                  <div className="header-scripts" aria-label="Project scripts">
+                    {projectConfig!.config!.scripts.slice(0, 3).map((sc) => (
+                      <button
+                        key={`${sc.name}:${sc.command}`}
+                        type="button"
+                        className="btn-secondary btn-xs"
+                        title={`${sc.name}: ${sc.command}`}
+                        onClick={() => void handleRunProjectScript(sc)}
+                      >
+                        <IconPlay size={10} />
+                        <span>{sc.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
                 {section === 'workspace' ? (
                   <div className="segmented-tabs" role="tablist" aria-label="Workbench drawers">
                     <button

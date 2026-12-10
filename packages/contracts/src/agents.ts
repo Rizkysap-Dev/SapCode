@@ -220,3 +220,24 @@ export const ImportExternalSessionResponseSchema = z.object({
   externalId: z.string().min(1),
 });
 export type ImportExternalSessionResponse = z.infer<typeof ImportExternalSessionResponseSchema>;
+
+export const SubscriptionProviderKindSchema = z.enum(['antigravity', 'codex', 'claude']);
+export type SubscriptionProviderKind = z.infer<typeof SubscriptionProviderKindSchema>;
+
+export const SubscriptionAccountProfileSchema = z.object({
+  id: NativeProviderIdSchema,
+  provider: SubscriptionProviderKindSchema,
+  label: z.string().trim().min(1).max(80),
+  homeDir: z.string().min(1),
+  active: z.boolean(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type SubscriptionAccountProfile = z.infer<typeof SubscriptionAccountProfileSchema>;
+
+export const CreateSubscriptionAccountInputSchema = z.object({
+  id: NativeProviderIdSchema,
+  provider: SubscriptionProviderKindSchema,
+  label: z.string().trim().min(1).max(80),
+});
+export type CreateSubscriptionAccountInput = z.infer<typeof CreateSubscriptionAccountInputSchema>;

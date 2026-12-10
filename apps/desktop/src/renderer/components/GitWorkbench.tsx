@@ -215,6 +215,7 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
   const [prBody, setPrBody] = useState('');
   const [prDraft, setPrDraft] = useState(false);
   const [creatingPr, setCreatingPr] = useState(false);
+  const [generatingPr, setGeneratingPr] = useState(false);
 
   async function refreshAll(overrideStaged = viewStaged, overrideFile = selectedFile): Promise<void> {
     if (!props.api || !props.project) return;
@@ -351,6 +352,20 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
       props.onError(err instanceof Error ? err.message : String(err));
     } finally {
       setGeneratingMsg(false);
+    }
+  }
+
+  async function handleAutoFillPr(): Promise<void> {
+    if (!props.api || !props.project) return;
+    setGeneratingPr(true);
+    try {
+      const draft = await props.api.generatePrDraft(props.project.id);
+      setPrTitle(draft.title);
+      setPrBody(draft.body);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGeneratingPr(false);
     }
   }
 
@@ -1022,13 +1037,25 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
                   />
                   <span>Draft PR</span>
                 </label>
-                <button
-                  type="submit"
-                  className="btn-cta btn-xs"
-                  disabled={creatingPr || !prTitle.trim()}
-                >
-                  {creatingPr ? 'Creating…' : 'Create PR'}
-                </button>
+                <div className="header-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={generatingPr || creatingPr}
+                    title="Auto-fill PR title and summary from commits and diff"
+                    onClick={() => void handleAutoFillPr()}
+                  >
+                    <IconSparkles size={11} />
+                    <span>{generatingPr ? 'Drafting…' : 'Auto-Fill'}</span>
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-cta btn-xs"
+                    disabled={creatingPr || !prTitle.trim()}
+                  >
+                    {creatingPr ? 'Creating…' : 'Create PR'}
+                  </button>
+                </div>
               </div>
             </form>
           ) : (

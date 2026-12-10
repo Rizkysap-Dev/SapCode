@@ -4186,3 +4186,69 @@ textarea:focus {
   background: var(--bg-well);
   border: 1px solid var(--line-hairline);
 }
+
+.sb-status-dot.st-awaiting_approval {
+  background: var(--ink-primary);
+  box-shadow: 0 0 0 3px var(--bg-hover);
+}
+
+.sb-attention-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 6px 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+}
+
+.sb-attention-title {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-primary);
+}
+
+.sb-attention-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sb-attention-btn {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-primary);
+  background: var(--bg-well);
+  border: 1px solid var(--line-hairline);
+  cursor: pointer;
+}
+
+.sb-attention-btn:hover {
+  border-color: var(--line-strong);
+}
+
+.sb-attention-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  background: var(--bg-well);
+  border: 1px solid var(--line-strong);
+}
+
+.header-scripts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

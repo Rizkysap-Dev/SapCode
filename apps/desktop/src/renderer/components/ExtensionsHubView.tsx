@@ -11,6 +11,8 @@ import type {
   NativeProviderKind,
   Project,
   SkillEntry,
+  SubscriptionAccountProfile,
+  SubscriptionProviderKind,
   VaultStatus,
 } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
@@ -166,6 +168,12 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   const [runtimeUsage, setRuntimeUsage] = useState<Record<string, AgentUsageWindow[]>>({});
   const [fetchingUsageId, setFetchingUsageId] = useState<string | null>(null);
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
+  const [subscriptionAccounts, setSubscriptionAccounts] = useState<SubscriptionAccountProfile[]>([]);
+
+  const [accId, setAccId] = useState('');
+  const [accProvider, setAccProvider] = useState<SubscriptionProviderKind>('antigravity');
+  const [accLabel, setAccLabel] = useState('');
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
 
   const [acpId, setAcpId] = useState('');
   const [acpName, setAcpName] = useState('');
@@ -191,14 +199,16 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   async function refreshGlobalProviders(): Promise<void> {
     if (!props.api) return;
     try {
-      const [providers, acpList, vault] = await Promise.all([
+      const [providers, acpList, vault, accounts] = await Promise.all([
         props.api.listNativeProviders(),
         props.api.listCustomAcpProviders(),
         props.api.getVaultStatus(),
+        props.api.listSubscriptionAccounts(),
       ]);
       setNativeProviders(providers);
       setCustomAcpProviders(acpList);
       setVaultStatus(vault);
+      setSubscriptionAccounts(accounts);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
     }
@@ -244,6 +254,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
     } else {
       setNativeProviders([]);
       setCustomAcpProviders([]);
+      setSubscriptionAccounts([]);
       setVaultStatus(null);
     }
   }, [props.api, props.project?.id]);
@@ -266,6 +277,74 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
       cancelled = true;
     };
   }, [tab, props.api, props.agents]);
+
+  async function handleAddAccount(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !accId.trim() || !accLabel.trim()) return;
+    setBusyAccountId(accId.trim());
+    try {
+      await props.api.createSubscriptionAccount({
+        id: accId.trim().toLowerCase(),
+        provider: accProvider,
+        label: accLabel.trim(),
+      });
+      setAccId('');
+      setAccLabel('');
+      await refreshGlobalProviders();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleActivateAccount(acc: SubscriptionAccountProfile): Promise<void> {
+    if (!props.api) return;
+    setBusyAccountId(acc.id);
+    try {
+      await props.api.activateSubscriptionAccount(acc.id);
+      setRuntimeUsage((prev) => {
+        const next = { ...prev };
+        delete next[acc.provider];
+        return next;
+      });
+      await refreshGlobalProviders();
+      props.onAgentsChanged?.();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleResetDefaultAccount(provider: SubscriptionProviderKind): Promise<void> {
+    if (!props.api) return;
+    setBusyAccountId(`default:${provider}`);
+    try {
+      await props.api.resetSubscriptionAccountDefault(provider);
+      setRuntimeUsage((prev) => {
+        const next = { ...prev };
+        delete next[provider];
+        return next;
+      });
+      await refreshGlobalProviders();
+      props.onAgentsChanged?.();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleSignInAccount(acc: SubscriptionAccountProfile): Promise<void> {
+    if (!props.api) return;
+    if (!acc.active) {
+      await handleActivateAccount(acc);
+    }
+    if (props.onStartProviderLogin) {
+      await props.onStartProviderLogin(acc.provider);
+    }
+  }
 
   async function handleAddCustomAcpProvider(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -1101,6 +1180,125 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                     </div>
                   </div>
                 ))}
+              </div>
+            ) : null}
+
+            <form className="studio-card stack-form" onSubmit={(e) => void handleAddAccount(e)}>
+              <div className="item-row">
+                <div>
+                  <span className="mono tiny">SUBSCRIPTION ACCOUNT PROFILES (AGY · CODEX · CLAUDE)</span>
+                  <div className="item-sub">
+                    Isolates CLI session homes (`--gemini-dir`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`) per work or personal account without overwriting your host login.
+                  </div>
+                </div>
+              </div>
+              <div className="swarm-config-row">
+                <select
+                  aria-label="Subscription provider"
+                  value={accProvider}
+                  onChange={(e) => setAccProvider(e.target.value as SubscriptionProviderKind)}
+                  style={{ width: '150px' }}
+                >
+                  <option value="antigravity">Antigravity (agy)</option>
+                  <option value="codex">Codex CLI</option>
+                  <option value="claude">Claude Code</option>
+                </select>
+                <input
+                  aria-label="Account profile ID"
+                  className="mono"
+                  placeholder="profile id (e.g. agy-work)"
+                  value={accId}
+                  onChange={(e) => setAccId(e.target.value)}
+                  style={{ width: '180px' }}
+                />
+                <input
+                  aria-label="Account profile label"
+                  placeholder="Label (e.g. AGY Work)"
+                  value={accLabel}
+                  onChange={(e) => setAccLabel(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="submit"
+                  className="btn-secondary btn-xs"
+                  disabled={!props.api || !accId.trim() || !accLabel.trim() || busyAccountId !== null}
+                >
+                  <IconPlus size={11} />
+                  Add Account
+                </button>
+              </div>
+            </form>
+
+            {subscriptionAccounts.length > 0 ? (
+              <div className="studio-stack-list">
+                {subscriptionAccounts.map((acc) => {
+                  const busy = busyAccountId === acc.id || busyAccountId === `default:${acc.provider}`;
+                  return (
+                    <div key={acc.id} className="studio-card">
+                      <div className="item-row">
+                        <div className="header-actions">
+                          <AgentMarkBadge runtimeId={acc.provider} size={20} />
+                          <strong>{acc.label}</strong>
+                          <span className={`status-pill ${acc.active ? 'status-running' : 'status-queued'}`}>
+                            {acc.active ? 'active' : 'standby'}
+                          </span>
+                          <span className="tool-chip mono">{acc.provider}</span>
+                          <span className="tool-chip mono">{acc.id}</span>
+                        </div>
+                        <div className="header-actions">
+                          {acc.active ? (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              disabled={!props.api || busy}
+                              onClick={() => void handleResetDefaultAccount(acc.provider)}
+                            >
+                              Host Default
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              disabled={!props.api || busy}
+                              onClick={() => void handleActivateAccount(acc)}
+                            >
+                              Use Account
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            disabled={!props.api || busy || !props.onStartProviderLogin}
+                            onClick={() => void handleSignInAccount(acc)}
+                          >
+                            Sign In
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Delete account profile"
+                            disabled={!props.api || busy}
+                            onClick={() => {
+                              if (!props.api) return;
+                              setBusyAccountId(acc.id);
+                              void props.api
+                                .deleteSubscriptionAccount(acc.id)
+                                .then(() => refreshGlobalProviders())
+                                .then(() => props.onAgentsChanged?.())
+                                .catch((err: unknown) =>
+                                  props.onError(err instanceof Error ? err.message : String(err)),
+                                )
+                                .finally(() => setBusyAccountId(null));
+                            }}
+                          >
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="item-sub mono">home: {acc.homeDir}</div>
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
 

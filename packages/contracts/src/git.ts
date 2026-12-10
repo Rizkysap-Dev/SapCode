@@ -155,3 +155,12 @@ export const GenerateCommitMessageResponseSchema = z.object({
   source: z.enum(['heuristic', 'ai']),
 });
 export type GenerateCommitMessageResponse = z.infer<typeof GenerateCommitMessageResponseSchema>;
+
+export const GeneratePrDraftResponseSchema = z.object({
+  title: z.string().min(1),
+  body: z.string(),
+  branch: z.string().nullable(),
+  commits: z.number().int().nonnegative(),
+  filesChanged: z.number().int().nonnegative(),
+});
+export type GeneratePrDraftResponse = z.infer<typeof GeneratePrDraftResponseSchema>;

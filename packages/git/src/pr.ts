@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import type {
   CreateGitPrInput,
+  GeneratePrDraftResponse,
   GitPrCheck,
   GitPrStatusResponse,
   GitPullRequestInfo,
   GitStatus,
 } from '@sapcode/contracts';
-import { getGitStatus, GitOperationError } from './driver.js';
+import { getCommitLog, getGitDiff, getGitStatus, GitOperationError } from './driver.js';
 
 function inferCommitScope(files: readonly string[]): string | undefined {
   const scopes = new Set<string>();
@@ -331,5 +332,47 @@ export async function createPullRequest(
     headRefName: refreshed.branch ?? 'HEAD',
     baseRefName: input.base ?? 'main',
     checks: [],
+  };
+}
+
+export async function synthesizePrDraft(repoRoot: string): Promise<GeneratePrDraftResponse> {
+  const [status, logs, diffRes] = await Promise.all([
+    getGitStatus(repoRoot),
+    getCommitLog(repoRoot, 10).catch(() => []),
+    getGitDiff(repoRoot, { staged: false }).catch(() => ({ diff: '', staged: false })),
+  ]);
+
+  const stagedCount = status.files.filter(
+    (f) => f.indexStatus !== ' ' && f.indexStatus !== '?',
+  ).length;
+  const fallbackTitle = synthesizeCommitMessage(diffRes.diff, status, stagedCount > 0 && status.files.length === stagedCount);
+  const title =
+    logs[0]?.subject && logs[0].subject.trim().length > 0 && logs[0].subject.length <= 120
+      ? logs[0].subject.trim()
+      : fallbackTitle;
+
+  const lines: string[] = ['## Summary'];
+  if (logs.length > 0) {
+    lines.push('', '### Recent Commits');
+    for (const entry of logs.slice(0, 6)) {
+      lines.push(`- \`${entry.shortSha}\` ${entry.subject}`);
+    }
+  }
+  if (status.files.length > 0) {
+    lines.push('', '### Working Tree Changes');
+    for (const f of status.files.slice(0, 15)) {
+      lines.push(`- \`${f.path}\``);
+    }
+  }
+  if (logs.length === 0 && status.files.length === 0) {
+    lines.push('', '- Update workspace implementation.');
+  }
+
+  return {
+    title,
+    body: lines.join('\n'),
+    branch: status.branch,
+    commits: logs.length,
+    filesChanged: status.files.length,
   };
 }

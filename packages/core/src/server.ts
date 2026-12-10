@@ -20,6 +20,7 @@ import {
   CreateProjectInputSchema,
   CreatePtyInputSchema,
   CreateSessionInputSchema,
+  CreateSubscriptionAccountInputSchema,
   CreateWorkflowDefinitionInputSchema,
   CreateWorktreeInputSchema,
   type CustomAcpProviderConfig,
@@ -48,10 +49,13 @@ import {
   RemoveWorktreeInputSchema,
   ResolveWorkflowApprovalInputSchema,
   SCHEMA_VERSION_V1,
+  SapCodeProjectConfigSchema,
   SearchMemoryInputSchema,
   SendTurnInputSchema,
   SessionStatusSchema,
   SetVaultSecretInputSchema,
+  type SubscriptionAccountProfile,
+  SubscriptionProviderKindSchema,
   TriggerWorkflowRunInputSchema,
   UpdateContextEntryInputSchema,
   UpdateCustomAcpProviderInputSchema,
@@ -95,6 +99,7 @@ import {
   stageFiles,
   switchBranch,
   synthesizeCommitMessage,
+  synthesizePrDraft,
   unstageFiles,
 } from '@sapcode/git';
 import {
@@ -149,6 +154,17 @@ import {
   saveCustomAcpProviders,
   syncCustomAcpProvidersToRegistry,
 } from './custom-acp-providers.js';
+import {
+  applyWorktreeSetup,
+  loadProjectConfig,
+  saveProjectConfig,
+} from './project-config.js';
+import {
+  applyActiveAccountsToRegistry,
+  loadSubscriptionAccounts,
+  resolveAccountProfileHomeDir,
+  saveSubscriptionAccounts,
+} from './subscription-accounts.js';
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import { discoverProjectSkills } from './skills-manager.js';
@@ -281,6 +297,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault, nativeSyncOptions);
   const initialCustomAcpProviders = await loadCustomAcpProviders(storage);
   syncCustomAcpProvidersToRegistry(initialCustomAcpProviders, agentRegistry);
+  const initialSubscriptionAccounts = await loadSubscriptionAccounts(storage);
+  applyActiveAccountsToRegistry(initialSubscriptionAccounts, agentRegistry);
   const ticketManager = new WsTicketManager();
   const pairingTokens = new PairingTokenManager();
   const requestPrincipals = new WeakMap<
@@ -328,6 +346,8 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     if (urlPath === '/v1/external-sessions' || urlPath.startsWith('/v1/external-sessions/')) return true;
     if (/^\/v1\/projects\/[^/]+\/sessions\/import-external$/u.test(urlPath)) return true;
     if (/^\/v1\/projects\/[^/]+\/git\/pr$/u.test(urlPath) && method === 'POST') return true;
+    if (/^\/v1\/projects\/[^/]+\/config$/u.test(urlPath) && method === 'PUT') return true;
+    if (urlPath === '/v1/accounts' || urlPath.startsWith('/v1/accounts/')) return true;
     return false;
   }
 
@@ -856,6 +876,118 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     },
   );
 
+  app.get('/v1/accounts', async () => {
+    return loadSubscriptionAccounts(storage);
+  });
+
+  app.post('/v1/accounts', async (request, reply) => {
+    const parsed = CreateSubscriptionAccountInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+    }
+    const existing = await loadSubscriptionAccounts(storage);
+    if (existing.some((a) => a.id === parsed.data.id)) {
+      return reply.code(409).send({
+        error: 'ACCOUNT_EXISTS',
+        message: `Account profile ID "${parsed.data.id}" already exists`,
+      });
+    }
+    const now = new Date().toISOString();
+    const homeDir = resolveAccountProfileHomeDir(options.dbPath, parsed.data.provider, parsed.data.id);
+    const created: SubscriptionAccountProfile = {
+      id: parsed.data.id,
+      provider: parsed.data.provider,
+      label: parsed.data.label,
+      homeDir,
+      active: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const next = [...existing, created];
+    await saveSubscriptionAccounts(storage, next);
+    await storage.recordAudit({
+      actor: 'local-owner',
+      action: 'account.profile.create',
+      target: `${created.provider}:${created.id}`,
+      decision: 'allow',
+      correlationId: request.id,
+    });
+    return reply.code(201).send(created);
+  });
+
+  app.post<{ Params: { accountId: string } }>(
+    '/v1/accounts/:accountId/activate',
+    async (request, reply) => {
+      const existing = await loadSubscriptionAccounts(storage);
+      const target = existing.find((a) => a.id === request.params.accountId);
+      if (!target) {
+        return reply.code(404).send({ error: 'ACCOUNT_NOT_FOUND' });
+      }
+      const now = new Date().toISOString();
+      const next = existing.map((a) =>
+        a.provider === target.provider
+          ? { ...a, active: a.id === target.id, ...(a.id === target.id ? { updatedAt: now } : {}) }
+          : a,
+      );
+      await saveSubscriptionAccounts(storage, next);
+      applyActiveAccountsToRegistry(next, agentRegistry);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'account.profile.activate',
+        target: `${target.provider}:${target.id}`,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return next.find((a) => a.id === target.id);
+    },
+  );
+
+  app.post<{ Params: { provider: string } }>(
+    '/v1/accounts/default/:provider/activate',
+    async (request, reply) => {
+      const parsed = SubscriptionProviderKindSchema.safeParse(request.params.provider);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_PROVIDER' });
+      }
+      const existing = await loadSubscriptionAccounts(storage);
+      const next = existing.map((a) =>
+        a.provider === parsed.data ? { ...a, active: false } : a,
+      );
+      await saveSubscriptionAccounts(storage, next);
+      applyActiveAccountsToRegistry(next, agentRegistry);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'account.profile.reset_default',
+        target: parsed.data,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return { ok: true, provider: parsed.data };
+    },
+  );
+
+  app.delete<{ Params: { accountId: string } }>(
+    '/v1/accounts/:accountId',
+    async (request, reply) => {
+      const existing = await loadSubscriptionAccounts(storage);
+      const target = existing.find((a) => a.id === request.params.accountId);
+      if (!target) {
+        return reply.code(404).send({ error: 'ACCOUNT_NOT_FOUND' });
+      }
+      const next = existing.filter((a) => a.id !== target.id);
+      await saveSubscriptionAccounts(storage, next);
+      applyActiveAccountsToRegistry(next, agentRegistry);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'account.profile.delete',
+        target: `${target.provider}:${target.id}`,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return { ok: true };
+    },
+  );
+
   app.get('/v1/vault/secrets', async (): Promise<VaultStatus> => {
     const keys = await loadVaultKeyIndex(storage);
     return {
@@ -1126,6 +1258,10 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       }
       try {
         const wt = await createWorktree(project.rootPath, parsed.data);
+        const cfgResp = loadProjectConfig(project.rootPath);
+        const setup = cfgResp.exists
+          ? await applyWorktreeSetup(project.rootPath, wt.path, cfgResp.config)
+          : undefined;
         await storage.recordAudit({
           actor: 'local-owner',
           action: 'git.worktree.create',
@@ -1133,7 +1269,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
           decision: 'allow',
           correlationId: request.id,
         });
-        return reply.code(201).send(wt);
+        return reply.code(201).send(setup !== undefined ? { ...wt, setup } : wt);
       } catch (err) {
         if (err instanceof GitOperationError) {
           return reply.code(400).send({ error: err.code, message: err.message });
@@ -1474,6 +1610,45 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       const project = await storage.getProject(request.params.projectId);
       if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
       return getPullRequestStatus(project.rootPath);
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/git/pr-draft',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return synthesizePrDraft(project.rootPath);
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/config',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      return loadProjectConfig(project.rootPath);
+    },
+  );
+
+  app.put<{ Params: { projectId: string } }>(
+    '/v1/projects/:projectId/config',
+    async (request, reply) => {
+      const project = await storage.getProject(request.params.projectId);
+      if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      const parsed = SapCodeProjectConfigSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const saved = saveProjectConfig(project.rootPath, parsed.data);
+      await storage.recordAudit({
+        actor: 'local-owner',
+        action: 'project.config.save',
+        target: saved.path,
+        decision: 'allow',
+        correlationId: request.id,
+      });
+      return saved;
     },
   );
 

@@ -55,3 +55,26 @@ export const UpdateSessionInputSchema = z.object({
   policyProfile: PermissionProfileSchema.optional(),
 });
 export type UpdateSessionInput = z.infer<typeof UpdateSessionInputSchema>;
+
+export const ProjectScriptSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  command: z.string().trim().min(1).max(2000),
+  runOnWorktreeCreate: z.boolean().default(false),
+});
+export type ProjectScript = z.infer<typeof ProjectScriptSchema>;
+
+export const SapCodeProjectConfigSchema = z.object({
+  copyFiles: z.array(z.string().min(1).max(260)).max(50).default([]),
+  worktreeSetupCommands: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
+  scripts: z.array(ProjectScriptSchema).max(50).default([]),
+  defaultRuntime: z.string().min(1).max(80).optional(),
+  defaultBranch: z.string().min(1).max(200).optional(),
+});
+export type SapCodeProjectConfig = z.infer<typeof SapCodeProjectConfigSchema>;
+
+export const ProjectConfigResponseSchema = z.object({
+  exists: z.boolean(),
+  path: z.string().min(1),
+  config: SapCodeProjectConfigSchema,
+});
+export type ProjectConfigResponse = z.infer<typeof ProjectConfigResponseSchema>;

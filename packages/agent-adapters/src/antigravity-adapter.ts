@@ -19,6 +19,7 @@ import { runShortCommand } from './cli-probe.js';
 
 export interface AntigravityAdapterOptions {
   readonly command?: string;
+  readonly geminiDir?: string;
   readonly probeUsageInHealth?: boolean;
 }
 
@@ -140,11 +141,15 @@ export class AntigravityAcpAdapter implements AgentAdapter {
   readonly #command: string;
   readonly #probeUsageInHealth: boolean;
   readonly #acp: StrictAcpAdapter;
+  #geminiDir: string | undefined = undefined;
   #cachedUsage: { readonly status: 'authenticated' | 'unauthenticated' | 'unknown'; readonly windows: AgentUsageWindow[]; readonly fetchedAt: number } | null = null;
 
   constructor(options: AntigravityAdapterOptions = {}) {
     this.#command = options.command ?? 'agy';
     this.#probeUsageInHealth = options.probeUsageInHealth ?? false;
+    if (options.geminiDir !== undefined) {
+      this.#geminiDir = options.geminiDir;
+    }
     this.loginCommand = [this.#command, 'acp', '--login'];
     this.#acp = new StrictAcpAdapter({
       runtimeId: this.runtimeId,
@@ -157,11 +162,30 @@ export class AntigravityAcpAdapter implements AgentAdapter {
       loginCommand: this.loginCommand,
       extraArgsForSession: (config) => {
         const extra: string[] = [];
+        if (this.#geminiDir) extra.push('--gemini-dir', this.#geminiDir);
         if (config.policyProfile === 'strict') extra.push('--sandbox');
         if (config.policyProfile === 'unrestricted') extra.push('--dangerously-skip-permissions');
         return extra;
       },
     });
+  }
+
+  setProfileHome(homeDir: string | undefined): void {
+    this.#geminiDir = homeDir !== undefined && homeDir.trim().length > 0 ? homeDir : undefined;
+    this.#cachedUsage = null;
+  }
+
+  getProfileHome(): string | undefined {
+    return this.#geminiDir;
+  }
+
+  #buildLoginCmd(): string[] {
+    return [
+      this.#command,
+      'acp',
+      ...(this.#geminiDir ? ['--gemini-dir', this.#geminiDir] : []),
+      '--login',
+    ];
   }
 
   discoverCapabilities(): CapabilityMatrix {
@@ -210,6 +234,7 @@ export class AntigravityAcpAdapter implements AgentAdapter {
       }
     }
 
+    const loginCmd = this.#buildLoginCmd();
     if (!this.#probeUsageInHealth) {
       return {
         ...base,
@@ -217,12 +242,18 @@ export class AntigravityAcpAdapter implements AgentAdapter {
           status: 'unknown',
           method: 'google',
           plan: 'Antigravity Subscription',
-          loginCommand: [...this.loginCommand],
+          ...(this.#geminiDir ? { accountLabel: `profile:${this.#geminiDir.split('/').pop()}` } : {}),
+          loginCommand: loginCmd,
         },
       };
     }
 
-    const usageRes = await runShortCommand(this.#command, ['usage', '--json'], { timeoutMs: 3_000 });
+    const usageArgs = [
+      ...(this.#geminiDir ? ['--gemini-dir', this.#geminiDir] : []),
+      'usage',
+      '--json',
+    ];
+    const usageRes = await runShortCommand(this.#command, usageArgs, { timeoutMs: 3_000 });
     const parsed = parseAgyUsageJson(usageRes.stdout);
     if (usageRes.exitCode === 0 && parsed.ok) {
       this.#cachedUsage = { status: 'authenticated', windows: parsed.windows, fetchedAt: Date.now() };
@@ -232,7 +263,8 @@ export class AntigravityAcpAdapter implements AgentAdapter {
           status: 'authenticated',
           method: 'google',
           plan: 'Antigravity Subscription',
-          loginCommand: [...this.loginCommand],
+          ...(this.#geminiDir ? { accountLabel: `profile:${this.#geminiDir.split('/').pop()}` } : {}),
+          loginCommand: loginCmd,
         },
         usageWindows: parsed.windows,
       };
@@ -249,7 +281,8 @@ export class AntigravityAcpAdapter implements AgentAdapter {
           status: 'unauthenticated',
           method: 'google',
           plan: 'Antigravity Subscription',
-          loginCommand: [...this.loginCommand],
+          ...(this.#geminiDir ? { accountLabel: `profile:${this.#geminiDir.split('/').pop()}` } : {}),
+          loginCommand: loginCmd,
           loginHint: 'Run `agy acp --login` to sign in with Google.',
         },
       };
@@ -261,13 +294,18 @@ export class AntigravityAcpAdapter implements AgentAdapter {
         status: 'unknown',
         method: 'google',
         plan: 'Antigravity Subscription',
-        loginCommand: [...this.loginCommand],
+        ...(this.#geminiDir ? { accountLabel: `profile:${this.#geminiDir.split('/').pop()}` } : {}),
+        loginCommand: loginCmd,
       },
     };
   }
 
   async listModelOptions(): Promise<AgentModelOption[]> {
-    const res = await runShortCommand(this.#command, ['models'], { timeoutMs: 6_000 });
+    const modelArgs = [
+      ...(this.#geminiDir ? ['--gemini-dir', this.#geminiDir] : []),
+      'models',
+    ];
+    const res = await runShortCommand(this.#command, modelArgs, { timeoutMs: 6_000 });
     if (res.exitCode === 0) {
       const parsed = parseAgyModelsOutput(res.stdout);
       if (parsed.length > 0) return parsed;
@@ -276,7 +314,12 @@ export class AntigravityAcpAdapter implements AgentAdapter {
   }
 
   async readUsageLimits(): Promise<AgentUsageWindow[]> {
-    const res = await runShortCommand(this.#command, ['usage', '--json'], { timeoutMs: 5_000 });
+    const usageArgs = [
+      ...(this.#geminiDir ? ['--gemini-dir', this.#geminiDir] : []),
+      'usage',
+      '--json',
+    ];
+    const res = await runShortCommand(this.#command, usageArgs, { timeoutMs: 5_000 });
     if (res.exitCode === 0) {
       const parsed = parseAgyUsageJson(res.stdout);
       if (parsed.ok) {
@@ -291,11 +334,12 @@ export class AntigravityAcpAdapter implements AgentAdapter {
   }
 
   async startLogin(): Promise<AgentLoginFlowResponse> {
+    const cmd = this.#buildLoginCmd();
     return {
       runtimeId: this.runtimeId,
       mode: 'terminal',
-      command: [...this.loginCommand],
-      instructions: 'Complete Google sign-in in the terminal (`agy acp --login`), then refresh runtimes.',
+      command: cmd,
+      instructions: `Complete Google sign-in in the terminal (\`${cmd.join(' ')}\`), then refresh runtimes.`,
     };
   }
 

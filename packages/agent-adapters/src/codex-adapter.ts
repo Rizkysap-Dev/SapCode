@@ -214,7 +214,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
   readonly loginCommand: readonly string[];
 
   readonly #command: string;
-  readonly #codexHome?: string;
+  #codexHome: string | undefined = undefined;
   readonly #sessions = new Map<string, CodexSessionState>();
 
   constructor(options: CodexAdapterOptions = {}) {
@@ -223,6 +223,14 @@ export class CodexAppServerAdapter implements AgentAdapter {
     if (options.codexHome !== undefined) {
       this.#codexHome = options.codexHome;
     }
+  }
+
+  setProfileHome(homeDir: string | undefined): void {
+    this.#codexHome = homeDir !== undefined && homeDir.trim().length > 0 ? homeDir : undefined;
+  }
+
+  getProfileHome(): string | undefined {
+    return this.#codexHome;
   }
 
   discoverCapabilities(): CapabilityMatrix {
@@ -386,12 +394,14 @@ export class CodexAppServerAdapter implements AgentAdapter {
   }
 
   async startLogin(): Promise<AgentLoginFlowResponse> {
+    const cmd = this.#codexHome
+      ? ['env', `CODEX_HOME=${this.#codexHome}`, this.#command, 'login']
+      : [...this.loginCommand];
     return {
       runtimeId: this.runtimeId,
       mode: 'terminal',
-      command: [...this.loginCommand],
-      instructions:
-        'Run `codex login` in the terminal to sign in with your ChatGPT Plus/Pro/Team subscription or OpenAI API key.',
+      command: cmd,
+      instructions: `Run \`${cmd.join(' ')}\` in the terminal to sign in with your ChatGPT Plus/Pro/Team subscription or OpenAI API key.`,
     };
   }
 

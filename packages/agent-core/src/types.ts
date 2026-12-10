@@ -67,6 +67,8 @@ export interface AgentAdapter {
   readUsageLimits?(): Promise<AgentUsageWindow[]>;
   startLogin?(): Promise<AgentLoginFlowResponse>;
   steerTurn?(sessionId: string, prompt: string): Promise<void>;
+  setProfileHome?(homeDir: string | undefined): void;
+  getProfileHome?(): string | undefined;
   createSession(config: AgentSessionConfig): Promise<AgentSessionHandle>;
   sendMessage(
     sessionId: string,

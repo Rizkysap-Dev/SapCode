@@ -10,12 +10,30 @@ import type {
   Session,
   SessionStatus,
 } from '@sapcode/contracts';
-import { verifyApprovalBinding } from '@sapcode/security';
+import { redactSecrets, verifyApprovalBinding } from '@sapcode/security';
 import type { StorageClient } from '@sapcode/storage';
 import { buildProjectContextBlock } from './context-builder.js';
 import { memoryHitsToContextEntries, searchScopedMemory } from './memory-service.js';
 import { loadActiveSkillInstructions } from './skills-manager.js';
 import { readWorkspaceFile } from './workspace-files.js';
+
+export function isGenericSessionTitle(title: string): boolean {
+  const trimmed = title.trim();
+  return /^(?:(?:codex|claude|antigravity|cursor|gemini|opencode|kiro|copilot|new|untitled)\s+thread|new\s+session|thread\s*#?\d+|session\s*#?\d+)$/iu.test(
+    trimmed,
+  );
+}
+
+export function synthesizeThreadTitle(prompt: string): string {
+  const cleaned = redactSecrets(prompt)
+    .replace(/@[^\s@]+/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!cleaned) return 'Agent Session';
+  const firstSentence = cleaned.split(/[.!?\n]/u)[0]?.trim() || cleaned;
+  const candidate = firstSentence.length >= 6 ? firstSentence : cleaned;
+  return candidate.length > 56 ? `${candidate.slice(0, 55)}…` : candidate;
+}
 
 export type SessionRunnerErrorCode =
   | 'SESSION_NOT_FOUND'
@@ -108,6 +126,21 @@ export class SessionRunner {
 
     const runId = `run_${crypto.randomUUID()}`;
     const correlationId = `cor_${crypto.randomUUID()}`;
+
+    let autoTitle: string | undefined;
+    if (isGenericSessionTitle(session.title)) {
+      const existingEvents = await this.#storage.listEventsAfter(sessionId, 0);
+      const hasPriorUserMsg = existingEvents.some(
+        (ev) => ev.type === 'message.completed' && ev.payload.role === 'user',
+      );
+      if (!hasPriorUserMsg) {
+        const synthesized = synthesizeThreadTitle(input.prompt);
+        const renamed = await this.#storage.updateSession(sessionId, { title: synthesized }).catch(() => null);
+        if (renamed) {
+          autoTitle = renamed.title;
+        }
+      }
+    }
 
     let autoCheckpointId: string | undefined;
     if (fs.existsSync(path.join(project.rootPath, '.git'))) {
@@ -237,7 +270,11 @@ export class SessionRunner {
         correlationId,
         runId,
         type: 'session.status',
-        payload: { status: 'running', runtimeId: adapter.runtimeId },
+        payload: {
+          status: 'running',
+          runtimeId: adapter.runtimeId,
+          ...(autoTitle !== undefined ? { updatedTitle: autoTitle } : {}),
+        },
       },
       { nextStatus: 'running' },
     );
