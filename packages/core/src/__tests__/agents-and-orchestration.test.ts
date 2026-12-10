@@ -31,6 +31,8 @@ class ParallelTestAdapter implements AgentAdapter {
   readonly seenPrompts: string[] = [];
   inFlight = 0;
   maxObservedConcurrency = 0;
+  #barrierReleased = false;
+  #barrierWaiters: Array<() => void> = [];
 
   constructor(runtimeId = 'parallel-bot') {
     this.runtimeId = runtimeId;
@@ -62,7 +64,25 @@ class ParallelTestAdapter implements AgentAdapter {
     this.seenPrompts.push(prompt);
     this.inFlight += 1;
     this.maxObservedConcurrency = Math.max(this.maxObservedConcurrency, this.inFlight);
-    await new Promise((r) => setTimeout(r, 40));
+
+    if (!this.#barrierReleased) {
+      if (this.inFlight >= 2) {
+        this.#barrierReleased = true;
+        for (const wake of this.#barrierWaiters) wake();
+        this.#barrierWaiters = [];
+      } else {
+        await new Promise<void>((resolve) => {
+          const safety = setTimeout(resolve, 1500);
+          this.#barrierWaiters.push(() => {
+            clearTimeout(safety);
+            resolve();
+          });
+        });
+      }
+    } else {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
     this.inFlight -= 1;
 
     const line = `Result(${sessionId.slice(0, 8)}): ${prompt.split('\n').pop() ?? ''}`;

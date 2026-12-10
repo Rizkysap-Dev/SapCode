@@ -6,7 +6,7 @@ import type {
   McpToolCallInput,
   UpdateMcpServerInput,
 } from '@sapcode/contracts';
-import { redactUnknown } from '@sapcode/security';
+import { redactUnknown, VaultUnavailableError, type CredentialVault } from '@sapcode/security';
 
 export type McpManagerErrorCode =
   | 'MCP_SERVER_NOT_FOUND'
@@ -60,16 +60,59 @@ interface JsonRpcResponse {
   readonly error?: { readonly code?: number; readonly message?: string };
 }
 
+async function resolveMcpVaultEnv(
+  envRefs: Record<string, string>,
+  vault?: CredentialVault,
+): Promise<Record<string, string>> {
+  const resolved: Record<string, string> = {};
+  const entries = Object.entries(envRefs);
+  if (entries.length === 0 || !vault) {
+    return resolved;
+  }
+  for (const [envVar, ref] of entries) {
+    const key = ref.startsWith('vault:') ? ref.slice('vault:'.length) : ref;
+    try {
+      const secret = await vault.getSecret(key);
+      if (secret !== null) {
+        resolved[envVar] = secret;
+      }
+    } catch (err) {
+      if (
+        !(err instanceof VaultUnavailableError) &&
+        !(err instanceof Error && err.name === 'VaultUnavailableError')
+      ) {
+        throw err;
+      }
+    }
+  }
+  return resolved;
+}
+
+function buildMcpHttpHeaders(resolvedEnv: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const rawAuth = resolvedEnv.AUTHORIZATION ?? resolvedEnv.Authorization;
+  if (rawAuth) {
+    headers.authorization = rawAuth;
+  } else {
+    const bearer = resolvedEnv.BEARER_TOKEN ?? resolvedEnv.API_KEY ?? resolvedEnv.TOKEN;
+    if (bearer) {
+      headers.authorization = `Bearer ${bearer}`;
+    }
+  }
+  return headers;
+}
+
 async function runStdioMcpSequence(
   command: string,
   args: readonly string[],
   requests: readonly { readonly method: string; readonly params: Record<string, unknown> }[],
   timeoutMs = 5_000,
+  extraEnv?: Record<string, string>,
 ): Promise<readonly JsonRpcResponse[]> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: process.env,
+      env: { ...process.env, ...(extraEnv ?? {}) },
     });
 
     const responses = new Map<number, JsonRpcResponse>();
@@ -205,7 +248,10 @@ async function runStdioMcpSequence(
   });
 }
 
-export async function probeMcpServer(server: McpServer): Promise<McpHealthResult> {
+export async function probeMcpServer(
+  server: McpServer,
+  vault?: CredentialVault,
+): Promise<McpHealthResult> {
   if (!server.enabled) {
     return {
       serverId: server.id,
@@ -224,12 +270,15 @@ export async function probeMcpServer(server: McpServer): Promise<McpHealthResult
       command: server.command,
       url: server.url,
     });
+    const resolvedEnv = await resolveMcpVaultEnv(server.envRefs, vault);
 
     if (server.transport === 'stdio') {
       const responses = await runStdioMcpSequence(
         server.command!,
         server.args,
         [{ method: 'tools/list', params: {} }],
+        5_000,
+        resolvedEnv,
       );
       const initResult = responses[0]?.result;
       const serverInfo = initResult?.serverInfo as { name?: unknown } | undefined;
@@ -258,7 +307,7 @@ export async function probeMcpServer(server: McpServer): Promise<McpHealthResult
 
     const res = await fetch(server.url!, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: buildMcpHttpHeaders(resolvedEnv),
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -302,6 +351,7 @@ export async function probeMcpServer(server: McpServer): Promise<McpHealthResult
 export async function callMcpServerTool(
   server: McpServer,
   input: McpToolCallInput,
+  vault?: CredentialVault,
 ): Promise<{ readonly serverId: string; readonly toolName: string; readonly result: unknown }> {
   if (!server.enabled) {
     throw new McpManagerError('MCP_SERVER_DISABLED', `MCP server "${server.name}" is disabled`);
@@ -317,14 +367,21 @@ export async function callMcpServerTool(
     command: server.command,
     url: server.url,
   });
+  const resolvedEnv = await resolveMcpVaultEnv(server.envRefs, vault);
 
   if (server.transport === 'stdio') {
-    const responses = await runStdioMcpSequence(server.command!, server.args, [
-      {
-        method: 'tools/call',
-        params: { name: input.toolName, arguments: input.arguments },
-      },
-    ]);
+    const responses = await runStdioMcpSequence(
+      server.command!,
+      server.args,
+      [
+        {
+          method: 'tools/call',
+          params: { name: input.toolName, arguments: input.arguments },
+        },
+      ],
+      5_000,
+      resolvedEnv,
+    );
     return {
       serverId: server.id,
       toolName: input.toolName,
@@ -334,7 +391,7 @@ export async function callMcpServerTool(
 
   const res = await fetch(server.url!, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: buildMcpHttpHeaders(resolvedEnv),
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,

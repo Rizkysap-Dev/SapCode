@@ -203,7 +203,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const outputHub = new CommandOutputHub();
   const vault = options.vault ?? createDefaultVault();
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
-  const nativeSyncOptions = createNativeProviderSyncOptions(storage);
+  const nativeSyncOptions = createNativeProviderSyncOptions(storage, vault);
   const initialNativeProviders = await loadNativeProviders(storage);
   syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault, nativeSyncOptions);
   const ticketManager = new WsTicketManager();
@@ -1791,7 +1791,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     async (request, reply) => {
       const server = await storage.getMcpServer(request.params.serverId);
       if (!server) return reply.code(404).send({ error: 'MCP_SERVER_NOT_FOUND' });
-      return probeMcpServer(server);
+      return probeMcpServer(server, vault);
     },
   );
 
@@ -1805,7 +1805,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
       }
       try {
-        const res = await callMcpServerTool(server, parsed.data);
+        const res = await callMcpServerTool(server, parsed.data, vault);
         await storage.recordAudit({
           actor: 'local-owner',
           action: 'mcp.tools.call',

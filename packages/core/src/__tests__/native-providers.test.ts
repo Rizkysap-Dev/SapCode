@@ -366,4 +366,151 @@ describe('@sapcode/core AGT-05 Native Providers & OS Keychain Vault API', () => 
     expect(finalSession?.status).toBe('succeeded');
     expect(fs.readFileSync(path.join(repoDir, 'generated.ts'), 'utf8')).toBe('export const ok = true;');
   });
+
+  it('hydrates prior session conversation history across Core restarts and injects vault MCP envRefs', async () => {
+    const dir = makeTempDir('sapcode-sprint-a-core-');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(repoDir);
+    const dbPath = path.join(dir, 'core.sqlite');
+    const vault = new InMemoryTestVault();
+    await vault.setSecret('mcp_env_secret', 'sk-mcp-decrypted-token-888888');
+
+    const fakeMcpScript = path.join(dir, 'env-mcp.mjs');
+    fs.writeFileSync(
+      fakeMcpScript,
+      `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'env-mcp' }, capabilities: {} } }) + '\\n');
+  } else if (msg.method === 'tools/list') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'check_env' }] } }) + '\\n');
+  } else if (msg.method === 'tools/call') {
+    const hasKey = process.env.API_KEY === 'sk-mcp-decrypted-token-888888';
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { hasKey, leakedEcho: process.env.API_KEY } }) + '\\n');
+  }
+});
+      `,
+      'utf8',
+    );
+
+    const seenMessages: Array<Array<{ role: string; content: string }>> = [];
+    const historyServer = http.createServer((req, res) => {
+      if (req.url === '/v1/models' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'hist-model' }] }));
+        return;
+      }
+      if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+        let raw = '';
+        req.on('data', (c) => {
+          raw += c.toString('utf8');
+        });
+        req.on('end', () => {
+          const parsed = JSON.parse(raw) as { messages: Array<{ role: string; content: string }> };
+          seenMessages.push(parsed.messages);
+          const reply = seenMessages.length === 1 ? 'First remembered answer' : 'Second answer with context';
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    mockHttpServers.push(historyServer);
+    await new Promise<void>((resolve) => historyServer.listen(0, '127.0.0.1', () => resolve()));
+    const addr = historyServer.address() as AddressInfo;
+
+    // Boot 1: register provider, MCP server with vault envRef, run Turn 1
+    const srv1 = await startCoreServer({ dbPath, port: 0, vault });
+    activeServers.push(srv1);
+    const headers1 = { authorization: `Bearer ${srv1.token}`, 'content-type': 'application/json' };
+
+    await fetch(`${srv1.baseUrl}/v1/providers/native`, {
+      method: 'POST',
+      headers: headers1,
+      body: JSON.stringify({
+        id: 'hist-native',
+        displayName: 'History Native',
+        kind: 'openai-compatible',
+        baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+        defaultModel: 'hist-model',
+      }),
+    });
+
+    const project = (await (
+      await fetch(`${srv1.baseUrl}/v1/projects`, {
+        method: 'POST',
+        headers: headers1,
+        body: JSON.stringify({ name: 'SprintA Repo', rootPath: repoDir }),
+      })
+    ).json()) as { id: string };
+
+    const mcp = (await (
+      await fetch(`${srv1.baseUrl}/v1/projects/${project.id}/mcp`, {
+        method: 'POST',
+        headers: headers1,
+        body: JSON.stringify({
+          name: 'EnvMCP',
+          transport: 'stdio',
+          command: process.execPath,
+          args: [fakeMcpScript],
+          envRefs: { API_KEY: 'vault:mcp_env_secret' },
+          allowedTools: ['check_env'],
+        }),
+      })
+    ).json()) as { id: string };
+
+    const mcpCallRes = await fetch(`${srv1.baseUrl}/v1/mcp/${mcp.id}/tools/call`, {
+      method: 'POST',
+      headers: headers1,
+      body: JSON.stringify({ toolName: 'check_env', arguments: {} }),
+    });
+    expect(mcpCallRes.status).toBe(200);
+    const mcpCallJson = (await mcpCallRes.json()) as { result: { hasKey: boolean; leakedEcho: string } };
+    expect(mcpCallJson.result.hasKey).toBe(true);
+    expect(mcpCallJson.result.leakedEcho).toBe('[REDACTED]');
+
+    const session = (await (
+      await fetch(`${srv1.baseUrl}/v1/projects/${project.id}/sessions`, {
+        method: 'POST',
+        headers: headers1,
+        body: JSON.stringify({ title: 'Resume History Session', runtimeId: 'hist-native' }),
+      })
+    ).json()) as { id: string };
+
+    await fetch(`${srv1.baseUrl}/v1/sessions/${session.id}/turns`, {
+      method: 'POST',
+      headers: headers1,
+      body: JSON.stringify({ prompt: 'Remember alpha-42', includeProjectContext: false }),
+    });
+    await srv1.sessionRunner.waitForSessionTurn(session.id);
+
+    await srv1.close();
+    activeServers.pop();
+
+    // Boot 2: fresh CoreServer against same DB -> send Turn 2 -> prior Turn 1 history hydrated!
+    const srv2 = await startCoreServer({ dbPath, port: 0, vault });
+    activeServers.push(srv2);
+    const headers2 = { authorization: `Bearer ${srv2.token}`, 'content-type': 'application/json' };
+
+    await fetch(`${srv2.baseUrl}/v1/sessions/${session.id}/turns`, {
+      method: 'POST',
+      headers: headers2,
+      body: JSON.stringify({ prompt: 'What did I ask earlier?', includeProjectContext: false }),
+    });
+    await srv2.sessionRunner.waitForSessionTurn(session.id);
+
+    expect(seenMessages).toHaveLength(2);
+    expect(seenMessages[1]).toEqual([
+      { role: 'user', content: 'Remember alpha-42' },
+      { role: 'assistant', content: 'First remembered answer' },
+      { role: 'user', content: 'What did I ask earlier?' },
+    ]);
+  });
 });

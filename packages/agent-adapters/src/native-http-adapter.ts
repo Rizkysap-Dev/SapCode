@@ -80,6 +80,39 @@ export interface NativeHttpModelAdapterOptions {
   readonly mcpBridge?: NativeMcpToolBridge;
   readonly resolveSessionPolicy?: SessionPolicyResolver;
   readonly maxToolIterations?: number;
+  readonly maxRetries?: number;
+  readonly retryBaseDelayMs?: number;
+}
+
+const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+
+function computeRetryDelayMs(
+  retryAfterHeader: string | null,
+  attempt: number,
+  baseDelayMs: number,
+): number {
+  if (retryAfterHeader) {
+    const secs = Number(retryAfterHeader.trim());
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.min(5000, Math.round(secs * 1000));
+    }
+  }
+  return Math.min(5000, baseDelayMs * 2 ** attempt);
+}
+
+async function waitWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (delayMs <= 0 || signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export function normalizeVaultAccountKey(ref: string): string {
@@ -314,6 +347,8 @@ export class NativeHttpModelAdapter implements AgentAdapter {
   readonly #mcpBridge?: NativeMcpToolBridge;
   readonly #resolveSessionPolicy?: SessionPolicyResolver;
   readonly #maxToolIterations: number;
+  readonly #maxRetries: number;
+  readonly #retryBaseDelayMs: number;
   readonly #sessions = new Map<string, NativeHttpSessionState>();
 
   constructor(options: NativeHttpModelAdapterOptions) {
@@ -326,6 +361,8 @@ export class NativeHttpModelAdapter implements AgentAdapter {
       this.#resolveSessionPolicy = options.resolveSessionPolicy;
     }
     this.#maxToolIterations = options.maxToolIterations ?? 10;
+    this.#maxRetries = Math.max(0, options.maxRetries ?? 2);
+    this.#retryBaseDelayMs = Math.max(1, options.retryBaseDelayMs ?? 250);
     this.runtimeId = options.config.id;
     this.displayName = options.config.displayName;
     this.protocol = options.config.kind;
@@ -460,10 +497,11 @@ export class NativeHttpModelAdapter implements AgentAdapter {
   }
 
   async createSession(config: AgentSessionConfig): Promise<AgentSessionHandle> {
+    const initialHistory = config.initialHistory ?? [];
     this.#sessions.set(config.sessionId, {
       config,
-      openAiHistory: [],
-      anthropicHistory: [],
+      openAiHistory: initialHistory.map((m) => ({ role: m.role, content: m.content })),
+      anthropicHistory: initialHistory.map((m) => ({ role: m.role, content: m.content })),
       pendingApprovals: new Map(),
       abortController: null,
       cancelled: false,
@@ -494,19 +532,59 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     const finalizedJsonCalls: ParsedToolCall[] = [];
 
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: this.#buildHeaders(apiKey),
-        body: JSON.stringify(requestBody),
-        signal: controller.signal,
-      });
+      let response: Response | null = null;
+      for (let attempt = 0; attempt <= this.#maxRetries; attempt += 1) {
+        try {
+          const candidate = await fetch(endpoint, {
+            method: 'POST',
+            headers: this.#buildHeaders(apiKey),
+            body: JSON.stringify(requestBody),
+            signal: controller.signal,
+          });
+          if (candidate.ok) {
+            response = candidate;
+            break;
+          }
+          if (
+            TRANSIENT_HTTP_STATUSES.has(candidate.status) &&
+            attempt < this.#maxRetries &&
+            !state.cancelled &&
+            !controller.signal.aborted
+          ) {
+            const delayMs = computeRetryDelayMs(
+              candidate.headers.get('retry-after'),
+              attempt,
+              this.#retryBaseDelayMs,
+            );
+            await candidate.body?.cancel().catch(() => undefined);
+            await waitWithAbort(delayMs, controller.signal);
+            continue;
+          }
+          const errBody = await candidate.text().catch(() => '');
+          const safeDetail = redactSecrets(errBody.slice(0, 400));
+          throw new Error(
+            `${this.#config.displayName} returned HTTP ${candidate.status}${safeDetail ? `: ${safeDetail}` : ''}`,
+          );
+        } catch (err) {
+          const isTransientNetworkErr = err instanceof TypeError;
+          if (
+            isTransientNetworkErr &&
+            attempt < this.#maxRetries &&
+            !state.cancelled &&
+            !controller.signal.aborted
+          ) {
+            await waitWithAbort(
+              computeRetryDelayMs(null, attempt, this.#retryBaseDelayMs),
+              controller.signal,
+            );
+            continue;
+          }
+          throw err;
+        }
+      }
 
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => '');
-        const safeDetail = redactSecrets(errBody.slice(0, 400));
-        throw new Error(
-          `${this.#config.displayName} returned HTTP ${response.status}${safeDetail ? `: ${safeDetail}` : ''}`,
-        );
+      if (!response) {
+        throw new Error(`${this.#config.displayName} request did not yield an HTTP response`);
       }
 
       const contentType = response.headers.get('content-type') ?? '';
@@ -901,18 +979,26 @@ export class NativeHttpModelAdapter implements AgentAdapter {
             ),
           );
 
-          const toolResult = await executeNativeTool(
-            call.name,
-            parsedArgs.args,
-            {
-              cwd: state.config.cwd,
-              isolationTier: state.config.isolationTier ?? 'protocol_gated',
-              ...(state.abortController ? { signal: state.abortController.signal } : {}),
-              ...(state.config.projectId !== undefined ? { projectId: state.config.projectId } : {}),
-              ...(this.#mcpBridge !== undefined ? { mcpBridge: this.#mcpBridge } : {}),
-            },
-            externalTools,
-          );
+          const toolAbort = new AbortController();
+          state.abortController = toolAbort;
+          let toolResult;
+          try {
+            toolResult = await executeNativeTool(
+              call.name,
+              parsedArgs.args,
+              {
+                cwd: state.config.cwd,
+                isolationTier: state.config.isolationTier ?? 'protocol_gated',
+                signal: toolAbort.signal,
+                ...(state.config.projectId !== undefined ? { projectId: state.config.projectId } : {}),
+                ...(this.#mcpBridge !== undefined ? { mcpBridge: this.#mcpBridge } : {}),
+              },
+              externalTools,
+            );
+          } finally {
+            state.abortController = null;
+          }
+          if (state.cancelled) return;
 
           const safeOutput = redactUnknown(toolResult.output);
           state.seq += 1;

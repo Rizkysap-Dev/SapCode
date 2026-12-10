@@ -547,4 +547,108 @@ describe('NativeHttpModelAdapter', () => {
     expect(traversalCompleted?.payload.ok).toBe(false);
     expect(events.at(-1)?.payload.text).toBe('All tools executed');
   });
+
+  it('retries transient HTTP 429 responses with backoff, hydrates initialHistory, and aborts in-flight run_command on cancel', async () => {
+    const workspace = makeTempDir('sapcode-retry-cancel-');
+    let attempts = 0;
+    const seenMessages: Array<unknown> = [];
+
+    const retryServer = await startMockServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c.toString('utf8');
+      });
+      req.on('end', () => {
+        attempts += 1;
+        seenMessages.push((JSON.parse(raw) as { messages?: unknown }).messages);
+        if (attempts === 1) {
+          res.writeHead(429, { 'retry-after': '0', 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'rate limited' }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"Recovered after 429"}}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+    });
+
+    const adapter = new NativeHttpModelAdapter({
+      config: makeConfig({ baseUrl: `${retryServer.url}/v1` }),
+      vault: new InMemoryTestVault(),
+      maxRetries: 2,
+      retryBaseDelayMs: 5,
+    });
+
+    await adapter.createSession({
+      sessionId: 'sess_hydrate',
+      cwd: workspace,
+      policyProfile: 'balanced',
+      initialHistory: [
+        { role: 'user', content: 'Prior question' },
+        { role: 'assistant', content: 'Prior answer' },
+      ],
+    });
+
+    const events: EventEnvelopeV1[] = [];
+    await adapter.sendMessage('sess_hydrate', 'New question', (ev) => events.push(ev));
+    expect(attempts).toBe(2);
+    expect(seenMessages[1]).toEqual([
+      { role: 'user', content: 'Prior question' },
+      { role: 'assistant', content: 'Prior answer' },
+      { role: 'user', content: 'New question' },
+    ]);
+    expect(events.at(-1)?.payload.text).toBe('Recovered after 429');
+
+    // Now verify cancel(sessionId) aborts an in-flight long-running run_command quickly
+    const cmdServer = await startMockServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_long_cmd',
+                    type: 'function',
+                    function: {
+                      name: 'run_command',
+                      arguments: JSON.stringify({
+                        command: process.execPath,
+                        args: ['-e', 'setTimeout(() => {}, 15000)'],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+    });
+
+    const cancelAdapter = new NativeHttpModelAdapter({
+      config: makeConfig({ baseUrl: `${cmdServer.url}/v1` }),
+      vault: new InMemoryTestVault(),
+    });
+    await cancelAdapter.createSession({
+      sessionId: 'sess_kill_cmd',
+      cwd: workspace,
+      policyProfile: 'trusted',
+    });
+
+    const startedAt = Date.now();
+    const runPromise = cancelAdapter.sendMessage('sess_kill_cmd', 'Sleep long', (ev) => {
+      if (ev.type === 'tool.started') {
+        setTimeout(() => {
+          void cancelAdapter.cancel('sess_kill_cmd');
+        }, 40);
+      }
+    });
+    await expect(runPromise).resolves.toBeUndefined();
+    expect(Date.now() - startedAt).toBeLessThan(3000);
+  });
 });

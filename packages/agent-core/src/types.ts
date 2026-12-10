@@ -9,6 +9,11 @@ import type {
 
 export type AgentEventListener = (event: EventEnvelopeV1) => void;
 
+export interface AgentHistoryMessage {
+  readonly role: 'user' | 'assistant';
+  readonly content: string;
+}
+
 export interface AgentSessionConfig {
   readonly sessionId: string;
   readonly projectId?: string;
@@ -17,6 +22,7 @@ export interface AgentSessionConfig {
   readonly policyProfile: PermissionProfile;
   readonly isolationTier?: IsolationTier;
   readonly env?: Record<string, string>;
+  readonly initialHistory?: readonly AgentHistoryMessage[];
 }
 
 export interface AgentSessionHandle {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { AgentRegistry } from '@sapcode/agent-core';
+import type { AgentHistoryMessage, AgentRegistry } from '@sapcode/agent-core';
 import type {
   ApprovalDecisionInput,
   EventEnvelopeV1,
@@ -105,6 +105,17 @@ export class SessionRunner {
 
     const ensureKey = `${sessionId}:${adapter.runtimeId}`;
     if (!this.#ensuredSessions.has(ensureKey)) {
+      const priorEvents = await this.#storage.listEventsAfter(sessionId, 0);
+      const initialHistory: AgentHistoryMessage[] = [];
+      for (const ev of priorEvents) {
+        if (ev.type !== 'message.completed') continue;
+        const text = typeof ev.payload.text === 'string' ? ev.payload.text : '';
+        if (!text) continue;
+        const role = ev.payload.role === 'user' ? 'user' : 'assistant';
+        initialHistory.push({ role, content: text });
+      }
+      const trimmedHistory = initialHistory.slice(-40);
+
       await adapter.createSession({
         sessionId,
         projectId: project.id,
@@ -112,6 +123,7 @@ export class SessionRunner {
         policyProfile: session.policyProfile,
         isolationTier: session.isolationTier,
         ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(trimmedHistory.length > 0 ? { initialHistory: trimmedHistory } : {}),
       });
       this.#ensuredSessions.add(ensureKey);
     }

@@ -26,14 +26,17 @@ function slugMcpPart(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '') || 'mcp';
 }
 
-export function createCoreNativeMcpBridge(storage: StorageClient): NativeMcpToolBridge {
+export function createCoreNativeMcpBridge(
+  storage: StorageClient,
+  vault?: CredentialVault,
+): NativeMcpToolBridge {
   return {
     async listTools(projectId: string): Promise<readonly NativeExternalToolSpec[]> {
       const servers = await storage.listMcpServers(projectId);
       const specs: NativeExternalToolSpec[] = [];
       for (const server of servers) {
         if (!server.enabled) continue;
-        const probe = await probeMcpServer(server).catch(() => null);
+        const probe = await probeMcpServer(server, vault).catch(() => null);
         if (!probe || probe.status !== 'healthy') continue;
         for (const toolName of probe.scopedTools) {
           specs.push({
@@ -60,7 +63,7 @@ export function createCoreNativeMcpBridge(storage: StorageClient): NativeMcpTool
       if (!server) {
         throw new McpManagerError('MCP_SERVER_NOT_FOUND', `MCP server not found: ${serverId}`);
       }
-      const res = await callMcpServerTool(server, { toolName, arguments: args });
+      const res = await callMcpServerTool(server, { toolName, arguments: args }, vault);
       return res.result;
     },
   };
@@ -68,9 +71,10 @@ export function createCoreNativeMcpBridge(storage: StorageClient): NativeMcpTool
 
 export function createNativeProviderSyncOptions(
   storage: StorageClient,
+  vault?: CredentialVault,
 ): NativeProviderSyncOptions {
   return {
-    mcpBridge: createCoreNativeMcpBridge(storage),
+    mcpBridge: createCoreNativeMcpBridge(storage, vault),
     resolveSessionPolicy: async (sessionId: string) => {
       const session = await storage.getSession(sessionId);
       return session?.policyProfile;
