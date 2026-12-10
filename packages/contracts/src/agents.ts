@@ -74,6 +74,7 @@ export const VaultStatusSchema = z.object({
   backendName: z.string().min(1),
   available: z.boolean(),
   keys: z.array(VaultKeySchema),
+  diagnostic: z.string().optional(),
 });
 export type VaultStatus = z.infer<typeof VaultStatusSchema>;
 

@@ -588,6 +588,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
       backendName: vault.backendName,
       available: vault.backendName !== 'unavailable-fail-closed',
       keys,
+      ...(vault.diagnostic !== undefined ? { diagnostic: vault.diagnostic } : {}),
     };
   });
 

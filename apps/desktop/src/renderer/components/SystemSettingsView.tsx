@@ -322,9 +322,15 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                 </button>
               </form>
 
+              {vaultStatus?.diagnostic ? (
+                <div className="item-sub mono" style={{ marginTop: '8px' }}>
+                  {vaultStatus.diagnostic}
+                </div>
+              ) : null}
+
               {!vaultStatus?.available && vaultStatus ? (
-                <div className="item-sub">
-                  Fail-closed: OS Keychain backend ({vaultStatus.backendName}) is unavailable on this host.
+                <div className="item-sub" style={{ marginTop: '6px' }}>
+                  Fail-closed: OS Keychain backend ({vaultStatus.backendName}) is unavailable. Supported backends: macOS Keychain (<code className="md-inline-code">security</code>), Linux Secret Service (<code className="md-inline-code">libsecret-tools</code> + unlocked keyring), Windows Credential Manager (<code className="md-inline-code">powershell</code>).
                 </div>
               ) : null}
 
