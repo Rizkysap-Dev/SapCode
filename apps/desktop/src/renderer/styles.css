@@ -3837,3 +3837,160 @@ textarea:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* === Sprint C UX Enhancements (Flat, Zero Gradients) === */
+.zen-composer {
+  position: relative;
+}
+
+.mention-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-bottom: 6px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+}
+
+.mention-item {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-item.active,
+.mention-item:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.composer-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.mention-chip,
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  color: var(--ink-secondary);
+}
+
+.mention-chip {
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.attachment-thumb {
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.chip-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.branch-select {
+  max-width: 140px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-panel);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+}
+
+.branch-create-form {
+  display: flex;
+  gap: 6px;
+  padding: 4px 10px 6px;
+}
+
+.branch-create-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-panel);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+}
+
+.diff-hunk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diff-hunk-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.diff-hunk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.commit-log-row {
+  display: grid;
+  grid-template-columns: 58px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 11px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.commit-sha {
+  color: var(--brand);
+}
+
+.commit-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-primary);
+}
+
+.commit-author {
+  max-width: 80px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

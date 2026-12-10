@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentDescriptor,
   EventEnvelopeV1,
+  ImageAttachment,
+  ImageMimeType,
   PermissionProfile,
   Project,
   Session,
@@ -15,12 +17,14 @@ import {
   IconCopy,
   IconFileCode,
   IconGitBranch,
+  IconPaperclip,
   IconRefresh,
   IconShield,
   IconStop,
   IconTerminal,
   IconWorkflow,
   IconWrench,
+  IconX,
 } from './Icons.js';
 import { MarkdownRenderer } from './MarkdownRenderer.js';
 import { OnboardingLauncher } from './OnboardingLauncher.js';
@@ -47,6 +51,7 @@ interface ChatPanelProps {
   readonly onUpdateSessionPolicy: (policyProfile: PermissionProfile) => Promise<void>;
   readonly onHandoffSession: (targetRuntimeId: string) => Promise<void>;
   readonly onForkSession?: () => Promise<void>;
+  readonly onListProjectFiles?: () => Promise<string[]>;
 }
 
 interface PendingApprovalView {
@@ -66,7 +71,14 @@ interface MessageUsage {
 }
 
 type TimelineItem =
-  | { readonly kind: 'user'; readonly id: string; readonly seq: number; readonly text: string }
+  | {
+      readonly kind: 'user';
+      readonly id: string;
+      readonly seq: number;
+      readonly text: string;
+      readonly mentionedFiles?: readonly string[];
+      readonly attachmentNames?: readonly string[];
+    }
   | {
       readonly kind: 'assistant';
       readonly id: string;
@@ -132,7 +144,20 @@ function groupSessionEvents(events: readonly EventEnvelopeV1[], isRunning: boole
 
     if (ev.type === 'message.completed' && ev.payload.role === 'user') {
       const text = extractTextFromEvent(ev) || JSON.stringify(ev.payload);
-      items.push({ kind: 'user', id: ev.eventId, seq: ev.seq, text });
+      const mentionedFiles = Array.isArray(ev.payload.mentionedFiles)
+        ? ev.payload.mentionedFiles.filter((v): v is string => typeof v === 'string')
+        : undefined;
+      const attachmentNames = Array.isArray(ev.payload.attachmentNames)
+        ? ev.payload.attachmentNames.filter((v): v is string => typeof v === 'string')
+        : undefined;
+      items.push({
+        kind: 'user',
+        id: ev.eventId,
+        seq: ev.seq,
+        text,
+        ...(mentionedFiles && mentionedFiles.length > 0 ? { mentionedFiles } : {}),
+        ...(attachmentNames && attachmentNames.length > 0 ? { attachmentNames } : {}),
+      });
       continue;
     }
 
@@ -313,7 +338,111 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   const [handoffRuntime, setHandoffRuntime] = useState('claude');
   const [userScrolledUp, setUserScrolledUp] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [projectFiles, setProjectFiles] = useState<string[]>([]);
+  const [mentionedFiles, setMentionedFiles] = useState<string[]>([]);
+  const [mentionState, setMentionState] = useState<{
+    readonly query: string;
+    readonly replaceStart: number;
+    readonly replaceEnd: number;
+  } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const streamRef = useRef<HTMLDivElement | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setProjectFiles([]);
+    setMentionedFiles([]);
+    setMentionState(null);
+    setAttachments([]);
+    if (props.project && props.onListProjectFiles) {
+      void props.onListProjectFiles()
+        .then((files) => setProjectFiles(files))
+        .catch(() => setProjectFiles([]));
+    }
+  }, [props.project?.id]);
+
+  const mentionMatches = useMemo(() => {
+    if (!mentionState) return [];
+    const q = mentionState.query.trim().toLowerCase();
+    const list = q
+      ? projectFiles.filter((f) => f.toLowerCase().includes(q))
+      : projectFiles;
+    return list.slice(0, 8);
+  }, [mentionState, projectFiles]);
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionMatches.length, mentionState?.query]);
+
+  function detectMention(value: string, cursor: number): void {
+    const before = value.slice(0, cursor);
+    const match = before.match(/(?:^|\s)@([^\s@]*)$/u);
+    if (!match) {
+      setMentionState(null);
+      return;
+    }
+    const query = match[1] ?? '';
+    const replaceStart = cursor - query.length - 1;
+    setMentionState({ query, replaceStart, replaceEnd: cursor });
+    if (projectFiles.length === 0 && props.onListProjectFiles) {
+      void props.onListProjectFiles()
+        .then((files) => setProjectFiles(files))
+        .catch(() => undefined);
+    }
+  }
+
+  function acceptMention(filePath: string): void {
+    if (!mentionState) return;
+    const before = prompt.slice(0, mentionState.replaceStart);
+    const after = prompt.slice(mentionState.replaceEnd);
+    const inserted = `@${filePath} `;
+    const nextPrompt = `${before}${inserted}${after}`;
+    setPrompt(nextPrompt);
+    setMentionedFiles((prev) => (prev.includes(filePath) ? prev : [...prev, filePath]));
+    setMentionState(null);
+    setTimeout(() => {
+      const el = promptRef.current;
+      if (el) {
+        const pos = before.length + inserted.length;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    }, 0);
+  }
+
+  async function appendImageFiles(files: readonly File[]): Promise<void> {
+    const supported = new Set<ImageMimeType>([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'image/gif',
+    ]);
+    const loaded: ImageAttachment[] = [];
+    for (const file of files) {
+      if (!supported.has(file.type as ImageMimeType)) continue;
+      if (file.size > 5 * 1024 * 1024) continue;
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('Failed to read image'));
+        reader.readAsDataURL(file);
+      }).catch(() => '');
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx === -1) continue;
+      const dataBase64 = dataUrl.slice(commaIdx + 1);
+      if (!dataBase64) continue;
+      loaded.push({
+        name: file.name || 'image.png',
+        mimeType: file.type as ImageMimeType,
+        dataBase64,
+      });
+    }
+    if (loaded.length > 0) {
+      setAttachments((prev) => [...prev, ...loaded].slice(0, 6));
+    }
+  }
 
   const modelOptions = useMemo(() => {
     const activeAgent = props.agents.find((a) => a.runtimeId === props.session?.runtimeId);
@@ -433,13 +562,27 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     const trimmed = prompt.trim();
     if (!trimmed || !props.session || sending) return;
     setSending(true);
+    const inlineMentions: string[] = [];
+    const tokenMatches = trimmed.matchAll(/@([^\s@]+)/gu);
+    for (const m of tokenMatches) {
+      const candidate = m[1];
+      if (candidate && projectFiles.includes(candidate)) {
+        inlineMentions.push(candidate);
+      }
+    }
+    const mergedMentions = Array.from(new Set([...mentionedFiles, ...inlineMentions]));
     try {
       await props.onSendTurn({
         prompt: trimmed,
         includeProjectContext: includeContext,
         ...(selectedModel ? { model: selectedModel } : {}),
+        ...(mergedMentions.length > 0 ? { mentionedFiles: mergedMentions } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
       });
       setPrompt('');
+      setMentionedFiles([]);
+      setMentionState(null);
+      setAttachments([]);
       setUserScrolledUp(false);
     } finally {
       setSending(false);
@@ -568,6 +711,21 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                       </span>
                     </div>
                     <div className="md-p">{item.text}</div>
+                    {(item.mentionedFiles && item.mentionedFiles.length > 0) ||
+                    (item.attachmentNames && item.attachmentNames.length > 0) ? (
+                      <div className="composer-chips-row">
+                        {item.mentionedFiles?.map((mf) => (
+                          <span key={mf} className="mention-chip mono">
+                            @{mf}
+                          </span>
+                        ))}
+                        {item.attachmentNames?.map((an) => (
+                          <span key={an} className="attachment-chip mono">
+                            {an}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               );
@@ -693,14 +851,130 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
       {props.session ? (
         <form className="zen-composer-dock" onSubmit={(e) => void handleSubmit(e)}>
           <div className="zen-composer">
+            {mentionState && mentionMatches.length > 0 ? (
+              <div className="mention-popover" role="listbox" aria-label="Mention project files">
+                {mentionMatches.map((filePath, idx) => (
+                  <button
+                    key={filePath}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === mentionIndex}
+                    className={`mention-item mono ${idx === mentionIndex ? 'active' : ''}`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      acceptMention(filePath);
+                    }}
+                  >
+                    @{filePath}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {mentionedFiles.length > 0 || attachments.length > 0 ? (
+              <div className="composer-chips-row">
+                {mentionedFiles.map((filePath) => (
+                  <span key={filePath} className="mention-chip mono">
+                    <span>@{filePath}</span>
+                    <button
+                      type="button"
+                      className="chip-remove-btn"
+                      aria-label={`Remove mention ${filePath}`}
+                      onClick={() =>
+                        setMentionedFiles((prev) => prev.filter((item) => item !== filePath))
+                      }
+                    >
+                      <IconX size={10} />
+                    </button>
+                  </span>
+                ))}
+                {attachments.map((att, idx) => (
+                  <span key={`${att.name}-${idx}`} className="attachment-chip mono">
+                    <img
+                      src={`data:${att.mimeType};base64,${att.dataBase64}`}
+                      alt={att.name}
+                      className="attachment-thumb"
+                    />
+                    <span>{att.name}</span>
+                    <button
+                      type="button"
+                      className="chip-remove-btn"
+                      aria-label={`Remove attachment ${att.name}`}
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                      }
+                    >
+                      <IconX size={10} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              hidden
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.currentTarget.value = '';
+                if (picked.length > 0) void appendImageFiles(picked);
+              }}
+            />
+
             <textarea
+              ref={promptRef}
               aria-label="Agent prompt"
               rows={2}
-              placeholder="Ask SapCode to inspect, refactor, debug, or write tests... (Enter to send)"
+              placeholder="Ask SapCode... Type @ to mention files, paste/attach image, Enter to send"
               disabled={!props.session || sending}
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setPrompt(val);
+                detectMention(val, e.target.selectionStart ?? val.length);
+              }}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const imageFiles: File[] = [];
+                for (const item of items) {
+                  if (item.type.startsWith('image/')) {
+                    const f = item.getAsFile();
+                    if (f) imageFiles.push(f);
+                  }
+                }
+                if (imageFiles.length > 0) {
+                  void appendImageFiles(imageFiles);
+                }
+              }}
               onKeyDown={(e) => {
+                if (mentionState && mentionMatches.length > 0) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setMentionIndex((prev) => (prev + 1) % mentionMatches.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setMentionIndex(
+                      (prev) => (prev - 1 + mentionMatches.length) % mentionMatches.length,
+                    );
+                    return;
+                  }
+                  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing)) {
+                    e.preventDefault();
+                    const picked = mentionMatches[mentionIndex] ?? mentionMatches[0];
+                    if (picked) acceptMention(picked);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setMentionState(null);
+                    return;
+                  }
+                }
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleSubmit();
@@ -712,6 +986,15 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 <IconFileCode size={13} />
                 <IconWorkflow size={13} />
                 <IconTerminal size={13} />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Attach image (PNG/JPEG/WebP/GIF) or paste screenshot"
+                  aria-label="Attach image"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <IconPaperclip size={13} />
+                </button>
               </div>
 
               <div className="zen-composer-controls">

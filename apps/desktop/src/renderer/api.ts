@@ -15,13 +15,16 @@ import type {
   DiagnosticsBundle,
   EventEnvelopeV1,
   FileEntry,
+  GitBranchInfo,
   GitCheckpoint,
   GitCommitInput,
   GitCommitResult,
   GitDiffResult,
+  GitLogEntry,
   GitStatus,
   HandoffBundle,
   HealthResponse,
+  ImageAttachment,
   McpHealthResult,
   McpServer,
   MemoryEntryView,
@@ -64,6 +67,8 @@ export interface SendTurnRequestInput {
   readonly includeProjectContext?: boolean;
   readonly maxContextChars?: number;
   readonly skillIds?: readonly string[];
+  readonly mentionedFiles?: readonly string[];
+  readonly attachments?: readonly ImageAttachment[];
 }
 
 export interface FileSearchMatch {
@@ -608,6 +613,43 @@ export class CoreApiClient {
     return this.#request<{ readonly checkpointId: string; readonly commitSha: string }>(
       'POST',
       `/v1/projects/${encodeURIComponent(projectId)}/git/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+    );
+  }
+
+  async listGitBranches(projectId: string): Promise<GitBranchInfo[]> {
+    return this.#request<GitBranchInfo[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
+    );
+  }
+
+  async switchGitBranch(
+    projectId: string,
+    input: { readonly branch: string; readonly create?: boolean; readonly baseRef?: string },
+  ): Promise<{ readonly status: GitStatus; readonly branches: GitBranchInfo[] }> {
+    return this.#request<{ readonly status: GitStatus; readonly branches: GitBranchInfo[] }>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/branches/switch`,
+      input,
+    );
+  }
+
+  async getGitLog(projectId: string, limit = 25): Promise<GitLogEntry[]> {
+    return this.#request<GitLogEntry[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/log?limit=${limit}`,
+    );
+  }
+
+  async applyGitHunk(
+    projectId: string,
+    patch: string,
+    action: 'stage' | 'unstage' | 'discard',
+  ): Promise<GitStatus> {
+    return this.#request<GitStatus>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectId)}/git/hunk`,
+      { patch, action },
     );
   }
 

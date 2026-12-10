@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
+  GitBranchInfo,
   GitCheckpoint,
   GitDiffResult,
+  GitLogEntry,
   GitStatus,
   Project,
   WorktreeInfo,
@@ -31,6 +33,7 @@ interface ParsedDiffLine {
   readonly oldNum: string;
   readonly newNum: string;
   readonly text: string;
+  readonly hunkPatch?: string;
 }
 
 type SplitDiffRow =
@@ -38,6 +41,7 @@ type SplitDiffRow =
       readonly type: 'banner';
       readonly kind: 'hunk' | 'meta';
       readonly text: string;
+      readonly hunkPatch?: string;
     }
   | {
       readonly type: 'pair';
@@ -56,7 +60,12 @@ function buildSplitDiffRows(parsedLines: readonly ParsedDiffLine[]): SplitDiffRo
     const cur = parsedLines[i];
     if (!cur) break;
     if (cur.kind === 'hunk' || cur.kind === 'meta') {
-      rows.push({ type: 'banner', kind: cur.kind, text: cur.text });
+      rows.push({
+        type: 'banner',
+        kind: cur.kind,
+        text: cur.text,
+        ...(cur.hunkPatch !== undefined ? { hunkPatch: cur.hunkPatch } : {}),
+      });
       i += 1;
       continue;
     }
@@ -111,13 +120,36 @@ function parseUnifiedDiffLines(raw: string): ParsedDiffLine[] {
   const out: ParsedDiffLine[] = [];
   let oldLine = 0;
   let newLine = 0;
+  let fileHeader: string[] = [];
+  let inHeader = false;
+  let isNewFile = false;
 
-  for (const line of lines) {
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx] ?? '';
     if (line.startsWith('@@')) {
+      inHeader = false;
       const m = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       oldLine = m ? Number(m[1] ?? '0') : 0;
       newLine = m ? Number(m[2] ?? '0') : 0;
-      out.push({ kind: 'hunk', oldNum: '', newNum: '', text: line });
+
+      const bodyLines: string[] = [];
+      for (let j = idx + 1; j < lines.length; j += 1) {
+        const nextLine = lines[j] ?? '';
+        if (nextLine.startsWith('@@') || nextLine.startsWith('diff --git ')) break;
+        bodyLines.push(nextLine);
+      }
+      const hunkPatch =
+        !isNewFile && fileHeader.length > 0 && bodyLines.length > 0
+          ? `${[...fileHeader, line, ...bodyLines].join('\n')}\n`
+          : undefined;
+
+      out.push({
+        kind: 'hunk',
+        oldNum: '',
+        newNum: '',
+        text: line,
+        ...(hunkPatch !== undefined ? { hunkPatch } : {}),
+      });
     } else if (
       line.startsWith('diff --git ') ||
       line.startsWith('new file mode ') ||
@@ -127,6 +159,16 @@ function parseUnifiedDiffLines(raw: string): ParsedDiffLine[] {
       line.startsWith('--- ') ||
       line.startsWith('+++ ')
     ) {
+      if (line.startsWith('diff --git ')) {
+        fileHeader = [line];
+        inHeader = true;
+        isNewFile = false;
+      } else if (inHeader) {
+        fileHeader.push(line);
+        if (line.startsWith('new file mode ') || line === '--- /dev/null') {
+          isNewFile = true;
+        }
+      }
       out.push({ kind: 'meta', oldNum: '', newNum: '', text: line });
     } else if (line.startsWith('+')) {
       out.push({ kind: 'add', oldNum: '', newNum: String(newLine), text: line });
@@ -152,6 +194,10 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [diffResult, setDiffResult] = useState<GitDiffResult | null>(null);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
+  const [branches, setBranches] = useState<GitBranchInfo[]>([]);
+  const [commitLog, setCommitLog] = useState<GitLogEntry[]>([]);
+  const [newBranchOpen, setNewBranchOpen] = useState(false);
+  const [newBranchName, setNewBranchName] = useState('');
   const [viewStaged, setViewStaged] = useState(false);
   const [diffLayout, setDiffLayout] = useState<'unified' | 'split'>('unified');
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -164,14 +210,18 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
   async function refreshAll(overrideStaged = viewStaged, overrideFile = selectedFile): Promise<void> {
     if (!props.api || !props.project) return;
     try {
-      const [st, df, cps] = await Promise.all([
+      const [st, df, cps, brs, log] = await Promise.all([
         props.api.getGitStatus(props.project.id),
         props.api.getGitDiff(props.project.id, overrideStaged, overrideFile ?? undefined),
         props.api.listCheckpoints(props.project.id).catch(() => []),
+        props.api.listGitBranches(props.project.id).catch(() => []),
+        props.api.getGitLog(props.project.id, 25).catch(() => []),
       ]);
       setStatus(st);
       setDiffResult(df);
       setCheckpoints(cps);
+      setBranches(brs);
+      setCommitLog(log);
       props.onStatusUpdated?.(st);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
@@ -308,6 +358,51 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
     }
   }
 
+  async function handleSwitchBranch(branch: string, create = false): Promise<void> {
+    if (!props.api || !props.project || !branch.trim()) return;
+    setBusyPath('branch');
+    try {
+      const res = await props.api.switchGitBranch(props.project.id, {
+        branch: branch.trim(),
+        ...(create ? { create: true } : {}),
+      });
+      setBranches(res.branches);
+      setStatus(res.status);
+      props.onStatusUpdated?.(res.status);
+      if (create) {
+        setNewBranchName('');
+        setNewBranchOpen(false);
+      }
+      await refreshAll(viewStaged, selectedFile);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyPath(null);
+    }
+  }
+
+  async function handleHunkAction(
+    patch: string,
+    action: 'stage' | 'unstage' | 'discard',
+  ): Promise<void> {
+    if (!props.api || !props.project) return;
+    if (
+      action === 'discard' &&
+      !window.confirm('Discard this hunk from the working tree? This cannot be undone.')
+    ) {
+      return;
+    }
+    setBusyPath('hunk');
+    try {
+      await props.api.applyGitHunk(props.project.id, patch, action);
+      await refreshAll(viewStaged, selectedFile);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyPath(null);
+    }
+  }
+
   if (!props.project) {
     return <div className="empty-center">Select a repository to inspect Git diff &amp; changes.</div>;
   }
@@ -317,7 +412,34 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
       <div className="git-topbar">
         <div className="git-branch-summary">
           <IconGitBranch size={13} />
-          <span className="mono">{status?.branch ?? 'detached'}</span>
+          {branches.length > 0 ? (
+            <select
+              aria-label="Active Git branch"
+              className="branch-select mono"
+              value={status?.branch ?? branches.find((b) => b.current)?.name ?? ''}
+              disabled={busyPath === 'branch'}
+              onChange={(e) => {
+                if (e.target.value) void handleSwitchBranch(e.target.value, false);
+              }}
+            >
+              {branches.map((br) => (
+                <option key={br.name} value={br.name}>
+                  {br.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="mono">{status?.branch ?? 'detached'}</span>
+          )}
+          <button
+            type="button"
+            className={`icon-btn ${newBranchOpen ? 'active' : ''}`}
+            title="Create & switch branch"
+            aria-label="Create new branch"
+            onClick={() => setNewBranchOpen((prev) => !prev)}
+          >
+            <IconPlus size={11} />
+          </button>
           {status ? (
             <span className="git-ahead-behind mono">
               ↑{status.ahead} ↓{status.behind}
@@ -369,6 +491,49 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
           </button>
         </div>
       </div>
+
+      {newBranchOpen ? (
+        <form
+          className="branch-create-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSwitchBranch(newBranchName, true);
+          }}
+        >
+          <input
+            type="text"
+            className="mono"
+            placeholder="feat/new-branch"
+            aria-label="New branch name"
+            value={newBranchName}
+            onChange={(e) => setNewBranchName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setNewBranchOpen(false);
+                setNewBranchName('');
+              }
+            }}
+            autoFocus
+          />
+          <button
+            type="submit"
+            className="btn-cta btn-xs"
+            disabled={!newBranchName.trim() || busyPath === 'branch'}
+          >
+            Create
+          </button>
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            onClick={() => {
+              setNewBranchOpen(false);
+              setNewBranchName('');
+            }}
+          >
+            Cancel
+          </button>
+        </form>
+      ) : null}
 
       {props.worktrees.length > 0 ? (
         <div className="git-wt-strip" aria-label="Active git worktrees">
@@ -551,9 +716,48 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
             <div className="diff-split-grid">
               {splitRows.map((row, idx) =>
                 row.type === 'banner' ? (
-                  <div key={idx} className={`diff-split-banner diff-${row.kind}`}>
-                    {row.text}
-                  </div>
+                  row.kind === 'hunk' ? (
+                    <div key={idx} className="diff-split-banner diff-hunk diff-hunk-bar">
+                      <span className="mono">{row.text}</span>
+                      {row.hunkPatch ? (
+                        <span className="diff-hunk-actions">
+                          {viewStaged ? (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              disabled={busyPath === 'hunk'}
+                              onClick={() => void handleHunkAction(row.hunkPatch!, 'unstage')}
+                            >
+                              Unstage Hunk
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-secondary btn-xs"
+                                disabled={busyPath === 'hunk'}
+                                onClick={() => void handleHunkAction(row.hunkPatch!, 'stage')}
+                              >
+                                Stage Hunk
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-danger-ghost btn-xs"
+                                disabled={busyPath === 'hunk'}
+                                onClick={() => void handleHunkAction(row.hunkPatch!, 'discard')}
+                              >
+                                Discard
+                              </button>
+                            </>
+                          )}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div key={idx} className={`diff-split-banner diff-${row.kind}`}>
+                      {row.text}
+                    </div>
+                  )
                 ) : (
                   <div key={idx} className="diff-split-row">
                     <div className={`diff-split-cell diff-${row.leftKind}`}>
@@ -569,13 +773,56 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
               )}
             </div>
           ) : (
-            parsedLines.map((ln, idx) => (
-              <div key={idx} className={`diff-row diff-${ln.kind}`}>
-                <span className="diff-ln">{ln.oldNum}</span>
-                <span className="diff-ln">{ln.newNum}</span>
-                <span className="diff-code">{ln.text}</span>
-              </div>
-            ))
+            parsedLines.map((ln, idx) =>
+              ln.kind === 'hunk' ? (
+                <div key={idx} className="diff-row diff-hunk diff-hunk-bar">
+                  <span className="diff-ln" />
+                  <span className="diff-ln" />
+                  <span className="diff-code diff-hunk-inline">
+                    <span>{ln.text}</span>
+                    {ln.hunkPatch ? (
+                      <span className="diff-hunk-actions">
+                        {viewStaged ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            disabled={busyPath === 'hunk'}
+                            onClick={() => void handleHunkAction(ln.hunkPatch!, 'unstage')}
+                          >
+                            Unstage Hunk
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              disabled={busyPath === 'hunk'}
+                              onClick={() => void handleHunkAction(ln.hunkPatch!, 'stage')}
+                            >
+                              Stage Hunk
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger-ghost btn-xs"
+                              disabled={busyPath === 'hunk'}
+                              onClick={() => void handleHunkAction(ln.hunkPatch!, 'discard')}
+                            >
+                              Discard
+                            </button>
+                          </>
+                        )}
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+              ) : (
+                <div key={idx} className={`diff-row diff-${ln.kind}`}>
+                  <span className="diff-ln">{ln.oldNum}</span>
+                  <span className="diff-ln">{ln.newNum}</span>
+                  <span className="diff-code">{ln.text}</span>
+                </div>
+              ),
+            )
           )}
         </div>
       </div>
@@ -630,6 +877,21 @@ export function GitWorkbench(props: GitWorkbenchProps): React.ReactElement {
                   <span>Restore</span>
                 </button>
               </span>
+            </div>
+          ))}
+        </div>
+      </details>
+
+      <details className="git-checkpoints">
+        <summary>Commit History ({commitLog.length})</summary>
+        <div className="checkpoint-list">
+          {commitLog.map((entry) => (
+            <div key={entry.sha} className="commit-log-row mono">
+              <span className="commit-sha">{entry.shortSha}</span>
+              <span className="commit-subject" title={entry.subject}>
+                {entry.subject}
+              </span>
+              <span className="muted commit-author">{entry.author}</span>
             </div>
           ))}
         </div>

@@ -872,6 +872,10 @@ export function App(): React.ReactElement {
                             setErrorMsg(err instanceof Error ? err.message : String(err));
                           }
                         }}
+                        onListProjectFiles={async () => {
+                          if (!api || !activeProject) return [];
+                          return api.listFileIndex(activeProject.id);
+                        }}
                       />
                     </div>
 
