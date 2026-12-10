@@ -150,3 +150,68 @@ export const ApplyOrchestrationTaskResponseSchema = z.object({
   checkpointId: z.string().min(1).optional(),
 });
 export type ApplyOrchestrationTaskResponse = z.infer<typeof ApplyOrchestrationTaskResponseSchema>;
+
+export const SubAgentPresetIdSchema = z.enum([
+  'researcher',
+  'reviewer',
+  'security',
+  'tester',
+  'custom',
+]);
+export type SubAgentPresetId = z.infer<typeof SubAgentPresetIdSchema>;
+
+export const SubAgentPresetSchema = z.object({
+  id: SubAgentPresetIdSchema,
+  name: z.string().min(1).max(80),
+  role: z.string().min(1).max(80),
+  description: z.string().min(1).max(300),
+  instructions: z.string().min(1).max(10_000),
+  defaultPolicyProfile: PermissionProfileSchema,
+  readOnly: z.boolean(),
+});
+export type SubAgentPreset = z.infer<typeof SubAgentPresetSchema>;
+
+export const SubAgentRunStatusSchema = z.enum([
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+]);
+export type SubAgentRunStatus = z.infer<typeof SubAgentRunStatusSchema>;
+
+export const SpawnSubAgentInputSchema = z.object({
+  presetId: SubAgentPresetIdSchema.optional(),
+  customAgentId: z.string().min(1).optional(),
+  role: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(1).max(160).optional(),
+  prompt: z.string().trim().min(1).max(50_000),
+  runtimeId: z.string().trim().min(1).max(80).optional(),
+  model: z.string().trim().min(1).max(200).optional(),
+  policyProfile: PermissionProfileSchema.optional(),
+  useIsolatedWorktree: z.boolean().optional(),
+  injectSummaryToParent: z.boolean().optional(),
+});
+export type SpawnSubAgentInput = z.infer<typeof SpawnSubAgentInputSchema>;
+
+export const SubAgentRunSchema = z.object({
+  id: z.string().min(1),
+  parentSessionId: z.string().min(1),
+  childSessionId: z.string().min(1),
+  projectId: z.string().min(1),
+  role: z.string().min(1),
+  presetId: SubAgentPresetIdSchema.optional(),
+  title: z.string().min(1),
+  prompt: z.string().min(1),
+  runtimeId: z.string().min(1),
+  model: z.string().optional(),
+  policyProfile: PermissionProfileSchema,
+  worktreePath: z.string().optional(),
+  status: SubAgentRunStatusSchema,
+  summary: z.string().optional(),
+  error: z.string().optional(),
+  depth: z.number().int().nonnegative(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type SubAgentRun = z.infer<typeof SubAgentRunSchema>;

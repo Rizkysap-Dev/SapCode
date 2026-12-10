@@ -60,6 +60,7 @@ import {
   SendTurnInputSchema,
   SessionStatusSchema,
   SetVaultSecretInputSchema,
+  SpawnSubAgentInputSchema,
   type SubscriptionAccountProfile,
   SubscriptionProviderKindSchema,
   TriggerWorkflowRunInputSchema,
@@ -149,6 +150,7 @@ import {
   createNativeProviderSyncOptions,
   loadNativeProviders,
   loadVaultKeyIndex,
+  type NativeProviderSyncOptions,
   saveNativeProviders,
   saveVaultKeyIndex,
   syncNativeProvidersToRegistry,
@@ -182,6 +184,11 @@ import {
 import { PtyManager, PtyManagerError } from './pty-manager.js';
 import { SessionRunner, SessionRunnerError } from './session-runner.js';
 import { discoverProjectSkills } from './skills-manager.js';
+import {
+  loadSubAgentRuns,
+  SubAgentError,
+  SubAgentManager,
+} from './subagent-manager.js';
 import {
   validateWorkflowGraph,
   WorkflowEngine,
@@ -306,7 +313,44 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   const outputHub = new CommandOutputHub();
   const vault = options.vault ?? createDefaultVault();
   const agentRegistry = options.agentRegistry ?? createDefaultAgentRegistry();
-  const nativeSyncOptions = createNativeProviderSyncOptions(storage, vault);
+  let subAgentManagerRef: SubAgentManager | undefined;
+  const baseNativeSyncOptions = createNativeProviderSyncOptions(storage, vault);
+  const nativeSyncOptions: NativeProviderSyncOptions = {
+    ...baseNativeSyncOptions,
+    subAgentBridge: {
+      spawnSubAgent: async (input) => {
+        if (!subAgentManagerRef) {
+          throw new Error('SubAgentManager is not initialized');
+        }
+        const run = await subAgentManagerRef.spawn(
+          input.parentSessionId,
+          {
+            prompt: input.prompt,
+            ...(input.presetId === 'researcher' ||
+            input.presetId === 'reviewer' ||
+            input.presetId === 'security' ||
+            input.presetId === 'tester'
+              ? { presetId: input.presetId }
+              : {}),
+            ...(input.role !== undefined ? { role: input.role } : {}),
+            ...(input.runtimeId !== undefined ? { runtimeId: input.runtimeId } : {}),
+            ...(input.useIsolatedWorktree !== undefined
+              ? { useIsolatedWorktree: input.useIsolatedWorktree }
+              : {}),
+          },
+          { wait: true },
+        );
+        return {
+          subAgentId: run.id,
+          childSessionId: run.childSessionId,
+          runtimeId: run.runtimeId,
+          status: run.status,
+          summary: run.summary ?? run.error ?? `Sub-agent ${run.status}`,
+          ...(run.error !== undefined ? { error: run.error } : {}),
+        };
+      },
+    },
+  };
   const initialNativeProviders = await loadNativeProviders(storage);
   syncNativeProvidersToRegistry(initialNativeProviders, agentRegistry, vault, nativeSyncOptions);
   const initialCustomAcpProviders = await loadCustomAcpProviders(storage);
@@ -356,6 +400,17 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
     agentRegistry,
     sessionRunner,
   });
+  const initialSubAgentRuns = await loadSubAgentRuns(storage);
+  const subAgentManager = new SubAgentManager({
+    storage,
+    agentRegistry,
+    sessionRunner,
+    onParentEvent: (sessionId, event) => {
+      broadcastSessionEvent(sessionSubscribers, sessionId, event);
+    },
+    initialRuns: initialSubAgentRuns,
+  });
+  subAgentManagerRef = subAgentManager;
   const workflowEngine = new WorkflowEngine({
     storage,
     sessionRunner,
@@ -2177,6 +2232,7 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
   app.post<{ Params: { sessionId: string } }>(
     '/v1/sessions/:sessionId/cancel',
     async (request) => {
+      await subAgentManager.cancelChildrenOf(request.params.sessionId);
       return sessionRunner.cancelSession(request.params.sessionId);
     },
   );
@@ -2262,6 +2318,61 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
         correlationId: request.id,
       });
       return reply.code(201).send(updated ?? forked);
+    },
+  );
+
+  app.get('/v1/subagents/presets', async () => {
+    return subAgentManager.listPresets();
+  });
+
+  app.get<{ Params: { sessionId: string } }>(
+    '/v1/sessions/:sessionId/subagents',
+    async (request, reply) => {
+      const session = await storage.getSession(request.params.sessionId);
+      if (!session) return reply.code(404).send({ error: 'SESSION_NOT_FOUND' });
+      return subAgentManager.listByParentSession(request.params.sessionId);
+    },
+  );
+
+  app.post<{ Params: { sessionId: string }; Querystring: { wait?: string } }>(
+    '/v1/sessions/:sessionId/subagents',
+    async (request, reply) => {
+      const parsed = SpawnSubAgentInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'INVALID_INPUT', details: parsed.error.flatten() });
+      }
+      const wait = request.query.wait === '1' || request.query.wait === 'true';
+      try {
+        const run = await subAgentManager.spawn(request.params.sessionId, parsed.data, { wait });
+        return reply.code(wait ? 200 : 201).send(run);
+      } catch (err) {
+        if (err instanceof SubAgentError) {
+          const status =
+            err.code === 'DELEGATION_PRIVILEGE_ESCALATION'
+              ? 403
+              : err.code === 'SESSION_NOT_FOUND' ||
+                  err.code === 'PROJECT_NOT_FOUND' ||
+                  err.code === 'SUBAGENT_NOT_FOUND'
+                ? 404
+                : 400;
+          return reply.code(status).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Params: { subAgentId: string } }>(
+    '/v1/subagents/:subAgentId/cancel',
+    async (request, reply) => {
+      try {
+        return await subAgentManager.cancel(request.params.subAgentId);
+      } catch (err) {
+        if (err instanceof SubAgentError && err.code === 'SUBAGENT_NOT_FOUND') {
+          return reply.code(404).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
     },
   );
 

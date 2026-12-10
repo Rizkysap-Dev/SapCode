@@ -69,6 +69,9 @@ import type {
   Session,
   SetVaultSecretInput,
   SkillEntry,
+  SpawnSubAgentInput,
+  SubAgentPreset,
+  SubAgentRun,
   SubscriptionAccountProfile,
   SubscriptionProviderKind,
   TelemetryPreferences,
@@ -1087,6 +1090,33 @@ export class CoreApiClient {
       'POST',
       '/v1/failover/cooldowns/reset',
       key ? { key } : {},
+    );
+  }
+
+  async listSubAgentPresets(): Promise<SubAgentPreset[]> {
+    return this.#request<SubAgentPreset[]>('GET', '/v1/subagents/presets');
+  }
+
+  async listSessionSubAgents(sessionId: string): Promise<SubAgentRun[]> {
+    return this.#request<SubAgentRun[]>(
+      'GET',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/subagents`,
+    );
+  }
+
+  async spawnSubAgent(sessionId: string, input: SpawnSubAgentInput): Promise<SubAgentRun> {
+    return this.#request<SubAgentRun>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/subagents`,
+      input,
+    );
+  }
+
+  async cancelSubAgent(subAgentId: string): Promise<SubAgentRun> {
+    return this.#request<SubAgentRun>(
+      'POST',
+      `/v1/subagents/${encodeURIComponent(subAgentId)}/cancel`,
+      {},
     );
   }
 

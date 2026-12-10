@@ -37,6 +37,24 @@ export interface NativeMcpToolBridge {
   ): Promise<unknown>;
 }
 
+export interface NativeSubAgentBridge {
+  spawnSubAgent(input: {
+    readonly parentSessionId: string;
+    readonly presetId?: string;
+    readonly role?: string;
+    readonly prompt: string;
+    readonly runtimeId?: string;
+    readonly useIsolatedWorktree?: boolean;
+  }): Promise<{
+    readonly subAgentId: string;
+    readonly childSessionId: string;
+    readonly runtimeId: string;
+    readonly status: string;
+    readonly summary: string;
+    readonly error?: string;
+  }>;
+}
+
 export type SessionPolicyResolver = (
   sessionId: string,
 ) => Promise<PermissionProfile | undefined>;
@@ -45,8 +63,10 @@ export interface NativeToolExecutionContext {
   readonly cwd: string;
   readonly isolationTier: IsolationTier;
   readonly signal?: AbortSignal;
+  readonly sessionId?: string;
   readonly projectId?: string;
   readonly mcpBridge?: NativeMcpToolBridge;
+  readonly subAgentBridge?: NativeSubAgentBridge;
 }
 
 export interface NativeToolExecutionResult {
@@ -149,6 +169,35 @@ export const BUILTIN_NATIVE_TOOLS: readonly NativeToolDefinition[] = [
     },
   },
 ];
+
+export const SPAWN_SUBAGENT_TOOL_DEFINITION: NativeToolDefinition = {
+  name: 'spawn_subagent',
+  description:
+    'Delegate a focused subtask or codebase research to an isolated specialist sub-agent (can target a different runtime/model) and receive its summarized findings.',
+  category: 'file.read',
+  parameters: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', description: 'Clear task or question for the sub-agent' },
+      presetId: {
+        type: 'string',
+        enum: ['researcher', 'reviewer', 'security', 'tester'],
+        description: 'Specialist preset role (default researcher)',
+      },
+      role: { type: 'string', description: 'Optional custom role label' },
+      runtimeId: {
+        type: 'string',
+        description: 'Optional target runtime ID (e.g. gemini, codex, claude, ollama-local)',
+      },
+      useIsolatedWorktree: {
+        type: 'boolean',
+        description: 'Run sub-agent inside an isolated Git worktree if it edits files',
+      },
+    },
+    required: ['prompt'],
+    additionalProperties: false,
+  },
+};
 
 export function formatToolsForOpenAi(
   tools: readonly Pick<NativeToolDefinition, 'name' | 'description' | 'parameters'>[],
@@ -500,6 +549,41 @@ export async function executeNativeTool(
         return patchFileTool(ctx.cwd, args);
       case 'run_command':
         return await runCommandTool(args, ctx);
+      case 'spawn_subagent': {
+        if (!ctx.subAgentBridge || !ctx.sessionId) {
+          return {
+            ok: false,
+            summary: 'Sub-agent bridge unavailable in this session',
+            output: { ok: false, error: 'Sub-agent delegation unavailable in this session' },
+          };
+        }
+        const subPrompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+        if (!subPrompt) {
+          return {
+            ok: false,
+            summary: 'Missing sub-agent prompt',
+            output: { ok: false, error: 'spawn_subagent requires a non-empty prompt' },
+          };
+        }
+        const presetId = typeof args.presetId === 'string' && args.presetId.trim() ? args.presetId.trim() : undefined;
+        const role = typeof args.role === 'string' && args.role.trim() ? args.role.trim() : undefined;
+        const runtimeId = typeof args.runtimeId === 'string' && args.runtimeId.trim() ? args.runtimeId.trim() : undefined;
+        const useIsolatedWorktree = args.useIsolatedWorktree === true;
+        const spawned = await ctx.subAgentBridge.spawnSubAgent({
+          parentSessionId: ctx.sessionId,
+          prompt: subPrompt,
+          ...(presetId !== undefined ? { presetId } : {}),
+          ...(role !== undefined ? { role } : {}),
+          ...(runtimeId !== undefined ? { runtimeId } : {}),
+          ...(useIsolatedWorktree ? { useIsolatedWorktree } : {}),
+        });
+        const ok = spawned.status === 'succeeded';
+        return {
+          ok,
+          summary: `Sub-agent (${spawned.runtimeId}) ${spawned.status}`,
+          output: spawned,
+        };
+      }
       default: {
         const ext = externalTools.find((item) => item.name === toolName);
         if (!ext || !ctx.mcpBridge || !ctx.projectId) {

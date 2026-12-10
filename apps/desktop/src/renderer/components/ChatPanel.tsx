@@ -9,6 +9,10 @@ import type {
   PermissionProfile,
   Project,
   Session,
+  SpawnSubAgentInput,
+  SubAgentPreset,
+  SubAgentPresetId,
+  SubAgentRun,
   SubscriptionAccountProfile,
   SubscriptionProviderKind,
 } from '@sapcode/contracts';
@@ -16,6 +20,7 @@ import type { SendTurnRequestInput } from '../api.js';
 import {
   AgentMarkBadge,
   IconArrowUp,
+  IconBot,
   IconCheck,
   IconChevronDown,
   IconChevronRight,
@@ -23,6 +28,7 @@ import {
   IconFileCode,
   IconGitBranch,
   IconPaperclip,
+  IconPlay,
   IconRefresh,
   IconRotateCcw,
   IconShield,
@@ -77,6 +83,11 @@ interface ChatPanelProps {
     model?: string,
     accountId?: string,
   ) => Promise<void>;
+  readonly subAgentPresets?: readonly SubAgentPreset[];
+  readonly subAgents?: readonly SubAgentRun[];
+  readonly onSpawnSubAgent?: (input: SpawnSubAgentInput) => Promise<void>;
+  readonly onCancelSubAgent?: (subAgentId: string) => Promise<void>;
+  readonly onInspectSubAgentSession?: (childSessionId: string) => void;
 }
 
 interface PendingApprovalView {
@@ -451,6 +462,13 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   const [handoffRuntime, setHandoffRuntime] = useState('claude');
   const [userScrolledUp, setUserScrolledUp] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showSubAgentDrawer, setShowSubAgentDrawer] = useState(false);
+  const [subPreset, setSubPreset] = useState<SubAgentPresetId>('researcher');
+  const [subRuntime, setSubRuntime] = useState('');
+  const [subPrompt, setSubPrompt] = useState('');
+  const [subWorktree, setSubWorktree] = useState(false);
+  const [spawningSub, setSpawningSub] = useState(false);
+  const [expandedSubId, setExpandedSubId] = useState<string | null>(null);
   const [projectFiles, setProjectFiles] = useState<string[]>([]);
   const [mentionedFiles, setMentionedFiles] = useState<string[]>([]);
   const [mentionState, setMentionState] = useState<{
@@ -760,6 +778,30 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
     if (e) e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || !props.session || sending) return;
+
+    const subMatch = trimmed.match(
+      /^\/subagent\s+(?:(researcher|reviewer|security|tester)\s+)?([\s\S]+)$/iu,
+    );
+    if (subMatch && props.onSpawnSubAgent) {
+      const preset = (subMatch[1]?.toLowerCase() ?? 'researcher') as SubAgentPresetId;
+      const taskText = subMatch[2]?.trim() ?? '';
+      if (taskText) {
+        setSending(true);
+        try {
+          await props.onSpawnSubAgent({
+            presetId: preset,
+            prompt: taskText,
+            ...(subRuntime ? { runtimeId: subRuntime } : {}),
+            ...(subWorktree ? { useIsolatedWorktree: true } : {}),
+          });
+          setPrompt('');
+        } finally {
+          setSending(false);
+        }
+        return;
+      }
+    }
+
     if (isRunning && props.onSteerSession && props.session.runtimeId === 'codex') {
       await handleSteer();
       return;
@@ -1145,6 +1187,173 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
 
       {props.session ? (
         <form className="zen-composer-dock" onSubmit={(e) => void handleSubmit(e)}>
+          {props.subAgents && props.subAgents.length > 0 ? (
+            <div className="subagent-strip" aria-label="Session sub-agents">
+              {props.subAgents.slice(0, 4).map((sa) => {
+                const expanded = expandedSubId === sa.id;
+                return (
+                  <div key={sa.id} className="subagent-card">
+                    <div className="item-row">
+                      <div className="header-actions" style={{ minWidth: 0 }}>
+                        <AgentMarkBadge runtimeId={sa.runtimeId} size={16} />
+                        <strong className="mono" style={{ fontSize: '11px' }}>
+                          {sa.role}
+                        </strong>
+                        <span className="tool-chip mono">{sa.runtimeId}</span>
+                        <span className={`status-pill status-${sa.status}`}>{sa.status}</span>
+                        <span className="item-sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {sa.title}
+                        </span>
+                      </div>
+                      <div className="header-actions">
+                        {sa.summary ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => setExpandedSubId((cur) => (cur === sa.id ? null : sa.id))}
+                          >
+                            {expanded ? 'Hide' : 'Result'}
+                          </button>
+                        ) : null}
+                        {sa.summary ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            title="Insert sub-agent findings into parent composer"
+                            onClick={() => {
+                              const snippet = `[SubAgent ${sa.role} (${sa.runtimeId}) findings]:\n${sa.summary}\n\n`;
+                              setPrompt((prev) => (prev ? `${prev}\n${snippet}` : snippet));
+                            }}
+                          >
+                            Use Result
+                          </button>
+                        ) : null}
+                        {props.onInspectSubAgentSession ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => props.onInspectSubAgentSession?.(sa.childSessionId)}
+                          >
+                            Inspect
+                          </button>
+                        ) : null}
+                        {(sa.status === 'running' || sa.status === 'queued') && props.onCancelSubAgent ? (
+                          <button
+                            type="button"
+                            className="btn-danger-ghost btn-xs"
+                            onClick={() => void props.onCancelSubAgent?.(sa.id)}
+                          >
+                            Stop
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    {sa.error ? (
+                      <div className="item-sub" style={{ color: 'var(--danger)' }}>
+                        {sa.error}
+                      </div>
+                    ) : null}
+                    {expanded && sa.summary ? (
+                      <pre className="arena-diff-pre mono">{sa.summary}</pre>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {showSubAgentDrawer && props.onSpawnSubAgent ? (
+            <div className="subagent-drawer stack-form" role="region" aria-label="Delegate to Sub-Agent">
+              <div className="item-row">
+                <strong className="mono" style={{ fontSize: '11px' }}>
+                  DELEGATE TO CROSS-PROVIDER SUB-AGENT
+                </strong>
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  onClick={() => setShowSubAgentDrawer(false)}
+                >
+                  Close
+                </button>
+              </div>
+              <div className="swarm-config-row">
+                <select
+                  aria-label="Sub-agent preset"
+                  value={subPreset}
+                  onChange={(e) => setSubPreset(e.target.value as SubAgentPresetId)}
+                >
+                  {(props.subAgentPresets && props.subAgentPresets.length > 0
+                    ? props.subAgentPresets
+                    : [
+                        { id: 'researcher', name: 'Codebase Researcher' },
+                        { id: 'reviewer', name: 'Code Reviewer' },
+                        { id: 'security', name: 'Security Auditor' },
+                        { id: 'tester', name: 'Test Engineer' },
+                      ]
+                  ).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Sub-agent runtime"
+                  value={subRuntime}
+                  onChange={(e) => setSubRuntime(e.target.value)}
+                >
+                  <option value="">Same as parent ({props.session.runtimeId})</option>
+                  {props.agents.map((ag) => (
+                    <option key={ag.runtimeId} value={ag.runtimeId}>
+                      {ag.runtimeId} ({ag.health.status})
+                    </option>
+                  ))}
+                </select>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={subWorktree}
+                    onChange={(e) => setSubWorktree(e.target.checked)}
+                  />
+                  <span>Isolated Worktree</span>
+                </label>
+              </div>
+              <div className="swarm-config-row">
+                <input
+                  aria-label="Sub-agent task prompt"
+                  placeholder="Subtask for specialist (or use /subagent researcher ... in chat)..."
+                  value={subPrompt}
+                  onChange={(e) => setSubPrompt(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn-cta btn-xs"
+                  disabled={spawningSub || !subPrompt.trim()}
+                  onClick={() => {
+                    const clean = subPrompt.trim();
+                    if (!clean || !props.onSpawnSubAgent) return;
+                    setSpawningSub(true);
+                    void props
+                      .onSpawnSubAgent({
+                        presetId: subPreset,
+                        prompt: clean,
+                        ...(subRuntime ? { runtimeId: subRuntime } : {}),
+                        ...(subWorktree ? { useIsolatedWorktree: true } : {}),
+                      })
+                      .then(() => {
+                        setSubPrompt('');
+                        setShowSubAgentDrawer(false);
+                      })
+                      .finally(() => setSpawningSub(false));
+                  }}
+                >
+                  <IconPlay size={10} />
+                  <span>{spawningSub ? 'Spawning…' : 'Spawn'}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {activeAgent?.health.status === 'auth_required' ? (
             <div className="composer-auth-banner" role="status">
               <span className="item-sub">
@@ -1297,6 +1506,17 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 <IconFileCode size={13} />
                 <IconWorkflow size={13} />
                 <IconTerminal size={13} />
+                {props.onSpawnSubAgent ? (
+                  <button
+                    type="button"
+                    className={`icon-btn ${showSubAgentDrawer ? 'active' : ''}`}
+                    title="Delegate subtask to Sub-Agent (/subagent)"
+                    aria-label="Spawn sub-agent"
+                    onClick={() => setShowSubAgentDrawer((prev) => !prev)}
+                  >
+                    <IconBot size={13} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="icon-btn"

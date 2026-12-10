@@ -10,5 +10,6 @@ export * from './pty-manager.js';
 export * from './server.js';
 export * from './session-runner.js';
 export * from './skills-manager.js';
+export * from './subagent-manager.js';
 export * from './workflow-engine.js';
 export * from './workspace-files.js';

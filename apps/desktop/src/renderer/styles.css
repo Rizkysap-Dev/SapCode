@@ -4374,3 +4374,28 @@ textarea:focus {
   border: 1px solid var(--line-strong);
   font-size: 12px;
 }
+
+.subagent-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.subagent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+}
+
+.subagent-drawer {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+}

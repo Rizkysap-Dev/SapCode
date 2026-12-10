@@ -10,6 +10,9 @@ import type {
   ProjectConfigResponse,
   ProjectScript,
   Session,
+  SpawnSubAgentInput,
+  SubAgentPreset,
+  SubAgentRun,
   SubscriptionAccountProfile,
   SubscriptionProviderKind,
   WorktreeInfo,
@@ -38,6 +41,8 @@ export function App(): React.ReactElement {
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [subscriptionAccounts, setSubscriptionAccounts] = useState<SubscriptionAccountProfile[]>([]);
   const [failoverStatus, setFailoverStatus] = useState<FailoverStatusResponse | null>(null);
+  const [subAgentPresets, setSubAgentPresets] = useState<SubAgentPreset[]>([]);
+  const [sessionSubAgents, setSessionSubAgents] = useState<SubAgentRun[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
@@ -108,12 +113,13 @@ export function App(): React.ReactElement {
       setConn(c);
       const client = new CoreApiClient(c);
 
-      const [healthData, agentList, projectList, accountList, foStatus] = await Promise.all([
+      const [healthData, agentList, projectList, accountList, foStatus, presetList] = await Promise.all([
         client.getHealth(),
         client.listAgents(),
         client.listProjects(),
         client.listSubscriptionAccounts().catch(() => []),
         client.getFailoverStatus().catch(() => null),
+        client.listSubAgentPresets().catch(() => []),
       ]);
       if (!active) return;
 
@@ -121,6 +127,7 @@ export function App(): React.ReactElement {
       setAgents(agentList);
       setSubscriptionAccounts(accountList);
       setFailoverStatus(foStatus);
+      setSubAgentPresets(presetList);
       setProjects(projectList);
       if (projectList[0]) {
         setSelectedProjectId(projectList[0].id);
@@ -179,6 +186,7 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (!api || !selectedSessionId) {
       setEvents([]);
+      setSessionSubAgents([]);
       return;
     }
     const client = api;
@@ -186,9 +194,13 @@ export function App(): React.ReactElement {
     let ws: WebSocket | null = null;
 
     async function subscribe(): Promise<void> {
-      const initial = await client.listEvents(selectedSessionId);
+      const [initial, initialSubs] = await Promise.all([
+        client.listEvents(selectedSessionId),
+        client.listSessionSubAgents(selectedSessionId).catch(() => []),
+      ]);
       if (!active) return;
       setEvents(initial);
+      setSessionSubAgents(initialSubs);
       const lastSeq = initial[initial.length - 1]?.seq ?? 0;
 
       const ticket = await client.issueWsTicket();
@@ -257,6 +269,17 @@ export function App(): React.ReactElement {
         }
         if (ev.type === 'tool.completed' && selectedProjectId) {
           void client.getGitStatus(selectedProjectId).then(setGitStatus).catch(() => undefined);
+        }
+        if (
+          (ev.type === 'tool.started' || ev.type === 'tool.completed') &&
+          ev.payload.tool === 'subagent'
+        ) {
+          void client
+            .listSessionSubAgents(selectedSessionId)
+            .then((list) => {
+              if (active) setSessionSubAgents(list);
+            })
+            .catch(() => undefined);
         }
       };
     }
@@ -1045,6 +1068,47 @@ export function App(): React.ReactElement {
                           failoverStatus?.config.chain.filter((c) => c.enabled).length ?? 0
                         }
                         onOpenFailoverSettings={() => setSection('system')}
+                        subAgentPresets={subAgentPresets}
+                        subAgents={sessionSubAgents}
+                        onSpawnSubAgent={async (input: SpawnSubAgentInput) => {
+                          if (!api || !activeSession) return;
+                          setErrorMsg(null);
+                          try {
+                            const run = await api.spawnSubAgent(activeSession.id, input);
+                            setSessionSubAgents((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
+                            if (selectedProjectId) {
+                              void api.listSessions(selectedProjectId).then(setSessions).catch(() => undefined);
+                            }
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onCancelSubAgent={async (subAgentId: string) => {
+                          if (!api) return;
+                          try {
+                            const updated = await api.cancelSubAgent(subAgentId);
+                            setSessionSubAgents((prev) =>
+                              prev.map((r) => (r.id === updated.id ? updated : r)),
+                            );
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        onInspectSubAgentSession={(childSessionId: string) => {
+                          if (api && selectedProjectId) {
+                            void api
+                              .listSessions(selectedProjectId)
+                              .then((list) => {
+                                setSessions(list);
+                                setSelectedSessionId(childSessionId);
+                                setSection('workspace');
+                              })
+                              .catch(() => setSelectedSessionId(childSessionId));
+                          } else {
+                            setSelectedSessionId(childSessionId);
+                            setSection('workspace');
+                          }
+                        }}
                         onAcceptFailoverSuggestion={async (runtimeId, promptText, model, accountId) => {
                           if (!api || !activeSession) return;
                           setErrorMsg(null);

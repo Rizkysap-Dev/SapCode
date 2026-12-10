@@ -8,6 +8,7 @@ import {
   NativeHttpModelAdapter,
   type NativeExternalToolSpec,
   type NativeMcpToolBridge,
+  type NativeSubAgentBridge,
   type SessionPolicyResolver,
 } from '@sapcode/agent-adapters';
 import type { CredentialVault } from '@sapcode/security';
@@ -19,6 +20,7 @@ export const VAULT_KEYS_SETTING_KEY = 'vault_keys';
 
 export interface NativeProviderSyncOptions {
   readonly mcpBridge?: NativeMcpToolBridge;
+  readonly subAgentBridge?: NativeSubAgentBridge;
   readonly resolveSessionPolicy?: SessionPolicyResolver;
 }
 
@@ -122,6 +124,9 @@ export function syncNativeProvidersToRegistry(
         config,
         vault,
         ...(syncOptions.mcpBridge !== undefined ? { mcpBridge: syncOptions.mcpBridge } : {}),
+        ...(syncOptions.subAgentBridge !== undefined
+          ? { subAgentBridge: syncOptions.subAgentBridge }
+          : {}),
         ...(syncOptions.resolveSessionPolicy !== undefined
           ? { resolveSessionPolicy: syncOptions.resolveSessionPolicy }
           : {}),

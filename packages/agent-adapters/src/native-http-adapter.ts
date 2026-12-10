@@ -30,8 +30,10 @@ import {
   extractToolTarget,
   formatToolsForAnthropic,
   formatToolsForOpenAi,
+  SPAWN_SUBAGENT_TOOL_DEFINITION,
   type NativeExternalToolSpec,
   type NativeMcpToolBridge,
+  type NativeSubAgentBridge,
   type NativeToolDefinition,
   type SessionPolicyResolver,
 } from './native-tools.js';
@@ -80,6 +82,7 @@ export interface NativeHttpModelAdapterOptions {
   readonly config: NativeProviderConfig;
   readonly vault: CredentialVault;
   readonly mcpBridge?: NativeMcpToolBridge;
+  readonly subAgentBridge?: NativeSubAgentBridge;
   readonly resolveSessionPolicy?: SessionPolicyResolver;
   readonly maxToolIterations?: number;
   readonly maxRetries?: number;
@@ -349,6 +352,7 @@ export class NativeHttpModelAdapter implements AgentAdapter {
   readonly #config: NativeProviderConfig;
   readonly #vault: CredentialVault;
   readonly #mcpBridge?: NativeMcpToolBridge;
+  readonly #subAgentBridge?: NativeSubAgentBridge;
   readonly #resolveSessionPolicy?: SessionPolicyResolver;
   readonly #maxToolIterations: number;
   readonly #maxRetries: number;
@@ -360,6 +364,9 @@ export class NativeHttpModelAdapter implements AgentAdapter {
     this.#vault = options.vault;
     if (options.mcpBridge !== undefined) {
       this.#mcpBridge = options.mcpBridge;
+    }
+    if (options.subAgentBridge !== undefined) {
+      this.#subAgentBridge = options.subAgentBridge;
     }
     if (options.resolveSessionPolicy !== undefined) {
       this.#resolveSessionPolicy = options.resolveSessionPolicy;
@@ -883,7 +890,11 @@ export class NativeHttpModelAdapter implements AgentAdapter {
       externalTools = await this.#mcpBridge.listTools(state.config.projectId).catch(() => []);
     }
     const allTools: readonly Pick<NativeToolDefinition, 'name' | 'description' | 'parameters' | 'category'>[] =
-      [...BUILTIN_NATIVE_TOOLS, ...externalTools];
+      [
+        ...BUILTIN_NATIVE_TOOLS,
+        ...(this.#subAgentBridge ? [SPAWN_SUBAGENT_TOOL_DEFINITION] : []),
+        ...externalTools,
+      ];
 
     const attachments = options?.attachments ?? [];
     const compactUserContent =
@@ -1149,8 +1160,10 @@ export class NativeHttpModelAdapter implements AgentAdapter {
                 cwd: state.config.cwd,
                 isolationTier: state.config.isolationTier ?? 'protocol_gated',
                 signal: toolAbort.signal,
+                sessionId,
                 ...(state.config.projectId !== undefined ? { projectId: state.config.projectId } : {}),
                 ...(this.#mcpBridge !== undefined ? { mcpBridge: this.#mcpBridge } : {}),
+                ...(this.#subAgentBridge !== undefined ? { subAgentBridge: this.#subAgentBridge } : {}),
               },
               externalTools,
             );
