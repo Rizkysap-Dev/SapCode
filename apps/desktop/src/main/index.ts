@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, type MenuItemConstructorOptions } from 'electron';
 
 interface CoreConnectionInfo {
   readonly ready: true;
@@ -17,8 +17,89 @@ interface CoreConnectionInfo {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const smokeExit = process.argv.includes('--smoke-exit');
+const isAutomatedRun =
+  smokeExit || process.argv.some((arg) => arg.startsWith('--remote-debugging-port='));
 const dbArg = process.argv.find((arg) => arg.startsWith('--db-path='));
 const dbPath = dbArg ? dbArg.slice('--db-path='.length) : path.join(os.homedir(), '.sapcode', 'core.sqlite');
+const windowStatePath = path.join(os.homedir(), '.sapcode', 'window-state.json');
+
+interface WindowState {
+  readonly width: number;
+  readonly height: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly maximized?: boolean;
+}
+
+function loadWindowState(): WindowState {
+  const defaults: WindowState = { width: 1440, height: 900 };
+  if (isAutomatedRun) return defaults;
+  try {
+    if (!fs.existsSync(windowStatePath)) return defaults;
+    const raw = JSON.parse(fs.readFileSync(windowStatePath, 'utf8')) as Partial<WindowState>;
+    const width = typeof raw.width === 'number' && Number.isFinite(raw.width) ? Math.max(1024, Math.round(raw.width)) : 1440;
+    const height = typeof raw.height === 'number' && Number.isFinite(raw.height) ? Math.max(680, Math.round(raw.height)) : 900;
+    const x = typeof raw.x === 'number' && Number.isFinite(raw.x) ? Math.round(raw.x) : undefined;
+    const y = typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined;
+    const maximized = raw.maximized === true;
+    if (x !== undefined && y !== undefined) {
+      const displays = screen.getAllDisplays();
+      const visibleOnDisplay = displays.some((d) => {
+        const b = d.workArea;
+        return x + width > b.x + 64 && x < b.x + b.width - 64 && y + height > b.y + 64 && y < b.y + b.height - 64;
+      });
+      if (visibleOnDisplay) {
+        return { width, height, x, y, maximized };
+      }
+    }
+    return { width, height, maximized };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveWindowState(win: BrowserWindow): void {
+  if (isAutomatedRun || win.isDestroyed()) return;
+  try {
+    const maximized = win.isMaximized();
+    const bounds = maximized ? win.getNormalBounds() : win.getBounds();
+    const nextState: WindowState = {
+      width: Math.max(1024, bounds.width),
+      height: Math.max(680, bounds.height),
+      x: bounds.x,
+      y: bounds.y,
+      maximized,
+    };
+    fs.mkdirSync(path.dirname(windowStatePath), { recursive: true });
+    fs.writeFileSync(windowStatePath, JSON.stringify(nextState, null, 2), 'utf8');
+  } catch {
+    // Non-fatal UI bounds write failure
+  }
+}
+
+function installApplicationMenu(): void {
+  const isMac = process.platform === 'darwin';
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+let mainWindow: BrowserWindow | null = null;
+const hasSingleInstance = isAutomatedRun || app.requestSingleInstanceLock();
+if (!hasSingleInstance) {
+  app.quit();
+} else if (!isAutomatedRun) {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+}
 
 function resolveCoreDaemonPath(): string {
   const coreEntry = fileURLToPath(import.meta.resolve('@sapcode/core'));
@@ -77,6 +158,7 @@ function spawnDetachedCore(targetDbPath: string): Promise<CoreConnectionInfo> {
 
 async function boot(): Promise<void> {
   await app.whenReady();
+  installApplicationMenu();
   const iconPath = path.resolve(__dirname, '../../assets/icon.png');
   const appIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
   if (process.platform === 'darwin' && appIcon && !appIcon.isEmpty()) {
@@ -135,9 +217,13 @@ async function boot(): Promise<void> {
     },
   );
 
+  const initialBounds = loadWindowState();
   const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    ...(initialBounds.x !== undefined && initialBounds.y !== undefined
+      ? { x: initialBounds.x, y: initialBounds.y }
+      : {}),
     minWidth: 1024,
     minHeight: 680,
     show: false,
@@ -157,9 +243,27 @@ async function boot(): Promise<void> {
       sandbox: true,
     },
   });
+  mainWindow = win;
+
+  let saveBoundsTimer: NodeJS.Timeout | null = null;
+  const scheduleSaveBounds = () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      saveWindowState(win);
+    }, 250);
+  };
+  win.on('resize', scheduleSaveBounds);
+  win.on('move', scheduleSaveBounds);
+  win.on('close', () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveWindowState(win);
+  });
 
   win.once('ready-to-show', () => {
     if (!smokeExit) {
+      if (initialBounds.maximized) {
+        win.maximize();
+      }
       win.show();
     }
   });
@@ -182,10 +286,12 @@ async function boot(): Promise<void> {
   await win.loadFile(path.resolve(__dirname, '../renderer/index.html'));
 }
 
-void boot().catch((err) => {
-  console.error('Desktop boot failed:', err);
-  app.exit(1);
-});
+if (hasSingleInstance) {
+  void boot().catch((err) => {
+    console.error('Desktop boot failed:', err);
+    app.exit(1);
+  });
+}
 
 app.on('window-all-closed', () => {
   // Closing desktop shell intentionally leaves detached headless core alive (SES-01).
