@@ -40,6 +40,7 @@ interface WorkspaceDrawerProps {
   readonly externalOpenRequest?: { readonly path: string; readonly nonce: number } | null;
   readonly onOpenFileInEditor?: (relativePath: string) => void;
   readonly onGitStatusUpdated?: (status: GitStatus | null) => void;
+  readonly onAgentsChanged?: () => void;
 }
 
 export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement {
@@ -204,6 +205,7 @@ export function WorkspaceDrawer(props: WorkspaceDrawerProps): React.ReactElement
           api={props.api}
           project={props.project}
           agents={props.agents}
+          {...(props.onAgentsChanged !== undefined ? { onAgentsChanged: props.onAgentsChanged } : {})}
           onError={props.onError}
         />
       ) : null}

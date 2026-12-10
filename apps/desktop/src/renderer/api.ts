@@ -5,6 +5,7 @@ import type {
   ContextEntryKind,
   CreateCustomAgentInput,
   CreateMcpServerInput,
+  CreateNativeProviderInput,
   CreateOrchestrationRunInput,
   CreatePtyInput,
   CreateSessionInput,
@@ -27,6 +28,7 @@ import type {
   MemoryExportBundle,
   MemoryScope,
   MemorySearchHit,
+  NativeProviderConfig,
   OrchestrationRun,
   OsSandboxCapabilities,
   PairedNode,
@@ -36,6 +38,7 @@ import type {
   PtyInfo,
   ReadFileResponse,
   Session,
+  SetVaultSecretInput,
   SkillEntry,
   TelemetryPreferences,
   TriggerWorkflowRunInput,
@@ -43,10 +46,12 @@ import type {
   UpdateContextEntryInput,
   UpdateCustomAgentInput,
   UpdateMcpServerInput,
+  UpdateNativeProviderInput,
   UpdateMemoryEntryInput,
   UpdateSessionInput,
   UpdateSkillInput,
   UpdateTelemetryPreferencesInput,
+  VaultStatus,
   WorkflowDefinition,
   WorkflowRun,
   WorktreeInfo,
@@ -668,6 +673,55 @@ export class CoreApiClient {
 
   async getDiagnosticsBundle(): Promise<DiagnosticsBundle> {
     return this.#request<DiagnosticsBundle>('GET', '/v1/system/diagnostics');
+  }
+
+  async listNativeProviders(): Promise<NativeProviderConfig[]> {
+    return this.#request<NativeProviderConfig[]>('GET', '/v1/providers/native');
+  }
+
+  async createNativeProvider(input: CreateNativeProviderInput): Promise<NativeProviderConfig> {
+    return this.#request<NativeProviderConfig>('POST', '/v1/providers/native', input);
+  }
+
+  async updateNativeProvider(
+    providerId: string,
+    patch: UpdateNativeProviderInput,
+  ): Promise<NativeProviderConfig> {
+    return this.#request<NativeProviderConfig>(
+      'PATCH',
+      `/v1/providers/native/${encodeURIComponent(providerId)}`,
+      patch,
+    );
+  }
+
+  async deleteNativeProvider(providerId: string): Promise<{ readonly ok: true }> {
+    return this.#request<{ readonly ok: true }>(
+      'DELETE',
+      `/v1/providers/native/${encodeURIComponent(providerId)}`,
+    );
+  }
+
+  async getVaultStatus(): Promise<VaultStatus> {
+    return this.#request<VaultStatus>('GET', '/v1/vault/secrets');
+  }
+
+  async setVaultSecret(
+    input: SetVaultSecretInput,
+  ): Promise<{ readonly ok: true; readonly ref: string; readonly backendName: string }> {
+    return this.#request<{ readonly ok: true; readonly ref: string; readonly backendName: string }>(
+      'PUT',
+      '/v1/vault/secrets',
+      input,
+    );
+  }
+
+  async deleteVaultSecret(
+    key: string,
+  ): Promise<{ readonly ok: true; readonly deleted: boolean }> {
+    return this.#request<{ readonly ok: true; readonly deleted: boolean }>(
+      'DELETE',
+      `/v1/vault/secrets/${encodeURIComponent(key)}`,
+    );
   }
 
   async #request<T>(method: string, reqPath: string, body?: unknown): Promise<T> {

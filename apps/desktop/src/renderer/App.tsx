@@ -310,6 +310,14 @@ export function App(): React.ReactElement {
     }
   }
 
+  const refreshAgents = useCallback((): void => {
+    if (!api) return;
+    void api
+      .listAgents()
+      .then(setAgents)
+      .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
+  }, [api]);
+
   const handleEmergencyStop = useCallback((): void => {
     if (!api) return;
     void api
@@ -870,6 +878,7 @@ export function App(): React.ReactElement {
                           externalOpenRequest={externalOpenReq}
                           onOpenFileInEditor={openFileInEditor}
                           onGitStatusUpdated={setGitStatus}
+                          onAgentsChanged={refreshAgents}
                         />
                       </>
                     ) : null}
@@ -888,6 +897,7 @@ export function App(): React.ReactElement {
                     onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
                     onEmergencyStop={handleEmergencyStop}
                     onOpenFileInEditor={openFileInEditor}
+                    onAgentsChanged={refreshAgents}
                     forcedTab={
                       section === 'memory'
                         ? 'memory'

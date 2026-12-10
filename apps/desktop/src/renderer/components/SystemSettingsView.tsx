@@ -6,6 +6,7 @@ import type {
   PairingTokenResponse,
   Project,
   TelemetryPreferences,
+  VaultStatus,
 } from '@sapcode/contracts';
 import type { CoreApiClient, ExternalIdeKind } from '../api.js';
 import {
@@ -19,6 +20,7 @@ import {
   IconSliders,
   IconStop,
   IconSun,
+  IconTrash,
 } from './Icons.js';
 
 interface SystemSettingsViewProps {
@@ -52,20 +54,46 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
   const [telemetry, setTelemetry] = useState<TelemetryPreferences | null>(null);
   const [diagBundle, setDiagBundle] = useState<DiagnosticsBundle | null>(null);
   const [showRawDiag, setShowRawDiag] = useState(false);
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
+  const [vaultKeyInput, setVaultKeyInput] = useState('');
+  const [vaultSecretInput, setVaultSecretInput] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
 
   async function refreshSettingsData(): Promise<void> {
     if (!props.api) return;
     try {
-      const [caps, nodeList, tel] = await Promise.all([
+      const [caps, nodeList, tel, vault] = await Promise.all([
         props.api.getSandboxCapabilities(),
         props.api.listPairedNodes(),
         props.api.getTelemetryPreferences(),
+        props.api.getVaultStatus(),
       ]);
       setSandboxCaps(caps);
       setNodes(nodeList);
       setTelemetry(tel);
+      setVaultStatus(vault);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleStoreVaultSecret(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !vaultKeyInput.trim() || !vaultSecretInput) return;
+    setVaultBusy(true);
+    try {
+      await props.api.setVaultSecret({
+        key: vaultKeyInput.trim(),
+        secret: vaultSecretInput,
+      });
+      setVaultKeyInput('');
+      setVaultSecretInput('');
+      const updated = await props.api.getVaultStatus();
+      setVaultStatus(updated);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVaultBusy(false);
     }
   }
 
@@ -242,11 +270,108 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
 
             <div className="studio-card">
               <div className="item-row">
-                <strong>Credential Hygiene (Vault-Only References)</strong>
-                <span className="status-pill status-running">zero plaintext</span>
+                <div>
+                  <strong>OS Keychain Credential Vault</strong>
+                  <div className="item-sub">
+                    Store API keys in the host OS keychain and reference them via{' '}
+                    <code className="md-inline-code">vault:&lt;key&gt;</code> in providers or MCP servers.
+                    Raw secrets never leave the keychain or appear in logs.
+                  </div>
+                </div>
+                <span
+                  className={`status-pill ${vaultStatus?.available ? 'status-running' : 'status-failed'}`}
+                >
+                  {vaultStatus ? vaultStatus.backendName : 'probing...'}
+                </span>
               </div>
-              <div className="event-body">
-                API credentials and MCP environment variables use <code className="md-inline-code">vault:&lt;key&gt;</code> references resolved at runtime via the OS keychain vault. Raw secrets are redacted before SQLite audit logs or diagnostic exports.
+
+              <form
+                className="swarm-config-row"
+                onSubmit={(e) => void handleStoreVaultSecret(e)}
+                style={{ marginTop: '10px' }}
+              >
+                <input
+                  aria-label="Vault secret key"
+                  className="mono"
+                  placeholder="key (e.g. openai_api_key)"
+                  value={vaultKeyInput}
+                  onChange={(e) => setVaultKeyInput(e.target.value)}
+                  style={{ width: '200px' }}
+                />
+                <input
+                  aria-label="Vault secret value"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="API key / secret (never echoed)"
+                  value={vaultSecretInput}
+                  onChange={(e) => setVaultSecretInput(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="submit"
+                  className="btn-cta btn-xs"
+                  disabled={
+                    !props.api ||
+                    !vaultStatus?.available ||
+                    vaultBusy ||
+                    !vaultKeyInput.trim() ||
+                    vaultSecretInput.length === 0
+                  }
+                >
+                  Store in Keychain
+                </button>
+              </form>
+
+              {!vaultStatus?.available && vaultStatus ? (
+                <div className="item-sub">
+                  Fail-closed: OS Keychain backend ({vaultStatus.backendName}) is unavailable on this host.
+                </div>
+              ) : null}
+
+              <div className="studio-stack-list" style={{ marginTop: '10px' }}>
+                {!vaultStatus || vaultStatus.keys.length === 0 ? (
+                  <div className="item-sub">No keychain references stored yet.</div>
+                ) : (
+                  vaultStatus.keys.map((keyName) => (
+                    <div key={keyName} className="item-row">
+                      <span className="tool-chip mono">vault:{keyName}</span>
+                      <div className="header-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={`Copy vault:${keyName}`}
+                          aria-label={`Copy vault:${keyName}`}
+                          onClick={() => {
+                            void navigator.clipboard.writeText(`vault:${keyName}`);
+                          }}
+                        >
+                          <IconCopy size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={`Delete vault:${keyName}`}
+                          aria-label={`Delete vault:${keyName}`}
+                          disabled={!props.api || !vaultStatus.available}
+                          onClick={() => {
+                            if (!props.api) return;
+                            void props.api
+                              .deleteVaultSecret(keyName)
+                              .then(() => props.api?.getVaultStatus())
+                              .then((updated) => {
+                                if (updated) setVaultStatus(updated);
+                              })
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              );
+                          }}
+                        >
+                          <IconTrash size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 

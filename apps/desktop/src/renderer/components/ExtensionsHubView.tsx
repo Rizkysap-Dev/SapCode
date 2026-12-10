@@ -4,8 +4,11 @@ import type {
   McpHealthResult,
   McpServer,
   McpTransport,
+  NativeProviderConfig,
+  NativeProviderKind,
   Project,
   SkillEntry,
+  VaultStatus,
 } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
 import { IconBlocks, IconPlus, IconPuzzle, IconRefresh, IconServer, IconTrash } from './Icons.js';
@@ -14,8 +17,56 @@ interface ExtensionsHubViewProps {
   readonly api: CoreApiClient | null;
   readonly project: Project | null;
   readonly agents: readonly AgentDescriptor[];
+  readonly onAgentsChanged?: () => void;
   readonly onError: (msg: string) => void;
 }
+
+const NATIVE_PROVIDER_PRESETS: ReadonlyArray<{
+  readonly label: string;
+  readonly id: string;
+  readonly displayName: string;
+  readonly kind: NativeProviderKind;
+  readonly baseUrl: string;
+  readonly defaultModel: string;
+  readonly apiKeyRef: string;
+}> = [
+  {
+    label: 'Ollama Local',
+    id: 'ollama-local',
+    displayName: 'Ollama Local',
+    kind: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen2.5-coder:7b',
+    apiKeyRef: '',
+  },
+  {
+    label: 'vLLM / LM Studio',
+    id: 'local-openai',
+    displayName: 'Local OpenAI Server',
+    kind: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    defaultModel: 'local-model',
+    apiKeyRef: '',
+  },
+  {
+    label: 'OpenAI API',
+    id: 'openai',
+    displayName: 'OpenAI Direct API',
+    kind: 'openai-compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1',
+    apiKeyRef: 'vault:openai_api_key',
+  },
+  {
+    label: 'Anthropic API',
+    id: 'anthropic',
+    displayName: 'Anthropic Direct API',
+    kind: 'anthropic-api',
+    baseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-20250514',
+    apiKeyRef: 'vault:anthropic_api_key',
+  },
+];
 
 function parseVaultEnvRefs(raw: string): {
   readonly ok: true;
@@ -52,6 +103,8 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [mcpProbeMap, setMcpProbeMap] = useState<Record<string, McpHealthResult>>({});
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [nativeProviders, setNativeProviders] = useState<NativeProviderConfig[]>([]);
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
 
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<McpTransport>('stdio');
@@ -61,8 +114,32 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
   const [mcpAllowedText, setMcpAllowedText] = useState('');
   const [mcpEnvRefsText, setMcpEnvRefsText] = useState('');
 
+  const [npId, setNpId] = useState('');
+  const [npName, setNpName] = useState('');
+  const [npKind, setNpKind] = useState<NativeProviderKind>('openai-compatible');
+  const [npBaseUrl, setNpBaseUrl] = useState('');
+  const [npModel, setNpModel] = useState('');
+  const [npApiKeyRef, setNpApiKeyRef] = useState('');
+
+  async function refreshGlobalProviders(): Promise<void> {
+    if (!props.api) return;
+    try {
+      const [providers, vault] = await Promise.all([
+        props.api.listNativeProviders(),
+        props.api.getVaultStatus(),
+      ]);
+      setNativeProviders(providers);
+      setVaultStatus(vault);
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function refreshAll(): Promise<void> {
-    if (!props.api || !props.project) return;
+    if (!props.api) return;
+    await refreshGlobalProviders();
+    props.onAgentsChanged?.();
+    if (!props.project) return;
     try {
       const [srvs, skls] = await Promise.all([
         props.api.listMcpServers(props.project.id),
@@ -79,10 +156,58 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
     setMcpServers([]);
     setSkills([]);
     setMcpProbeMap({});
-    if (props.api && props.project) {
-      void refreshAll();
+    if (props.api) {
+      void refreshGlobalProviders();
+      if (props.project) {
+        void (async () => {
+          try {
+            const [srvs, skls] = await Promise.all([
+              props.api!.listMcpServers(props.project!.id),
+              props.api!.listSkills(props.project!.id),
+            ]);
+            setMcpServers(srvs);
+            setSkills(skls);
+          } catch (err) {
+            props.onError(err instanceof Error ? err.message : String(err));
+          }
+        })();
+      }
+    } else {
+      setNativeProviders([]);
+      setVaultStatus(null);
     }
   }, [props.api, props.project?.id]);
+
+  async function handleAddNativeProvider(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!props.api || !npId.trim() || !npName.trim() || !npBaseUrl.trim() || !npModel.trim()) {
+      return;
+    }
+    const keyRef = npApiKeyRef.trim();
+    if (keyRef.length > 0 && !/^vault:[a-zA-Z0-9._-]+$/u.test(keyRef)) {
+      props.onError('API key reference must use vault:<key> format.');
+      return;
+    }
+    try {
+      await props.api.createNativeProvider({
+        id: npId.trim(),
+        displayName: npName.trim(),
+        kind: npKind,
+        baseUrl: npBaseUrl.trim(),
+        defaultModel: npModel.trim(),
+        ...(keyRef.length > 0 ? { apiKeyRef: keyRef } : {}),
+      });
+      setNpId('');
+      setNpName('');
+      setNpBaseUrl('');
+      setNpModel('');
+      setNpApiKeyRef('');
+      await refreshGlobalProviders();
+      props.onAgentsChanged?.();
+    } catch (err) {
+      props.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   async function handleAddMcpServer(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -157,7 +282,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
             className={`seg-btn ${tab === 'runtimes' ? 'active' : ''}`}
             onClick={() => setTab('runtimes')}
           >
-            Official Runtimes ({props.agents.length})
+            Runtimes &amp; Models ({props.agents.length})
           </button>
         </div>
 
@@ -499,57 +624,217 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
             </>
           )
         ) : (
-          <div className="studio-grid-2">
-            {props.agents.length === 0 ? (
-              <div className="empty-center">
-                <IconBlocks size={22} />
-                <span>No agent runtimes registered with Core daemon.</span>
-              </div>
-            ) : (
-              props.agents.map((ag) => (
-                <div key={ag.runtimeId} className="studio-card runtime-matrix-card">
-                  <div className="item-row">
-                    <div className="header-actions">
-                      <span className={`health-dot health-${ag.health.status}`} />
-                      <strong>{ag.displayName}</strong>
-                    </div>
-                    <span className="status-pill">{ag.protocol}</span>
-                  </div>
-                  <div className="item-sub mono">
-                    runtime: {ag.runtimeId} · status: {ag.health.status}
-                    {ag.health.version ? ` · v${ag.health.version}` : ''}
-                  </div>
-                  {ag.health.binaryPath ? (
-                    <div className="item-sub mono" title={ag.health.binaryPath}>
-                      bin: {ag.health.binaryPath}
-                    </div>
-                  ) : null}
-                  {ag.health.diagnostic ? (
-                    <div className="item-sub">{ag.health.diagnostic}</div>
-                  ) : null}
-                  <div className="mcp-tool-chips">
-                    <span className="tool-chip mono">
-                      isolation:{ag.capabilities.isolationTier}
-                    </span>
-                    {ag.capabilities.streaming ? (
-                      <span className="tool-chip mono">streaming</span>
-                    ) : null}
-                    {ag.capabilities.structuredApprovals ? (
-                      <span className="tool-chip mono">approvals</span>
-                    ) : null}
-                    {ag.capabilities.cancellation ? (
-                      <span className="tool-chip mono">cancel</span>
-                    ) : null}
-                    {ag.capabilities.sessionResume ? (
-                      <span className="tool-chip mono">resume</span>
-                    ) : null}
-                    {ag.capabilities.mcpSupport ? (
-                      <span className="tool-chip mono">mcp</span>
-                    ) : null}
+          <div className="studio-stack-list">
+            <form className="studio-card" onSubmit={(e) => void handleAddNativeProvider(e)}>
+              <div className="item-row">
+                <div>
+                  <span className="section-label">NATIVE MODEL PROVIDERS (DIRECT HTTP + VAULT)</span>
+                  <div className="item-sub">
+                    Connect Ollama, vLLM, LM Studio, OpenAI, or Anthropic APIs directly with{' '}
+                    <code className="md-inline-code">vault:&lt;key&gt;</code> keychain credentials.
                   </div>
                 </div>
-              ))
-            )}
+                <div className="header-actions">
+                  {NATIVE_PROVIDER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="btn-secondary btn-xs"
+                      onClick={() => {
+                        setNpId(preset.id);
+                        setNpName(preset.displayName);
+                        setNpKind(preset.kind);
+                        setNpBaseUrl(preset.baseUrl);
+                        setNpModel(preset.defaultModel);
+                        setNpApiKeyRef(preset.apiKeyRef);
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="swarm-config-row">
+                <input
+                  aria-label="Provider ID"
+                  className="mono"
+                  placeholder="id (e.g. ollama-local)"
+                  value={npId}
+                  onChange={(e) => setNpId(e.target.value)}
+                  style={{ width: '150px' }}
+                />
+                <input
+                  aria-label="Provider display name"
+                  placeholder="Display name"
+                  value={npName}
+                  onChange={(e) => setNpName(e.target.value)}
+                  style={{ width: '165px' }}
+                />
+                <select
+                  aria-label="Provider protocol"
+                  value={npKind}
+                  onChange={(e) => setNpKind(e.target.value as NativeProviderKind)}
+                >
+                  <option value="openai-compatible">openai-compatible</option>
+                  <option value="anthropic-api">anthropic-api</option>
+                </select>
+                <input
+                  aria-label="Provider base URL"
+                  className="mono"
+                  placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"
+                  value={npBaseUrl}
+                  onChange={(e) => setNpBaseUrl(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+              </div>
+
+              <div className="swarm-config-row">
+                <input
+                  aria-label="Default model"
+                  className="mono"
+                  placeholder="Default model (e.g. qwen2.5-coder:7b or gpt-4.1)"
+                  value={npModel}
+                  onChange={(e) => setNpModel(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <input
+                  aria-label="Vault credential reference"
+                  className="mono"
+                  list="vault-key-refs"
+                  placeholder="Optional vault:<key> (blank for local no-auth)"
+                  value={npApiKeyRef}
+                  onChange={(e) => setNpApiKeyRef(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <datalist id="vault-key-refs">
+                  {(vaultStatus?.keys ?? []).map((keyName) => (
+                    <option key={keyName} value={`vault:${keyName}`} />
+                  ))}
+                </datalist>
+                <button
+                  type="submit"
+                  className="btn-cta btn-xs"
+                  disabled={!props.api || !npId.trim() || !npName.trim() || !npBaseUrl.trim() || !npModel.trim()}
+                >
+                  <IconPlus size={11} />
+                  Add Native Provider
+                </button>
+              </div>
+            </form>
+
+            {nativeProviders.length > 0 ? (
+              <div className="studio-stack-list">
+                {nativeProviders.map((prov) => (
+                  <div key={prov.id} className="studio-card">
+                    <div className="item-row">
+                      <div className="header-actions">
+                        <span className={`status-pill ${prov.enabled ? 'status-running' : 'status-failed'}`}>
+                          {prov.enabled ? 'enabled' : 'disabled'}
+                        </span>
+                        <strong>{prov.displayName}</strong>
+                        <span className="tool-chip mono">{prov.id}</span>
+                        <span className="tool-chip mono">{prov.kind}</span>
+                      </div>
+                      <div className="header-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs"
+                          disabled={!props.api}
+                          onClick={() => {
+                            if (!props.api) return;
+                            void props.api
+                              .updateNativeProvider(prov.id, { enabled: !prov.enabled })
+                              .then(() => refreshGlobalProviders())
+                              .then(() => props.onAgentsChanged?.())
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              );
+                          }}
+                        >
+                          {prov.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Delete native provider"
+                          disabled={!props.api}
+                          onClick={() => {
+                            if (!props.api) return;
+                            void props.api
+                              .deleteNativeProvider(prov.id)
+                              .then(() => refreshGlobalProviders())
+                              .then(() => props.onAgentsChanged?.())
+                              .catch((err: unknown) =>
+                                props.onError(err instanceof Error ? err.message : String(err)),
+                              );
+                          }}
+                        >
+                          <IconTrash size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="item-sub mono">
+                      {prov.baseUrl} · model: {prov.defaultModel} · auth:{' '}
+                      {prov.apiKeyRef ?? 'none (local endpoint)'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="studio-grid-2">
+              {props.agents.length === 0 ? (
+                <div className="empty-center">
+                  <IconBlocks size={22} />
+                  <span>No agent runtimes registered with Core daemon.</span>
+                </div>
+              ) : (
+                props.agents.map((ag) => (
+                  <div key={ag.runtimeId} className="studio-card runtime-matrix-card">
+                    <div className="item-row">
+                      <div className="header-actions">
+                        <span className={`health-dot health-${ag.health.status}`} />
+                        <strong>{ag.displayName}</strong>
+                      </div>
+                      <span className="status-pill">{ag.protocol}</span>
+                    </div>
+                    <div className="item-sub mono">
+                      runtime: {ag.runtimeId} · status: {ag.health.status}
+                      {ag.health.version ? ` · v${ag.health.version}` : ''}
+                    </div>
+                    {ag.health.binaryPath ? (
+                      <div className="item-sub mono" title={ag.health.binaryPath}>
+                        bin: {ag.health.binaryPath}
+                      </div>
+                    ) : null}
+                    {ag.health.diagnostic ? (
+                      <div className="item-sub">{ag.health.diagnostic}</div>
+                    ) : null}
+                    <div className="mcp-tool-chips">
+                      <span className="tool-chip mono">
+                        isolation:{ag.capabilities.isolationTier}
+                      </span>
+                      {ag.capabilities.streaming ? (
+                        <span className="tool-chip mono">streaming</span>
+                      ) : null}
+                      {ag.capabilities.structuredApprovals ? (
+                        <span className="tool-chip mono">approvals</span>
+                      ) : null}
+                      {ag.capabilities.cancellation ? (
+                        <span className="tool-chip mono">cancel</span>
+                      ) : null}
+                      {ag.capabilities.sessionResume ? (
+                        <span className="tool-chip mono">resume</span>
+                      ) : null}
+                      {ag.capabilities.mcpSupport ? (
+                        <span className="tool-chip mono">mcp</span>
+                      ) : null}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
       </div>
