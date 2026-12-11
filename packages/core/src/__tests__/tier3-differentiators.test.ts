@@ -318,7 +318,6 @@ describe('@sapcode/core Tier 3 Exclusive Differentiators', () => {
             runId: 'run_u1',
             type: 'message.completed',
             payload: {
-              role: 'assistant',
               text: 'Measured usage.',
               usage: { inputTokens: 200, outputTokens: 80, latencyMs: 150 },
             },
@@ -385,6 +384,15 @@ describe('@sapcode/core Tier 3 Exclusive Differentiators', () => {
     expect(summary.byRuntime[0]?.avgLatencyMs).toBe(150);
     expect(summary.byProject[0]?.projectName).toBe('Analytics Repo');
     expect(summary.byProject[0]?.inputTokens).toBe(400);
+
+    const s1Events = (await (
+      await fetch(`${srv.baseUrl}/v1/sessions/${s1.id}/events?afterSeq=0`, { headers })
+    ).json()) as Array<{ type: string; payload: Record<string, unknown> }>;
+    const normalizedAssistant = s1Events.find(
+      (e) => e.type === 'message.completed' && e.payload.text === 'Measured usage.',
+    );
+    expect(normalizedAssistant?.payload.role).toBe('assistant');
+    expect(normalizedAssistant?.payload.runtimeId).toBe('replay-fixture');
 
     // GitHub items endpoint must respond 200 gracefully on a local repo with no GitHub remote
     const ghRes = await fetch(`${srv.baseUrl}/v1/projects/${proj.id}/github/items`, { headers });

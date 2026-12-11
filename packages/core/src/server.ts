@@ -1164,10 +1164,28 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
           if (batch.length === 0) break;
           for (const ev of batch) {
             afterSeq = Math.max(afterSeq, ev.seq);
-            if (ev.type === 'message.completed' && ev.payload.role === 'assistant') {
+            if (ev.type === 'message.completed' && ev.payload.role !== 'user') {
+              const turnRuntimeId =
+                typeof ev.payload.runtimeId === 'string' && ev.payload.runtimeId.trim().length > 0
+                  ? ev.payload.runtimeId
+                  : sess.runtimeId;
+              let turnRtBucket = byRuntimeMap.get(turnRuntimeId);
+              if (!turnRtBucket) {
+                turnRtBucket = {
+                  sessionIds: new Set<string>(),
+                  turns: 0,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  latencySum: 0,
+                  latencyCount: 0,
+                };
+                byRuntimeMap.set(turnRuntimeId, turnRtBucket);
+              }
+              turnRtBucket.sessionIds.add(sess.id);
+
               projTurns += 1;
               totalTurns += 1;
-              rtBucket.turns += 1;
+              turnRtBucket.turns += 1;
               const rawUsage = ev.payload.usage;
               if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
                 const u = rawUsage as Record<string, unknown>;
@@ -1187,11 +1205,11 @@ export async function startCoreServer(options: CoreServerOptions): Promise<CoreS
                 projOut += outTok;
                 totalInputTokens += inTok;
                 totalOutputTokens += outTok;
-                rtBucket.inputTokens += inTok;
-                rtBucket.outputTokens += outTok;
+                turnRtBucket.inputTokens += inTok;
+                turnRtBucket.outputTokens += outTok;
                 if (latMs !== undefined) {
-                  rtBucket.latencySum += latMs;
-                  rtBucket.latencyCount += 1;
+                  turnRtBucket.latencySum += latMs;
+                  turnRtBucket.latencyCount += 1;
                 }
               }
             }

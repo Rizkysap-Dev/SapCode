@@ -724,13 +724,22 @@ export class SessionRunner {
                   }
                 }
 
+                const normalizedPayload =
+                  adapterEvent.type === 'message.completed'
+                    ? {
+                        role: 'assistant',
+                        runtimeId: currentAdapter.runtimeId,
+                        ...adapterEvent.payload,
+                      }
+                    : adapterEvent.payload;
+
                 await this.#appendAndBroadcast(
                   sessionId,
                   {
                     correlationId: turnState.correlationId,
                     runId: turnState.runId,
                     type: adapterEvent.type,
-                    payload: adapterEvent.payload,
+                    payload: normalizedPayload,
                   },
                   nextStatus !== undefined ? { nextStatus } : {},
                 );

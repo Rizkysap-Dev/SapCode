@@ -139,6 +139,17 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
     void refreshAll();
   }, [props.api, props.project?.id]);
 
+  const hasActiveRun = runs.some((r) => r.status === 'queued' || r.status === 'running');
+  useEffect(() => {
+    if (!props.api || !props.project || !hasActiveRun) return;
+    const timer = window.setInterval(() => {
+      void refreshAll();
+    }, 400);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [props.api, props.project?.id, hasActiveRun]);
+
   function addDraftTask(): void {
     const idx = draftTasks.length + 1;
     setDraftTasks((prev) => [
@@ -204,28 +215,34 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
   async function handleLaunchArena(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!props.api || !props.project || !arenaPrompt.trim()) return;
+    const effectiveRuntimeA = props.agents.some((a) => a.runtimeId === arenaRuntimeA)
+      ? arenaRuntimeA
+      : defaultRuntime;
+    const effectiveRuntimeB = props.agents.some((a) => a.runtimeId === arenaRuntimeB)
+      ? arenaRuntimeB
+      : secondRuntime;
     setArenaLaunching(true);
     setArenaBanner(null);
     try {
       const created = await props.api.startOrchestration(props.project.id, {
-        title: `[Arena] ${arenaTitle.trim() || `${arenaRuntimeA} vs ${arenaRuntimeB}`}`,
+        title: `[Arena] ${arenaTitle.trim() || `${effectiveRuntimeA} vs ${effectiveRuntimeB}`}`,
         parentPolicyProfile: arenaPolicy,
         maxConcurrency: 2,
         tasks: [
           {
             taskKey: 'contender_a',
-            title: `Contender A (${arenaRuntimeA})`,
+            title: `Contender A (${effectiveRuntimeA})`,
             prompt: arenaPrompt.trim(),
-            runtimeId: arenaRuntimeA,
+            runtimeId: effectiveRuntimeA,
             dependsOn: [],
             ownedPaths: ['.'],
             useIsolatedWorktree: true,
           },
           {
             taskKey: 'contender_b',
-            title: `Contender B (${arenaRuntimeB})`,
+            title: `Contender B (${effectiveRuntimeB})`,
             prompt: arenaPrompt.trim(),
-            runtimeId: arenaRuntimeB,
+            runtimeId: effectiveRuntimeB,
             dependsOn: [],
             ownedPaths: ['.'],
             useIsolatedWorktree: true,
