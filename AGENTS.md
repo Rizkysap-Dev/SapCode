@@ -1,6 +1,6 @@
 # SapCode — Public Contributor & Agent Instructions
 
-> **Status:** `v0.1.0` Local-First Platform (Core contracts, security & OS sandbox, SQLite v8 worker storage, Git/Worktree isolation, agent adapters, detached Fastify+WS daemon, MCP/Skills, remote node pairing, deterministic workflow engine, redacted diagnostics, Rust PTY host, and Electron shell).
+> **Status:** `v0.2.0` Local-First Platform (Core contracts, security & OS sandbox, SQLite v8 worker storage, Git/Worktree isolation, 8 built-in runtimes + Custom ACP + Native HTTP providers, Multi-Account CLI profiles, Smart AI Auto-Failover, Cross-Provider Sub-Agents, Compare Arena, `sapcode.json` visual config, Usage & Quota Dashboard, detached Fastify+WS daemon, MCP/Skills, remote node pairing, deterministic workflow engine, redacted diagnostics, Rust PTY host, cross-platform packaging, and Obsidian & Porcelain Electron shell).
 
 ## 1. Project Overview
 
@@ -52,6 +52,11 @@ pnpm test:rust
 pnpm build:rust
 pnpm check:release
 pnpm --filter @sapcode/desktop smoke
+pnpm test:e2e
+pnpm package:mac     # macOS .app + .dmg
+pnpm package:linux   # Linux .tar.gz + .desktop
+pnpm package:win     # Windows .zip
+pnpm smoke:packaged
 # Or run all static + TS + Rust checks together:
 pnpm check
 ```

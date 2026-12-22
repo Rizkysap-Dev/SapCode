@@ -148,6 +148,7 @@ function spawnDetachedCore(targetDbPath: string): Promise<CoreConnectionInfo> {
 
   const child = spawn(nodeBin, [daemonPath], {
     detached: true,
+    windowsHide: true,
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     env: {
       ...process.env,

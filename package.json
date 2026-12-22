@@ -1,6 +1,27 @@
 {
   "name": "sapcode-monorepo",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "Independent, open-source (Apache-2.0), local-first, agent- and provider-agnostic AI Software Engineering Platform.",
+  "homepage": "https://github.com/Rizkysap-Dev/SapCode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rizkysap-Dev/SapCode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Rizkysap-Dev/SapCode/issues"
+  },
+  "keywords": [
+    "ai-ide",
+    "coding-agents",
+    "local-first",
+    "open-source",
+    "mcp",
+    "acp",
+    "electron",
+    "rust",
+    "typescript",
+    "git-worktrees"
+  ],
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -19,6 +40,8 @@
     "check:release": "node scripts/verify-release-readiness.mjs",
     "generate:icon": "pnpm --filter @sapcode/desktop generate:icon",
     "package:mac": "pnpm build && pnpm build:rust && pnpm --filter @sapcode/desktop package:mac",
+    "package:linux": "pnpm build && pnpm build:rust && pnpm --filter @sapcode/desktop package:linux",
+    "package:win": "pnpm build && pnpm build:rust && pnpm --filter @sapcode/desktop package:win",
     "smoke:packaged": "pnpm --filter @sapcode/desktop smoke:packaged",
     "start:desktop": "pnpm --filter @sapcode/desktop start",
     "test:e2e": "pnpm --filter @sapcode/desktop test:e2e",

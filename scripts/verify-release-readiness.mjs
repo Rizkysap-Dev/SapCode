@@ -12,6 +12,7 @@ const requiredDocs = [
   'SECURITY.md',
   'CONTRIBUTING.md',
   'CODE_OF_CONDUCT.md',
+  'CHANGELOG.md',
   'README.md',
   'AGENTS.md',
   'docs/OPERATIONS_AND_RECOVERY.md',
@@ -24,6 +25,12 @@ for (const rel of requiredDocs) {
   }
 }
 
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const expectedVersion = typeof rootPkg.version === 'string' && rootPkg.version.length > 0 ? rootPkg.version : null;
+if (!expectedVersion) {
+  errors.push('Root package.json must define a non-empty string version');
+}
+
 function verifyPackageLicense(relPkgPath) {
   const full = path.join(repoRoot, relPkgPath);
   if (!fs.existsSync(full)) {
@@ -33,6 +40,9 @@ function verifyPackageLicense(relPkgPath) {
   const pkg = JSON.parse(fs.readFileSync(full, 'utf8'));
   if (pkg.license !== 'Apache-2.0') {
     errors.push(`Expected license "Apache-2.0" in ${relPkgPath}, found "${pkg.license ?? 'unset'}"`);
+  }
+  if (expectedVersion && pkg.version !== expectedVersion) {
+    errors.push(`Expected version "${expectedVersion}" in ${relPkgPath}, found "${pkg.version ?? 'unset'}"`);
   }
 }
 
@@ -55,6 +65,9 @@ if (!fs.existsSync(cargoTomlPath)) {
   const cargoToml = fs.readFileSync(cargoTomlPath, 'utf8');
   if (!/^license\s*=\s*"Apache-2\.0"/mu.test(cargoToml)) {
     errors.push('native/pty-host/Cargo.toml must specify license = "Apache-2.0"');
+  }
+  if (expectedVersion && !new RegExp(`^version\\s*=\\s*"${expectedVersion.replaceAll('.', '\\.')}"`, 'mu').test(cargoToml)) {
+    errors.push(`native/pty-host/Cargo.toml version must match root version "${expectedVersion}"`);
   }
 }
 
@@ -90,7 +103,7 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Release readiness PASSED (${requiredDocs.length} governance/ops docs, Apache-2.0 metadata verified, ${checksums.length} release artifacts SHA-256 checksummed):`,
+  `Release readiness PASSED (${requiredDocs.length} governance/ops docs, Apache-2.0 metadata & v${expectedVersion ?? 'unknown'} version sync verified, ${checksums.length} release artifacts SHA-256 checksummed):`,
 );
 for (const item of checksums) {
   console.log(`  ${item.sha256.slice(0, 16)}  ${item.rel}`);

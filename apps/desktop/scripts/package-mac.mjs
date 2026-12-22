@@ -13,8 +13,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '../..');
 const pkgJson = JSON.parse(fs.readFileSync(path.join(desktopRoot, 'package.json'), 'utf8'));
-const version = typeof pkgJson.version === 'string' && pkgJson.version.length > 0 ? pkgJson.version : '0.1.0';
+const version = typeof pkgJson.version === 'string' && pkgJson.version.length > 0 ? pkgJson.version : '0.2.0';
 const arch = process.arch;
+const signingIdentity = process.env.APPLE_SIGNING_IDENTITY?.trim() || '';
+const keychainProfile = process.env.APPLE_KEYCHAIN_PROFILE?.trim() || '';
+const appleId = process.env.APPLE_ID?.trim() || '';
+const appleAppPassword = process.env.APPLE_APP_PASSWORD?.trim() || '';
+const appleTeamId = process.env.APPLE_TEAM_ID?.trim() || '';
+const entitlementsPath = path.join(desktopRoot, 'assets', 'entitlements.mac.plist');
 
 const electronApp = path.join(desktopRoot, 'node_modules/electron/dist/Electron.app');
 const distDir = path.join(desktopRoot, 'dist');
@@ -143,7 +149,18 @@ try {
 }
 
 execFileSync('xattr', ['-cr', appOutPath]);
-execFileSync('codesign', ['--force', '--deep', '--sign', '-', appOutPath], { stdio: 'inherit' });
+if (signingIdentity) {
+  console.log(`Signing with Developer ID identity (hardened runtime + entitlements)...`);
+  const signArgs = ['--force', '--deep', '--options', 'runtime', '--timestamp'];
+  if (fs.existsSync(entitlementsPath)) {
+    signArgs.push('--entitlements', entitlementsPath);
+  }
+  signArgs.push('--sign', signingIdentity, appOutPath);
+  execFileSync('codesign', signArgs, { stdio: 'inherit' });
+} else {
+  console.log('No APPLE_SIGNING_IDENTITY set; applying ad-hoc signature for local distribution...');
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appOutPath], { stdio: 'inherit' });
+}
 execFileSync('codesign', ['--verify', '--deep', '--strict', appOutPath], { stdio: 'inherit' });
 
 console.log('6/6 Creating compressed .dmg installer...');
@@ -168,6 +185,23 @@ execFileSync(
 );
 fs.rmSync(dmgStageDir, { recursive: true, force: true });
 execFileSync('hdiutil', ['verify', dmgOutPath], { stdio: 'inherit' });
+
+const canNotarizeWithProfile = Boolean(signingIdentity && keychainProfile);
+const canNotarizeWithAppleId = Boolean(signingIdentity && appleId && appleAppPassword && appleTeamId);
+if (canNotarizeWithProfile || canNotarizeWithAppleId) {
+  console.log('Submitting .dmg for Apple notarization and stapling ticket...');
+  const notaryArgs = ['notarytool', 'submit', dmgOutPath, '--wait'];
+  if (canNotarizeWithProfile) {
+    notaryArgs.push('--keychain-profile', keychainProfile);
+  } else {
+    notaryArgs.push('--apple-id', appleId, '--password', appleAppPassword, '--team-id', appleTeamId);
+  }
+  execFileSync('xcrun', notaryArgs, { stdio: 'inherit' });
+  execFileSync('xcrun', ['stapler', 'staple', dmgOutPath], { stdio: 'inherit' });
+  execFileSync('xcrun', ['stapler', 'validate', dmgOutPath], { stdio: 'inherit' });
+} else {
+  console.log('Skipping notarization (set APPLE_SIGNING_IDENTITY plus APPLE_KEYCHAIN_PROFILE or APPLE_ID/APPLE_APP_PASSWORD/APPLE_TEAM_ID to enable).');
+}
 
 const dmgBytes = fs.statSync(dmgOutPath).size;
 const dmgSha = crypto.createHash('sha256').update(fs.readFileSync(dmgOutPath)).digest('hex');

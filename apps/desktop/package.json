@@ -1,6 +1,6 @@
 {
   "name": "@sapcode/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -16,6 +16,8 @@
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
     "generate:icon": "node scripts/generate-icon.mjs",
     "package:mac": "node scripts/package-mac.mjs",
+    "package:linux": "node scripts/package-linux.mjs",
+    "package:win": "node scripts/package-win.mjs",
     "test:e2e": "node scripts/e2e-desktop.mjs"
   },
   "dependencies": {

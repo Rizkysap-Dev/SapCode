@@ -30,12 +30,10 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.23.4"
+          node-version: "22"
           cache: "pnpm"
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.1"
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:boundaries
@@ -45,6 +43,7 @@ jobs:
       - run: pnpm test:rust
       - run: pnpm build:rust
       - run: pnpm test
+      - run: pnpm check:release
 
       - name: Run Electron smoke test (macOS)
         if: runner.os == 'macOS'

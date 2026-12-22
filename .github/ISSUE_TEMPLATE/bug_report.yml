@@ -1,0 +1,71 @@
+name: Bug Report
+description: Report a reproducible defect in SapCode Desktop, Core Daemon, Agent Adapters, or PTY Host.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Do not paste raw API keys, tokens, or private code.** Use redacted diagnostics from **Settings & Vault -> Diagnostics**.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (x64)
+        - Linux (arm64)
+        - Windows (x64)
+        - Windows (arm64)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: SapCode Version
+      placeholder: "e.g. v0.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: runtime
+    attributes:
+      label: Agent Runtime / Provider (if applicable)
+      placeholder: "e.g. antigravity, codex, claude, ollama, custom ACP"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open workspace ...
+        2. Select runtime ...
+        3. Run action ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs Actual Behavior
+      description: Describe what you expected to happen and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted Diagnostics / Logs
+      render: text
+      description: Optional output from Settings & Vault -> Diagnostics. Verify no secrets are included.
+
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Safety Checklist
+      options:
+        - label: I confirmed no API keys, tokens, or sensitive credentials are included above.
+          required: true

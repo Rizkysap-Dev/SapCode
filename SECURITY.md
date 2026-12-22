@@ -1,8 +1,19 @@
 # Security Policy
 
+## Supported Versions
+
+| Version | Supported |
+| ------- | --------- |
+| `0.2.x` | Yes       |
+| `< 0.2` | No        |
+
 ## Reporting a Vulnerability
 
-Please report security issues privately to the project maintainers before disclosing them publicly. Do not open public GitHub issues for exploitable vulnerabilities, credential leaks, or sandbox escapes.
+Please report security issues **privately** before disclosing them publicly. Do **not** open public GitHub issues for exploitable vulnerabilities, credential leaks, or sandbox escapes.
+
+- **Preferred:** Open a private advisory via [GitHub Security Advisories](https://github.com/Rizkysap-Dev/SapCode/security/advisories/new).
+- Include reproduction steps, affected SapCode version, OS/runtime details, and redacted logs only. Never send raw API keys or personal tokens.
+- Maintainers aim to acknowledge private reports within **72 hours** and coordinate remediation before public disclosure.
 
 ## Security Model & Honest Guarantees
 

@@ -302,7 +302,7 @@ function createDefaultAgentRegistry(): AgentRegistry {
 
 export async function startCoreServer(options: CoreServerOptions): Promise<CoreServerHandle> {
   const token = options.token ?? crypto.randomBytes(32).toString('hex');
-  const version = options.version ?? '0.1.0';
+  const version = options.version ?? '0.2.0';
   const startedAt = Date.now();
   const allowedOrigins = new Set(
     options.allowedOrigins ?? ['file://', 'app://sapcode', 'http://127.0.0.1:5173', 'http://localhost:5173'],

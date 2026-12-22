@@ -1,0 +1,42 @@
+name: Feature Request
+description: Propose a new feature, provider integration, workflow capability, or UX improvement.
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Desktop UI / UX
+        - Agent Adapters / Providers / ACP
+        - Smart Auto-Failover & Quotas
+        - Sub-Agents / Swarm / Compare Arena
+        - Git Worktrees & sapcode.json
+        - Security, Sandbox & Keychain Vault
+        - Core Daemon / Storage / Workflows
+        - Packaging & Cross-Platform Release
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow or problem are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this working in SapCode.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you considered.

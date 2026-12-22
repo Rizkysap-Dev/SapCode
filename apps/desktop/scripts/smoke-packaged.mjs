@@ -1,22 +1,36 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
-if (process.platform !== 'darwin') {
-  console.error('smoke-packaged.mjs is for macOS packaged SapCode.app.');
-  process.exit(1);
-}
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(__dirname, '..');
-const packagedBin = path.join(desktopRoot, 'release/SapCode.app/Contents/MacOS/SapCode');
-const dbPath = '/tmp/sapcode-packaged-smoke.sqlite';
-const tempRepo = '/tmp/sapcode-packaged-smoke-repo';
+const pkgJson = JSON.parse(fs.readFileSync(path.join(desktopRoot, 'package.json'), 'utf8'));
+const version = typeof pkgJson.version === 'string' && pkgJson.version.length > 0 ? pkgJson.version : '0.2.0';
+const arch = process.arch;
+
+function resolvePackagedBinary() {
+  if (process.platform === 'darwin') {
+    return path.join(desktopRoot, 'release/SapCode.app/Contents/MacOS/SapCode');
+  }
+  if (process.platform === 'linux') {
+    return path.join(desktopRoot, `release/SapCode-${version}-linux-${arch}/sapcode`);
+  }
+  if (process.platform === 'win32') {
+    return path.join(desktopRoot, `release/SapCode-${version}-win-${arch}/SapCode.exe`);
+  }
+  throw new Error(`Unsupported platform for packaged smoke test: ${process.platform}`);
+}
+
+const packagedBin = resolvePackagedBinary();
+const tmpBase = os.tmpdir();
+const dbPath = path.join(tmpBase, 'sapcode-packaged-smoke.sqlite');
+const tempRepo = path.join(tmpBase, 'sapcode-packaged-smoke-repo');
 
 if (!fs.existsSync(packagedBin)) {
-  console.error(`Packaged binary not found: ${packagedBin}\nRun \`pnpm package:mac\` first.`);
+  console.error(`Packaged binary not found: ${packagedBin}\nRun the platform packager (package:mac / package:linux / package:win) first.`);
   process.exit(1);
 }
 
@@ -33,9 +47,13 @@ let corePid = null;
 try {
   const smokeInfo = await new Promise((resolve, reject) => {
     // Strip external node from PATH to prove bundled Electron-as-Node & Core runtime work standalone
+    const minimalPath =
+      process.platform === 'win32'
+        ? `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
+        : '/usr/bin:/bin:/usr/sbin:/sbin';
     const minimalEnv = {
       ...process.env,
-      PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+      PATH: minimalPath,
     };
     const child = spawn(packagedBin, [`--db-path=${dbPath}`, '--smoke-exit'], {
       cwd: desktopRoot,
