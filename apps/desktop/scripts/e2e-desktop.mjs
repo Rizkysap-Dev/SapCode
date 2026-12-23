@@ -198,9 +198,14 @@ const mockAddr = mockProvider.address();
 const mockBaseUrl = `http://127.0.0.1:${mockAddr.port}/v1`;
 const cdpPort = await getFreePort();
 
+const linuxCiNoSandboxArgs =
+  process.platform === 'linux' && (process.env.CI === 'true' || process.env.SAPCODE_ELECTRON_NO_SANDBOX === '1')
+    ? ['--no-sandbox']
+    : [];
+
 const electronProc = spawn(
   electronBin,
-  ['dist/main/index.js', `--remote-debugging-port=${cdpPort}`, `--db-path=${dbPath}`],
+  [...linuxCiNoSandboxArgs, 'dist/main/index.js', `--remote-debugging-port=${cdpPort}`, `--db-path=${dbPath}`],
   {
     cwd: desktopRoot,
     stdio: ['ignore', 'pipe', 'pipe'],

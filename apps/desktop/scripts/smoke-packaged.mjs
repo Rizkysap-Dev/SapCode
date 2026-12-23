@@ -44,6 +44,10 @@ cleanup();
 fs.mkdirSync(tempRepo, { recursive: true });
 
 let corePid = null;
+const linuxCiNoSandboxArgs =
+  process.platform === 'linux' && (process.env.CI === 'true' || process.env.SAPCODE_ELECTRON_NO_SANDBOX === '1')
+    ? ['--no-sandbox']
+    : [];
 try {
   const smokeInfo = await new Promise((resolve, reject) => {
     // Strip external node from PATH to prove bundled Electron-as-Node & Core runtime work standalone
@@ -55,7 +59,7 @@ try {
       ...process.env,
       PATH: minimalPath,
     };
-    const child = spawn(packagedBin, [`--db-path=${dbPath}`, '--smoke-exit'], {
+    const child = spawn(packagedBin, [...linuxCiNoSandboxArgs, `--db-path=${dbPath}`, '--smoke-exit'], {
       cwd: desktopRoot,
       env: minimalEnv,
       stdio: ['ignore', 'pipe', 'pipe'],

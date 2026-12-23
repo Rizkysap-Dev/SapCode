@@ -37,6 +37,7 @@ function makeTempDir(prefix: string): string {
 async function initRepo(): Promise<string> {
   const repoDir = makeTempDir('sapcode-git-repo-');
   await runGit(repoDir, ['init', '-b', 'main']);
+  await runGit(repoDir, ['config', 'core.autocrlf', 'false']);
   await runGit(repoDir, ['config', 'user.name', 'SapCode Test']);
   await runGit(repoDir, ['config', 'user.email', 'test@sapcode.local']);
   fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const value = "base";\n');

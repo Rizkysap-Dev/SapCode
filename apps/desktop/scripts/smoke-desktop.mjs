@@ -20,11 +20,15 @@ cleanup();
 fs.mkdirSync(tempRepo, { recursive: true });
 
 let corePid = null;
+const linuxCiNoSandboxArgs =
+  process.platform === 'linux' && (process.env.CI === 'true' || process.env.SAPCODE_ELECTRON_NO_SANDBOX === '1')
+    ? ['--no-sandbox']
+    : [];
 try {
   const smokeInfo = await new Promise((resolve, reject) => {
     const child = spawn(
       electronBin,
-      ['dist/main/index.js', `--db-path=${dbPath}`, '--smoke-exit'],
+      [...linuxCiNoSandboxArgs, 'dist/main/index.js', `--db-path=${dbPath}`, '--smoke-exit'],
       { cwd: desktopRoot, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     let out = '';

@@ -279,6 +279,16 @@ export async function listWorktrees(repoPath: string): Promise<WorktreeInfo[]> {
   return worktrees;
 }
 
+function normalizePathForCompare(targetPath: string): string {
+  try {
+    const real = fs.realpathSync.native(targetPath);
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  } catch {
+    const resolved = path.resolve(targetPath);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  }
+}
+
 export async function createWorktree(
   repoPath: string,
   input: CreateWorktreeInput,
@@ -291,14 +301,8 @@ export async function createWorktree(
   await runGit(repoPath, args);
 
   const list = await listWorktrees(repoPath);
-  const canonicalTarget = fs.realpathSync(resolvedTarget);
-  const created = list.find((w) => {
-    try {
-      return fs.realpathSync(w.path) === canonicalTarget;
-    } catch {
-      return w.path === resolvedTarget;
-    }
-  });
+  const canonicalTarget = normalizePathForCompare(resolvedTarget);
+  const created = list.find((w) => normalizePathForCompare(w.path) === canonicalTarget);
   if (!created) {
     throw new GitOperationError('GIT_COMMAND_FAILED', `Worktree created but missing from list: ${resolvedTarget}`);
   }
