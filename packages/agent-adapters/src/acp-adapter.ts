@@ -181,7 +181,7 @@ export class StrictAcpAdapter implements AgentAdapter {
 
     await this.#sendRequest(state, 'initialize', {
       protocolVersion: 1,
-      clientInfo: { name: 'sapcode', version: '0.2.0' },
+      clientInfo: { name: 'sapcode', version: '0.2.1' },
       clientCapabilities: {},
     });
 

@@ -13,7 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '../..');
 const pkgJson = JSON.parse(fs.readFileSync(path.join(desktopRoot, 'package.json'), 'utf8'));
-const version = typeof pkgJson.version === 'string' && pkgJson.version.length > 0 ? pkgJson.version : '0.2.0';
+const version = typeof pkgJson.version === 'string' && pkgJson.version.length > 0 ? pkgJson.version : '0.2.1';
 const arch = process.arch;
 
 const electronDist = path.join(desktopRoot, 'node_modules/electron/dist');

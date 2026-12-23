@@ -367,7 +367,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           jsonrpc: '2.0',
           id: 1,
           method: 'initialize',
-          params: { clientInfo: { name: 'sapcode', version: '0.2.0' } },
+          params: { clientInfo: { name: 'sapcode', version: '0.2.1' } },
         }) + '\n',
       );
     });
@@ -473,7 +473,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           jsonrpc: '2.0',
           id: 1,
           method: 'initialize',
-          params: { clientInfo: { name: 'sapcode', version: '0.2.0' } },
+          params: { clientInfo: { name: 'sapcode', version: '0.2.1' } },
         }) + '\n',
       );
     });
@@ -552,7 +552,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
     });
 
     await this.#sendRpcRequest(state, 'initialize', {
-      clientInfo: { name: 'sapcode', version: '0.2.0' },
+      clientInfo: { name: 'sapcode', version: '0.2.1' },
     });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n');
 

@@ -1493,7 +1493,7 @@ export function App(): React.ReactElement {
           <span className="status-item">
             <span className={`dot ${health?.ok ? 'ok' : ''}`} />
             <span className="mono">
-              daemon {health?.version ?? 'v0.2.0'} ({health?.ok ? 'ready' : 'offline'})
+              daemon {health?.version ?? 'v0.2.1'} ({health?.ok ? 'ready' : 'offline'})
             </span>
           </span>
           {activeProject ? (

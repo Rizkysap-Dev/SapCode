@@ -1,6 +1,6 @@
 {
   "name": "sapcode-monorepo",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Independent, open-source (Apache-2.0), local-first, agent- and provider-agnostic AI Software Engineering Platform.",
   "homepage": "https://github.com/Rizkysap-Dev/SapCode",
   "repository": {

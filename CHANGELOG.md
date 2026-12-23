@@ -4,6 +4,16 @@ All notable changes to **SapCode** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] — 2026-12-23
+
+### Changed
+- **SapCode v4.1 Master Suite UI/UX Redesign:** Complete visual and structural overhaul across all renderer views with **Obsidian Graphite Dark** and **Sunlit Porcelain Light** themes, inset rounded workspace stage, monochrome primary CTAs, Cobalt precision cues, and refreshed provider marks.
+- **IDE Split & Compact Rail:** Full-stage 3-column IDE split (`Explorer + CodeMirror 6 + Live Preview`), `48px` compact icon rail when sidebar is collapsed, and editor breadcrumb bar (`.ed-crumb`).
+- **Workflows DAG Live Run Trace Strip:** Added `.wf-trace-strip` below the DAG canvas displaying live step output/error or preflight fallback from `latestRunForSelected`.
+- **Scoped Memory Split & Token Budget:** Added 4,000-token context budget bar (`.mem-budget-v4`) and 2-column list/detail inspector (`.mem-split-v4`).
+- **Extensions Hub Runtime Matrix:** Upgraded built-in runtimes view to a 3-column hairline matrix (`.rt-grid-v4`).
+- **Showcase Assets & Docs:** Refreshed `docs/assets/` screenshots (including new `memory-center.png`) and updated `README.md`.
+
 ## [0.2.0] — 2026-12-23
 
 ### Added

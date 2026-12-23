@@ -1,4 +1,4 @@
-# SapCode Operations, Migration Safety & Disaster Recovery (`v0.2.0`)
+# SapCode Operations, Migration Safety & Disaster Recovery (`v0.2.1`)
 
 This document describes installation, verification, SQLite schema migration safety, diagnostics export, telemetry privacy guarantees, and clean uninstallation for **SapCode**.
 
@@ -25,9 +25,9 @@ pnpm smoke:packaged
 - `pnpm check` validates repo boundaries, `oxlint --deny-warnings`, Strict TypeScript builds & `tsc --noEmit` across all workspace packages/apps, Rust unit tests + release binary build, and all Vitest suites.
 - `pnpm check:release` validates public governance notices, `Apache-2.0` package metadata and workspace version consistency, compiled workspace artifacts, and computes SHA-256 digests for key release outputs.
 - `pnpm --filter @sapcode/desktop smoke` launches the Electron shell, verifies Core daemon detachment across Electron exit, and validates health, projects, agents, context, FTS5 memory, custom agents, OS sandboxing, node pairing/revocation, deterministic workflows, and redacted system diagnostics.
-- `pnpm package:mac` builds a standalone macOS application bundle (`apps/desktop/release/SapCode.app`), compressed installer image (`apps/desktop/release/SapCode-0.2.0-<arch>.dmg`), and `apps/desktop/release/SHA256SUMS.txt` containing the bundled `core-runtime` and native `sapcode-pty-host` binary. By default builds are ad-hoc signed for local distribution; set `APPLE_SIGNING_IDENTITY` (plus `APPLE_KEYCHAIN_PROFILE` or `APPLE_ID` / `APPLE_APP_PASSWORD` / `APPLE_TEAM_ID`) for hardened-runtime Developer ID signing, notarization, and ticket stapling using `apps/desktop/assets/entitlements.mac.plist`.
-- `pnpm package:linux` builds a standalone Linux bundle (`apps/desktop/release/SapCode-0.2.0-linux-<arch>.tar.gz`) with a `.desktop` launcher entry and `SHA256SUMS.txt`.
-- `pnpm package:win` builds a standalone Windows archive (`apps/desktop/release/SapCode-0.2.0-win-<arch>.zip`) with optional Authenticode signing via `WIN_SIGNTOOL_CMD`, `WIN_CSC_FILE`, and `WIN_CSC_PASSWORD`, plus `SHA256SUMS.txt`.
+- `pnpm package:mac` builds a standalone macOS application bundle (`apps/desktop/release/SapCode.app`), compressed installer image (`apps/desktop/release/SapCode-0.2.1-<arch>.dmg`), and `apps/desktop/release/SHA256SUMS.txt` containing the bundled `core-runtime` and native `sapcode-pty-host` binary. By default builds are ad-hoc signed for local distribution; set `APPLE_SIGNING_IDENTITY` (plus `APPLE_KEYCHAIN_PROFILE` or `APPLE_ID` / `APPLE_APP_PASSWORD` / `APPLE_TEAM_ID`) for hardened-runtime Developer ID signing, notarization, and ticket stapling using `apps/desktop/assets/entitlements.mac.plist`.
+- `pnpm package:linux` builds a standalone Linux bundle (`apps/desktop/release/SapCode-0.2.1-linux-<arch>.tar.gz`) with a `.desktop` launcher entry and `SHA256SUMS.txt`.
+- `pnpm package:win` builds a standalone Windows archive (`apps/desktop/release/SapCode-0.2.1-win-<arch>.zip`) with optional Authenticode signing via `WIN_SIGNTOOL_CMD`, `WIN_CSC_FILE`, and `WIN_CSC_PASSWORD`, plus `SHA256SUMS.txt`.
 - `pnpm smoke:packaged` launches the platform's packaged executable directly (with system `node` stripped from `PATH`) to verify standalone Electron-as-Node daemon spawning, bundled `sapcode-pty-host` execution, SQLite schema v8, and redacted diagnostics.
 
 ---

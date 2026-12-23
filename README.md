@@ -12,7 +12,7 @@
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>
   <a href="https://github.com/Rizkysap-Dev/SapCode/actions/workflows/ci.yml"><img src="https://github.com/Rizkysap-Dev/SapCode/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <img src="https://img.shields.io/badge/version-v0.2.0-111111.svg" alt="Version v0.2.0" />
+  <img src="https://img.shields.io/badge/version-v0.2.1-111111.svg" alt="Version v0.2.1" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.16-339933.svg" alt="Node >= 22.16" />
   <img src="https://img.shields.io/badge/rust-pty--host-DEA584.svg" alt="Rust PTY Host" />
 </p>
@@ -91,9 +91,9 @@ pnpm test:e2e                          # Full Electron CDP E2E test suite
 Every platform bundle ships with the standalone **Core daemon runtime** and native **Rust `sapcode-pty-host` binary** — end users do not need Node.js or Rust installed.
 
 ```bash
-pnpm package:mac       # macOS: SapCode.app + SapCode-0.2.0-<arch>.dmg + SHA256SUMS.txt
-pnpm package:linux     # Linux: SapCode-0.2.0-linux-<arch>.tar.gz + .desktop + SHA256SUMS.txt
-pnpm package:win       # Windows: SapCode-0.2.0-win-<arch>.zip + SHA256SUMS.txt
+pnpm package:mac       # macOS: SapCode.app + SapCode-0.2.1-<arch>.dmg + SHA256SUMS.txt
+pnpm package:linux     # Linux: SapCode-0.2.1-linux-<arch>.tar.gz + .desktop + SHA256SUMS.txt
+pnpm package:win       # Windows: SapCode-0.2.1-win-<arch>.zip + SHA256SUMS.txt
 pnpm smoke:packaged    # Launches the packaged binary with external node stripped from PATH
 ```
 

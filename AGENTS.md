@@ -1,6 +1,6 @@
 # SapCode — Public Contributor & Agent Instructions
 
-> **Status:** `v0.2.0` Local-First Platform (Core contracts, security & OS sandbox, SQLite v8 worker storage, Git/Worktree isolation, 8 built-in runtimes + Custom ACP + Native HTTP providers, Multi-Account CLI profiles, Smart AI Auto-Failover, Cross-Provider Sub-Agents, Compare Arena, `sapcode.json` visual config, Usage & Quota Dashboard, detached Fastify+WS daemon, MCP/Skills, remote node pairing, deterministic workflow engine, redacted diagnostics, Rust PTY host, cross-platform packaging, and Obsidian & Porcelain Electron shell).
+> **Status:** `v0.2.1` Local-First Platform (Core contracts, security & OS sandbox, SQLite v8 worker storage, Git/Worktree isolation, 8 built-in runtimes + Custom ACP + Native HTTP providers, Multi-Account CLI profiles, Smart AI Auto-Failover, Cross-Provider Sub-Agents, Compare Arena, `sapcode.json` visual config, Usage & Quota Dashboard, detached Fastify+WS daemon, MCP/Skills, remote node pairing, deterministic workflow engine, redacted diagnostics, Rust PTY host, cross-platform packaging, and Obsidian & Porcelain Electron shell).
 
 ## 1. Project Overview
 
