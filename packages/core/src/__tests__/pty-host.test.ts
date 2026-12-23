@@ -60,7 +60,10 @@ describe('native/pty-host integration', () => {
         JSON.stringify({
           op: 'spawn',
           id: 'pty-1',
-          cmd: `echo ${marker}_HELLO && sleep 300`,
+          cmd:
+            process.platform === 'win32'
+              ? `echo ${marker}_HELLO & ping -n 60 127.0.0.1 >nul`
+              : `echo ${marker}_HELLO && sleep 300`,
           cols: 80,
           rows: 24,
         }) + '\n',

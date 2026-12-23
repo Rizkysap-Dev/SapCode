@@ -34,7 +34,13 @@ afterEach(async () => {
   }
   while (cleanupPaths.length > 0) {
     const p = cleanupPaths.pop();
-    if (p) fs.rmSync(p, { recursive: true, force: true });
+    if (p) {
+      try {
+        fs.rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      } catch {
+        // Ignore transient Windows handle release delay on temp directories
+      }
+    }
   }
 });
 
@@ -264,7 +270,12 @@ describe('@sapcode/core Slice 2.3 Workspace Files, Live Runner & PTY Host', () =
       ws.once('error', (err) => reject(err));
     });
 
-    ws.send(JSON.stringify({ type: 'input', data: 'echo SAPCODE_PTY_OK\n' }));
+    ws.send(
+      JSON.stringify({
+        type: 'input',
+        data: process.platform === 'win32' ? 'echo SAPCODE_PTY_OK\r\n' : 'echo SAPCODE_PTY_OK\n',
+      }),
+    );
     await waitFor(() => (streamText.includes('SAPCODE_PTY_OK') ? true : false), 8_000);
 
     const snapRes = await fetch(`${srv.baseUrl}/v1/pty/${pty.ptyId}/snapshot`, {

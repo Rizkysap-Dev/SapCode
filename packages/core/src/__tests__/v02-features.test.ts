@@ -28,7 +28,13 @@ afterEach(async () => {
   }
   while (cleanupPaths.length > 0) {
     const p = cleanupPaths.pop();
-    if (p) fs.rmSync(p, { recursive: true, force: true });
+    if (p) {
+      try {
+        fs.rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      } catch {
+        // Ignore transient Windows handle release delay on temp directories
+      }
+    }
   }
 });
 

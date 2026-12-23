@@ -40,7 +40,11 @@ afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      } catch {
+        // Ignore transient Windows handle release delay on temp directories
+      }
     }
   }
 });
@@ -481,7 +485,17 @@ describe('NativeHttpModelAdapter', () => {
             'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"run_command","input":{}}}\n\n',
           );
           res.write(
-            'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\":\\"pwd\\"}"}}\n\n',
+            `event: content_block_delta\ndata: ${JSON.stringify({
+              type: 'content_block_delta',
+              index: 1,
+              delta: {
+                type: 'input_json_delta',
+                partial_json: JSON.stringify({
+                  command: process.execPath,
+                  args: ['-e', 'console.log("sapcode-cmd-ok")'],
+                }),
+              },
+            })}\n\n`,
           );
           res.write(
             'event: content_block_start\ndata: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_3","name":"write_file","input":{}}}\n\n',
@@ -524,7 +538,7 @@ describe('NativeHttpModelAdapter', () => {
       projectId: 'proj_1',
       cwd: workspace,
       policyProfile: 'trusted',
-      isolationTier: 'os_sandboxed',
+      isolationTier: process.platform === 'win32' ? 'protocol_gated' : 'os_sandboxed',
     });
 
     const events: EventEnvelopeV1[] = [];
