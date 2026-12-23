@@ -56,13 +56,12 @@ function runShellSetupCommand(
   command: string,
   timeoutMs = 30_000,
 ): Promise<{ readonly command: string; readonly ok: boolean; readonly output: string }> {
-  const shell = process.platform === 'win32' ? 'cmd' : '/bin/sh';
-  const args = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command];
   return new Promise((resolve) => {
     let out = '';
     let settled = false;
-    const child = spawn(shell, args, {
+    const child = spawn(command, {
       cwd,
+      shell: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env },
     });

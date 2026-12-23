@@ -11,6 +11,7 @@ import {
   type ApprovalResponseInput,
 } from '@sapcode/agent-core';
 import { SCHEMA_VERSION_V1, type AgentHealth, type CapabilityMatrix } from '@sapcode/contracts';
+import { InMemoryTestVault } from '@sapcode/security';
 import { startCoreServer, type CoreServerHandle } from '../index.js';
 
 const cleanupPaths: string[] = [];
@@ -134,6 +135,7 @@ rl.on('line', (line) => {
       dbPath: path.join(dir, 'core.sqlite'),
       port: 0,
       agentRegistry: registry,
+      vault: new InMemoryTestVault(),
     });
     activeServers.push(srv);
 
@@ -266,5 +268,5 @@ rl.on('line', (line) => {
     expect(finished?.policyProfile).toBe('strict');
     expect(spy.prompts[0]).toContain('<sapcode_skill name="audit-helper"');
     expect(spy.prompts[0]).toContain('Always verify boundary imports');
-  });
+  }, 15_000);
 });

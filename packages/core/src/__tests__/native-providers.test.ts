@@ -379,6 +379,7 @@ describe('@sapcode/core AGT-05 Native Providers & OS Keychain Vault API', () => 
     const repoDir = path.join(dir, 'repo');
     fs.mkdirSync(repoDir);
     await runGit(repoDir, ['init', '-b', 'main']);
+    await runGit(repoDir, ['config', 'core.autocrlf', 'false']);
     await runGit(repoDir, ['config', 'user.name', 'SapCode']);
     await runGit(repoDir, ['config', 'user.email', 'sapcode@local']);
     fs.writeFileSync(path.join(repoDir, 'README.md'), '# Repo\n', 'utf8');
@@ -601,6 +602,7 @@ rl.on('line', (line) => {
     const repoDir = path.join(dir, 'repo');
     fs.mkdirSync(repoDir);
     await runGit(repoDir, ['init', '-b', 'main']);
+    await runGit(repoDir, ['config', 'core.autocrlf', 'false']);
     await runGit(repoDir, ['config', 'user.name', 'SapCode']);
     await runGit(repoDir, ['config', 'user.email', 'sapcode@local']);
     fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });

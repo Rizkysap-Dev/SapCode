@@ -22,7 +22,13 @@ afterEach(async () => {
   }
   while (cleanupPaths.length > 0) {
     const p = cleanupPaths.pop();
-    if (p) fs.rmSync(p, { recursive: true, force: true });
+    if (p) {
+      try {
+        fs.rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      } catch {
+        // Ignore transient Windows handle release delay on temp directories
+      }
+    }
   }
 });
 
@@ -33,6 +39,7 @@ describe('@sapcode/core Git & Agents HTTP APIs', () => {
     const wtDir = path.join(dir, 'wt-feature');
     fs.mkdirSync(repoDir);
     await runGit(repoDir, ['init', '-b', 'main']);
+    await runGit(repoDir, ['config', 'core.autocrlf', 'false']);
     await runGit(repoDir, ['config', 'user.name', 'SapCode']);
     await runGit(repoDir, ['config', 'user.email', 'sapcode@local']);
     fs.writeFileSync(path.join(repoDir, 'index.ts'), 'export const a = 1;\n');
