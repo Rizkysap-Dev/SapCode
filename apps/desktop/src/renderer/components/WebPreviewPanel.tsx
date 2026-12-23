@@ -182,6 +182,7 @@ export function WebPreviewPanel(props: WebPreviewPanelProps): React.ReactElement
               src={activeUrl}
               title="Local workspace web preview"
               className="preview-iframe"
+              style={{ background: 'var(--bg-canvas)' }}
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
             />
           </div>

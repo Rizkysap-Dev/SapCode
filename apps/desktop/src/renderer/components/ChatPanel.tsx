@@ -838,29 +838,25 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
   return (
     <main className="editorial-chat-panel" aria-label="Agent session chat">
       {props.session ? (
-        <div className="thread-subbar">
-          <div className="header-actions" style={{ gap: '8px' }}>
-            <AgentMarkBadge runtimeId={props.session.runtimeId} size={18} />
-            <span className="mono muted" style={{ fontSize: '11px' }}>
-              {props.session.runtimeId} · {props.session.isolationTier}
-            </span>
-            <span className={`status-pill status-${props.session.status}`}>
+        <div className="thread-subbar thread-subbar-v4">
+          <div className="ss-l">
+            <AgentMarkBadge runtimeId={props.session.runtimeId} size={17} />
+            <span className="ss-runtime">{props.session.runtimeId}</span>
+            <span className="ss-meta mono">
               {props.session.status}
+              {sessionTelemetry.turns > 0 &&
+              (sessionTelemetry.totalIn > 0 || sessionTelemetry.totalOut > 0)
+                ? ` · ${sessionTelemetry.turns}t (${sessionTelemetry.totalIn}/${sessionTelemetry.totalOut})`
+                : ''}
             </span>
-            {sessionTelemetry.turns > 0 &&
-            (sessionTelemetry.totalIn > 0 || sessionTelemetry.totalOut > 0) ? (
-              <span className="msg-usage-pill mono" title="Cumulative session token usage">
-                {sessionTelemetry.turns}t · {sessionTelemetry.totalIn} in / {sessionTelemetry.totalOut} out
-              </span>
-            ) : null}
           </div>
 
-          <div className="header-actions">
-            <label className="header-actions" style={{ gap: '4px' }} title="Session permission policy">
-              <IconShield size={12} />
+          <div className="ss-r">
+            <label className="ss-ghost-wrap" title="Session permission policy">
+              <IconShield size={11} />
               <select
                 aria-label="Session policy profile"
-                className="ghost-select"
+                className="ss-ghost-select"
                 value={props.session.policyProfile}
                 onChange={(e) =>
                   void props.onUpdateSessionPolicy(e.target.value as PermissionProfile)
@@ -873,9 +869,11 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
               </select>
             </label>
 
+            <span className="comp-sep" />
+
             <select
               aria-label="Handoff target agent"
-              className="ghost-select"
+              className="ss-ghost-select"
               value={effectiveHandoffTarget}
               onChange={(e) => setHandoffRuntime(e.target.value)}
             >
@@ -884,14 +882,14 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
               ) : (
                 props.agents.map((a) => (
                   <option key={a.runtimeId} value={a.runtimeId}>
-                    Handoff → {a.runtimeId}
+                    → {a.runtimeId}
                   </option>
                 ))
               )}
             </select>
             <button
               type="button"
-              className="btn-secondary btn-xs"
+              className="btn-ghost btn-xs ss-ghost-btn"
               onClick={() => void props.onHandoffSession(effectiveHandoffTarget)}
             >
               Handoff
@@ -899,7 +897,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             {props.onForkSession ? (
               <button
                 type="button"
-                className="btn-secondary btn-xs"
+                className="btn-ghost btn-xs ss-ghost-btn"
                 onClick={() => void props.onForkSession?.()}
                 title="Fork session into a new branch thread"
               >
@@ -911,7 +909,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             {isRunning ? (
               <button
                 type="button"
-                className="btn-danger btn-xs"
+                className="btn-danger-ghost btn-xs"
                 onClick={() => void props.onCancelSession()}
               >
                 <IconStop size={11} />
@@ -1033,15 +1031,15 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
             if (item.kind === 'failover') {
               return (
                 <div key={item.id} className="failover-notice">
-                  <div className="header-actions">
-                    <span className="status-pill status-running">AUTO-SWITCHED</span>
-                    <span className="mono">
+                  <div className="fo-l">
+                    <span className="failover-tag mono">AUTO-SWITCHED</span>
+                    <span className="mono fo-route">
                       {item.fromRuntimeId}
                       {item.fromAccountId ? ` (${item.fromAccountId})` : ''} → {item.toRuntimeId}
                       {item.toModel ? `/${item.toModel}` : ''}
                       {item.toAccountId ? ` (${item.toAccountId})` : ''}
                     </span>
-                    <span className="tool-chip mono">{item.reason}</span>
+                    <span className="fo-reason mono">{item.reason}</span>
                   </div>
                   {item.detail ? (
                     <span className="item-sub mono" title={item.detail}>
@@ -1194,22 +1192,22 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 return (
                   <div key={sa.id} className="subagent-card">
                     <div className="item-row">
-                      <div className="header-actions" style={{ minWidth: 0 }}>
-                        <AgentMarkBadge runtimeId={sa.runtimeId} size={16} />
-                        <strong className="mono" style={{ fontSize: '11px' }}>
+                      <div className="header-actions" style={{ minWidth: 0, gap: '8px' }}>
+                        <AgentMarkBadge runtimeId={sa.runtimeId} size={17} />
+                        <strong className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-primary)' }}>
                           {sa.role}
                         </strong>
-                        <span className="tool-chip mono">{sa.runtimeId}</span>
+                        <span className="mono muted" style={{ fontSize: '11px' }}>{sa.runtimeId}</span>
                         <span className={`status-pill status-${sa.status}`}>{sa.status}</span>
-                        <span className="item-sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <span className="item-sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {sa.title}
                         </span>
                       </div>
-                      <div className="header-actions">
+                      <div className="header-actions" style={{ gap: '4px', flexShrink: 0 }}>
                         {sa.summary ? (
                           <button
                             type="button"
-                            className="btn-secondary btn-xs"
+                            className="btn-ghost btn-xs"
                             onClick={() => setExpandedSubId((cur) => (cur === sa.id ? null : sa.id))}
                           >
                             {expanded ? 'Hide' : 'Result'}
@@ -1218,7 +1216,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                         {sa.summary ? (
                           <button
                             type="button"
-                            className="btn-secondary btn-xs"
+                            className="btn-ghost btn-xs"
                             title="Insert sub-agent findings into parent composer"
                             onClick={() => {
                               const snippet = `[SubAgent ${sa.role} (${sa.runtimeId}) findings]:\n${sa.summary}\n\n`;
@@ -1231,7 +1229,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                         {props.onInspectSubAgentSession ? (
                           <button
                             type="button"
-                            className="btn-secondary btn-xs"
+                            className="btn-ghost btn-xs"
                             onClick={() => props.onInspectSubAgentSession?.(sa.childSessionId)}
                           >
                             Inspect
@@ -1528,25 +1526,31 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 </button>
               </div>
 
-              <div className="zen-composer-controls">
+              <div className="zen-composer-controls zen-composer-controls-v4">
                 <button
                   type="button"
-                  className={`pill-toggle ${includeContext ? 'active' : ''}`}
+                  className={`comp-ghost-toggle ${includeContext ? 'active' : ''}`}
                   onClick={() => setIncludeContext((prev) => !prev)}
                   title="Inject pinned project facts & decisions into prompt"
                 >
-                  Context: {includeContext ? 'ON' : 'OFF'}
+                  <span className={`dot ${includeContext ? 'ok' : ''}`} />
+                  <span>Context: {includeContext ? 'ON' : 'OFF'}</span>
                 </button>
                 {props.failoverEnabled ? (
-                  <button
-                    type="button"
-                    className="pill-toggle active"
-                    title="Auto-Failover chain enabled — click to configure"
-                    onClick={() => props.onOpenFailoverSettings?.()}
-                  >
-                    Failover: ON ({props.failoverChainCount ?? 0})
-                  </button>
+                  <>
+                    <span className="comp-sep" />
+                    <button
+                      type="button"
+                      className="comp-ghost-toggle active"
+                      title="Auto-Failover chain enabled — click to configure"
+                      onClick={() => props.onOpenFailoverSettings?.()}
+                    >
+                      <span className="dot ok" />
+                      <span>Failover: ON ({props.failoverChainCount ?? 0})</span>
+                    </button>
+                  </>
                 ) : null}
+                <span className="comp-sep" />
                 {(() => {
                   const rt = props.session?.runtimeId;
                   if (rt !== 'antigravity' && rt !== 'codex' && rt !== 'claude') return null;
@@ -1558,7 +1562,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                   return (
                     <select
                       aria-label="Subscription account profile"
-                      className="zen-select-ghost"
+                      className="comp-ghost-select"
                       value={activeId}
                       onChange={(e) =>
                         void props.onSwitchSubscriptionAccount?.(rt, e.target.value || null)
@@ -1575,7 +1579,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 })()}
                 <select
                   aria-label="Model override"
-                  className="zen-select-ghost"
+                  className="comp-ghost-select"
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
                 >
@@ -1587,7 +1591,7 @@ export function ChatPanel(props: ChatPanelProps): React.ReactElement {
                 </select>
                 <select
                   aria-label="Reasoning effort"
-                  className="zen-select-ghost"
+                  className="comp-ghost-select"
                   value={selectedEffort}
                   onChange={(e) =>
                     setSelectedEffort(e.target.value as '' | AgentReasoningEffort)

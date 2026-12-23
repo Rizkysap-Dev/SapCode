@@ -61,6 +61,27 @@ interface FileExplorerEditorProps {
   readonly theme?: 'dark' | 'light';
 }
 
+function FileTypeIcon({ name }: { readonly name: string }): React.ReactElement {
+  const lower = name.toLowerCase();
+  const color =
+    lower.endsWith('.ts') || lower.endsWith('.tsx')
+      ? '#60a5fa'
+      : lower.endsWith('.rs')
+        ? '#f59e0b'
+        : lower.endsWith('.json') || lower.endsWith('.toml')
+          ? '#eab308'
+          : lower.endsWith('.css') || lower.endsWith('.scss')
+            ? '#38bdf8'
+            : lower.endsWith('.md')
+              ? '#9a9aa2'
+              : 'currentColor';
+  return (
+    <span style={{ display: 'inline-flex', color, flexShrink: 0 }} aria-hidden="true">
+      <IconFileCode size={13} />
+    </span>
+  );
+}
+
 export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactElement {
   const [dirCache, setDirCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set(['.']));
@@ -412,7 +433,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
                     isExpanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />
                   ) : null}
                 </span>
-                {isDir ? <IconFolder size={13} /> : <IconFileCode size={13} />}
+                {isDir ? <IconFolder size={13} /> : <FileTypeIcon name={entry.name} />}
                 <span className="tree-node-label">{entry.name}</span>
               </button>
               <span className="tree-row-actions">
@@ -594,6 +615,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
                       title={tab.relativePath}
                       onClick={() => setActivePath(tab.relativePath)}
                     >
+                      <FileTypeIcon name={tab.name} />
                       <span>{tab.name}</span>
                       {tabDirty ? <span className="tab-dirty-dot" title="Unsaved changes" /> : null}
                     </button>

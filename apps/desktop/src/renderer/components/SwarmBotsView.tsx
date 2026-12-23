@@ -604,30 +604,33 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                           </div>
                         </div>
 
-                        <div className="swarm-task-pipeline">
+                        <div className="swarm-lanes-v4">
                           {r.tasks.map((t) => (
-                            <div key={t.id} className="swarm-task-chip">
+                            <div
+                              key={t.id}
+                              className={`swarm-worker-lane ${t.status === 'running' ? 'running' : ''}`}
+                            >
                               <div className="item-row">
-                                <span className="agent-mark-inline mono">
-                                  <RoleMarkBadge role={t.taskKey} size={18} />
-                                  <strong>{t.taskKey}</strong>
-                                </span>
+                                <div className="header-actions" style={{ gap: '10px' }}>
+                                  <RoleMarkBadge role={t.taskKey} size={22} />
+                                  <div>
+                                    <div className="agent-mark-inline" style={{ gap: '8px' }}>
+                                      <strong style={{ fontSize: '13px' }}>{t.taskKey}</strong>
+                                      <span className="mono muted" style={{ fontSize: '11px' }}>
+                                        {t.runtimeId} / {t.policyProfile}
+                                      </span>
+                                    </div>
+                                    {t.worktreePath ? (
+                                      <div className="mono muted" style={{ fontSize: '10.5px', marginTop: '2px' }} title={t.worktreePath}>
+                                        wt/{t.worktreePath.split(/[\\/]/).slice(-1)[0]}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                </div>
                                 <span className={`status-pill status-${t.status}`}>{t.status}</span>
                               </div>
-                              <div className="agent-mark-inline item-sub mono">
-                                <AgentMarkBadge runtimeId={t.runtimeId} size={16} />
-                                <span>
-                                  {t.runtimeId} / {t.policyProfile}
-                                </span>
-                              </div>
-                              {t.worktreePath ? (
-                                <div className="swarm-wt-badge mono" title={t.worktreePath}>
-                                  <IconGitBranch size={10} />
-                                  <span>{t.worktreePath.split(/[\\/]/).slice(-1)[0]}</span>
-                                </div>
-                              ) : null}
                               {t.outputSummary ? (
-                                <div className="event-body">{t.outputSummary}</div>
+                                <div className="event-body" style={{ fontSize: '12px' }}>{t.outputSummary}</div>
                               ) : null}
                               {t.error ? (
                                 <div className="item-sub" style={{ color: 'var(--danger)' }}>
@@ -731,8 +734,8 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
               </form>
 
               {arenaBanner ? (
-                <div className="studio-card item-row">
-                  <span className="status-pill status-running">APPLIED WINNER</span>
+                <div className="arena-applied-banner">
+                  <span className="status-pill status-ok">APPLIED WINNER</span>
                   <span className="mono item-sub" style={{ flex: 1 }}>
                     {arenaBanner}
                   </span>
@@ -743,77 +746,85 @@ export function SwarmBotsView(props: SwarmBotsViewProps): React.ReactElement {
                 {runs
                   .filter((r) => r.tasks.some((t) => t.useIsolatedWorktree))
                   .map((r) => (
-                    <div key={r.id} className="studio-card stack-form">
-                      <div className="item-row">
-                        <div className="header-actions">
+                    <div key={r.id} className="arena-run-shell">
+                      <div className="arena-run-header">
+                        <div className="header-actions" style={{ gap: '9px' }}>
                           <span className={`status-pill status-${r.status}`}>{r.status}</span>
-                          <strong>{r.title}</strong>
+                          <strong className="arena-run-title">{r.title}</strong>
                         </div>
-                        <span className="mono muted">
+                        <span className="mono muted" style={{ fontSize: '11px' }}>
                           {r.tasks.length} contenders · {r.parentPolicyProfile}
                         </span>
                       </div>
 
-                      <div className="studio-grid-2">
+                      <div className="studio-grid-2 arena-split-v4">
                         {r.tasks.map((t) => {
                           const diffObj = arenaDiffs[t.id];
                           const busy = arenaBusyTaskId === t.id;
                           return (
-                            <div key={t.id} className="studio-card stack-form">
-                              <div className="item-row">
-                                <div className="header-actions">
-                                  <AgentMarkBadge runtimeId={t.runtimeId} size={18} />
-                                  <strong>{t.runtimeId}</strong>
-                                  <span className={`status-pill status-${t.status}`}>{t.status}</span>
-                                </div>
-                                <div className="header-actions">
-                                  {t.worktreePath ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className="btn-secondary btn-xs"
-                                        disabled={busy}
-                                        onClick={() => void handleInspectArenaDiff(r.id, t.id)}
-                                      >
-                                        <IconGitCompare size={11} />
-                                        <span>Inspect Diff</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="btn-cta btn-xs"
-                                        disabled={busy || t.status === 'running' || t.status === 'pending'}
-                                        onClick={() => void handleApplyArenaWinner(r.id, t.id, t.taskKey)}
-                                      >
-                                        <IconCheck size={11} />
-                                        <span>Apply Winner</span>
-                                      </button>
-                                    </>
-                                  ) : null}
-                                </div>
-                              </div>
-                              {t.worktreePath ? (
-                                <div className="item-sub mono">{t.worktreePath}</div>
-                              ) : null}
-                              {t.outputSummary ? (
-                                <div className="event-body">{t.outputSummary}</div>
-                              ) : null}
-                              {t.error ? (
-                                <div className="item-sub" style={{ color: 'var(--danger)' }}>
-                                  {t.error}
-                                </div>
-                              ) : null}
-                              {diffObj ? (
-                                <div className="stack-form">
-                                  <div className="item-sub mono">
-                                    changed files ({diffObj.changedFiles.length}):{' '}
-                                    {diffObj.changedFiles.join(', ') || 'none'}
+                            <section key={t.id} className="arena-pane-v4">
+                              <div className="arena-pane-head">
+                                <div className="item-row">
+                                  <div className="header-actions" style={{ gap: '8px' }}>
+                                    <AgentMarkBadge runtimeId={t.runtimeId} size={20} />
+                                    <strong style={{ fontSize: '13px' }}>{t.runtimeId}</strong>
+                                    <span className={`status-pill status-${t.status}`}>{t.status}</span>
                                   </div>
-                                  {diffObj.diff ? (
-                                    <pre className="arena-diff-pre mono">{diffObj.diff}</pre>
-                                  ) : null}
+                                  <div className="header-actions" style={{ gap: '6px' }}>
+                                    {t.worktreePath ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn-ghost btn-xs"
+                                          disabled={busy}
+                                          onClick={() => void handleInspectArenaDiff(r.id, t.id)}
+                                        >
+                                          <IconGitCompare size={11} />
+                                          <span>Inspect Diff</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-cta btn-xs"
+                                          disabled={busy || t.status === 'running' || t.status === 'pending'}
+                                          onClick={() => void handleApplyArenaWinner(r.id, t.id, t.taskKey)}
+                                        >
+                                          <IconCheck size={11} />
+                                          <span>Apply Winner</span>
+                                        </button>
+                                      </>
+                                    ) : null}
+                                  </div>
                                 </div>
-                              ) : null}
-                            </div>
+                                {t.worktreePath ? (
+                                  <div className="item-sub mono arena-wt-line" title={t.worktreePath}>
+                                    <IconGitBranch size={10} />
+                                    <span>{t.worktreePath}</span>
+                                  </div>
+                                ) : null}
+                              </div>
+
+                              <div className="arena-pane-body">
+                                {t.outputSummary ? (
+                                  <div className="event-body">{t.outputSummary}</div>
+                                ) : null}
+                                {t.error ? (
+                                  <div className="item-sub" style={{ color: 'var(--danger)' }}>
+                                    {t.error}
+                                  </div>
+                                ) : null}
+                                {diffObj ? (
+                                  <div className="stack-form">
+                                    <div className="item-sub mono">
+                                      changed files ({diffObj.changedFiles.length}):{' '}
+                                      {diffObj.changedFiles.join(', ') || 'none'}
+                                    </div>
+                                    {diffObj.diff ? (
+                                      <pre className="arena-diff-pre mono">{diffObj.diff}</pre>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </section>
                           );
                         })}
                       </div>

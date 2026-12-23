@@ -133,34 +133,33 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
           </div>
         </form>
 
-        <div className="zen-repo-strip">
-          <div className="zen-split-capsule">
-            <span className="zen-cap-left">
+        <div className="zen-repo-strip zen-repo-strip-v4">
+          <div className="zen-meta-inline">
+            <span className="zen-meta-item">
               <IconFolder size={12} />
               <span>{props.project?.name ?? 'No workspace'}</span>
             </span>
-            <span className="zen-cap-div" />
-            <span className="zen-cap-right">
+            <span className="comp-sep" />
+            <span className="zen-meta-item mono">
               <IconGitBranch size={12} />
               <span>{props.branchName ?? 'main'}</span>
             </span>
           </div>
 
           <div className="zen-strip-right">
-            <button type="button" className="zen-tools-pill" onClick={props.onOpenExtensions}>
-              <span className="zen-dots">
-                <span className="zen-dot dot-brand" />
-                <span className="zen-dot dot-ok" />
-                <span className="zen-dot dot-warn" />
-              </span>
+            <button type="button" className="btn-ghost btn-xs" onClick={props.onOpenExtensions}>
               <IconBlocks size={12} />
-              <span>MCP &amp; Tools</span>
+              <span>MCP &amp; Runtimes</span>
             </button>
-            <span className="zen-seatbelt-ok">● Seatbelt ready · 0B telemetry</span>
+            <span className="comp-sep" />
+            <span className="zen-seatbelt-ok">
+              <span className="dot ok" />
+              <span>Seatbelt ready · 0B telemetry</span>
+            </span>
           </div>
         </div>
 
-        <div className="zen-quick-grid">
+        <div className="zen-quick-grid zen-quick-grid-3">
           <button
             type="button"
             className="zen-launch-card"
@@ -213,15 +212,30 @@ export function OnboardingLauncher(props: OnboardingLauncherProps): React.ReactE
               onClick={props.onOpenExtensions}
             >
               <span className="zen-card-left">
-                <IconBlocks size={15} />
+                <IconTerminal size={15} />
                 <span className="zen-card-copy">
-                  <span className="zen-card-title">Configure MCP &amp; Adapters</span>
-                  <span className="zen-card-sub">Connect local tools &amp; official CLIs</span>
+                  <span className="zen-card-title">Quick Start CLI Agent</span>
+                  <span className="zen-card-sub">Launch Antigravity, Codex, or Claude</span>
                 </span>
               </span>
               <IconArrowRight size={13} className="zen-card-arrow" />
             </button>
           )}
+
+          <button
+            type="button"
+            className="zen-launch-card"
+            onClick={props.onOpenExtensions}
+          >
+            <span className="zen-card-left">
+              <IconBlocks size={15} />
+              <span className="zen-card-copy">
+                <span className="zen-card-title">Configure MCP &amp; Tools</span>
+                <span className="zen-card-sub">Connect local servers &amp; AI skills</span>
+              </span>
+            </span>
+            <IconArrowRight size={13} className="zen-card-arrow" />
+          </button>
         </div>
       </div>
 

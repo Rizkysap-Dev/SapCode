@@ -386,7 +386,7 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                       <div className="header-actions">
                         <span className="status-pill">{mem.scope}</span>
                         <span className="status-pill">{mem.kind}</span>
-                        {mem.pinned ? <span className="status-pill status-running">pinned</span> : null}
+                        {mem.pinned ? <span className="status-pill status-ok">pinned</span> : null}
                         {mem.locked ? (
                           <span className="status-pill status-awaiting_approval">locked</span>
                         ) : null}
@@ -639,7 +639,7 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                     <div className="item-row">
                       <div className="header-actions">
                         <span className="status-pill">{entry.kind}</span>
-                        {entry.pinned ? <span className="status-pill status-running">pinned</span> : null}
+                        {entry.pinned ? <span className="status-pill status-ok">pinned</span> : null}
                         <strong>{entry.title}</strong>
                       </div>
                       <div className="header-actions">
@@ -704,7 +704,7 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                     <div className="header-actions">
                       <span className="status-pill">{h.fromRuntimeId}</span>
                       <span className="muted">-&gt;</span>
-                      <span className="status-pill status-running">{h.toRuntimeId}</span>
+                      <span className="status-pill status-ok">{h.toRuntimeId}</span>
                       <span className="mono muted">{h.handoffId}</span>
                     </div>
                     <span className="mono muted">{h.createdAt}</span>

@@ -1373,6 +1373,8 @@ export function App(): React.ReactElement {
         items={commandItems}
         files={fileIndex}
         onSelectFile={openFileInEditor}
+        onSwitchMode={setPaletteMode}
+        onOpenImport={() => setImportModalOpen(true)}
         onClose={() => setPaletteOpen(false)}
       />
 

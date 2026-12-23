@@ -4504,7 +4504,31 @@ textarea:focus {
 }
 
 .sb-thread-wrap {
+  position: relative;
   border-radius: 6px;
+}
+
+.sb-thread-wrap .sb-hover-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--bg-elevated);
+  border-radius: 5px;
+  padding: 1px 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+[data-theme='light'] .sb-thread-wrap .sb-hover-actions {
+  background: var(--bg-canvas);
+}
+
+.sb-thread-wrap:hover .sb-hover-actions,
+.sb-thread-wrap:focus-within .sb-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .sb-thread-wrap:hover {
@@ -5223,4 +5247,570 @@ textarea:focus {
 
 [data-theme='light'] ::-webkit-scrollbar-thumb:hover {
   background: rgba(18, 19, 22, 0.26);
+}
+
+/* ============================================================================
+   TAHAP 2: 1-TO-1 STRUCTURAL v4.1 MASTER SUITE CLASSES
+   (Zero Cobalt Misuse · Ghost Controls · Arena Split · DAG Icons · Sparkline)
+   ============================================================================ */
+
+/* Emerald & Amber semantic pills (strictly NO Cobalt on status badges) */
+.status-pill.status-ok {
+  border-color: rgba(52, 211, 153, 0.28);
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+[data-theme='light'] .status-pill.status-ok {
+  border-color: rgba(22, 163, 74, 0.28);
+}
+
+.status-pill.status-amber {
+  border-color: rgba(234, 179, 8, 0.35);
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.status-pill.status-running {
+  border-color: var(--line-strong);
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
+/* Sidebar v4.1 Action Row (New thread + Square Search Button) */
+.sb-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.sb-actions-row .new-thread-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-search-square {
+  width: 31px;
+  height: 31px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid var(--line-hairline);
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+[data-theme='light'] .btn-search-square {
+  background: var(--bg-canvas);
+}
+
+.btn-search-square:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--line-strong);
+  color: var(--ink-primary);
+}
+
+/* Sidebar Single-Line Thread Rows with Provider Marks */
+.sb-thread-btn-v4 {
+  height: 30px;
+  align-items: center !important;
+  gap: 7px;
+  padding: 0 8px !important;
+}
+
+.sb-thread-btn-v4.sb-thread-sub {
+  padding-left: 14px !important;
+  opacity: 0.9;
+}
+
+.sb-thread-title-v4 {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-thread-btn-v4.active .sb-thread-title-v4 {
+  color: var(--ink-primary);
+}
+
+.sb-status-dot-r {
+  margin-top: 0 !important;
+  width: 5.5px !important;
+  height: 5.5px !important;
+}
+
+/* Dual-icon Moon/Sun Theme Pill */
+.util-theme-btn {
+  padding: 2px;
+  gap: 2px;
+  cursor: pointer;
+  border: 1px solid var(--line-hairline);
+}
+
+.util-theme-btn:hover {
+  border-color: var(--line-strong);
+}
+
+/* Single-Row Thread Subbar (Ghost Controls at Rest) */
+.thread-subbar-v4 {
+  height: 34px !important;
+  min-height: 34px !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px !important;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.ss-l {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.ss-r {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.ss-runtime {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ss-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.ss-ghost-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.ss-ghost-select,
+.comp-ghost-select {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+  max-width: 118px;
+  white-space: nowrap;
+}
+
+.ss-ghost-select:hover,
+.comp-ghost-select:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.ss-ghost-btn {
+  padding: 3px 6px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: var(--ink-secondary) !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ss-ghost-btn:hover:not(:disabled) {
+  background: var(--bg-subtle) !important;
+  color: var(--ink-primary) !important;
+}
+
+/* 1-Line 429 Auto-Failover Timeline Notice (Amber Hairline, Zero Blue) */
+.fo-l {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.failover-tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--warn);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--warn-soft);
+  border: 1px solid rgba(234, 179, 8, 0.25);
+  white-space: nowrap;
+}
+
+.fo-route {
+  font-size: 11px;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fo-reason {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* Composer Hairline Separator & Ghost Toggles */
+.zen-composer-controls-v4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.comp-sep {
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  background: var(--line-hairline);
+  flex-shrink: 0;
+}
+
+.comp-ghost-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.comp-ghost-toggle.active {
+  color: var(--ink-secondary);
+}
+
+.comp-ghost-toggle:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+/* Onboarding Launcher v4.1 (3-Column Starter Grid, Zero Capsule Soup) */
+.zen-repo-strip-v4 {
+  border: none;
+  padding: 0 2px;
+  gap: 12px;
+}
+
+.zen-meta-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.zen-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.zen-quick-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 780px) {
+  .zen-quick-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Command Palette v4.1 Mode Switcher & Footer */
+.pal-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-chrome);
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line-hairline);
+  flex-shrink: 0;
+}
+
+.pm {
+  height: 23px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pm:hover {
+  color: var(--ink-primary);
+}
+
+.pm.on {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+[data-theme='light'] .pm.on {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.cmd-footer-v4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line-hairline);
+  background: var(--bg-panel);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+/* Compare Arena v4.1 Full-Width 2-Column Split (Zero Nested Card Borders) */
+.arena-applied-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+}
+
+.arena-run-shell {
+  border: 1px solid var(--line-hairline);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.arena-run-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.arena-run-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  letter-spacing: -0.015em;
+}
+
+.arena-split-v4 {
+  gap: 0 !important;
+}
+
+.arena-pane-v4 {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-canvas);
+}
+
+.arena-pane-v4:first-child {
+  border-right: 1px solid var(--line-hairline);
+}
+
+.arena-pane-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-hairline);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arena-wt-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arena-pane-body {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Swarm Runs v4.1 Parallel Worker Lanes */
+.swarm-lanes-v4 {
+  border: 1px solid var(--line-hairline);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.swarm-worker-lane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.swarm-worker-lane:last-child {
+  border-bottom: none;
+}
+
+.swarm-worker-lane.running {
+  background: var(--bg-subtle);
+}
+
+.swarm-worker-lane.running::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--brand);
+}
+
+/* Workflows DAG v4.1 Node Icons & Approval Gate */
+.wf-node-gate {
+  border-style: dashed !important;
+  border-color: var(--line-strong) !important;
+}
+
+.wf-step-idx {
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+}
+
+.wf-step-state {
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.wf-step-state.st-succeeded {
+  color: var(--ok);
+}
+
+.wf-step-state.st-running {
+  color: var(--brand);
+}
+
+.wf-step-state.st-failed {
+  color: var(--danger);
+}
+
+.wf-node-head-v4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.wf-node-ic {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.wf-node.selected .wf-node-ic {
+  color: var(--brand);
+}
+
+/* Usage & Quota v4.1 2-Column Split & Token Sparkline */
+.usage-mid-split {
+  display: grid;
+  grid-template-columns: 56% 44%;
+  gap: 12px;
+}
+
+@media (max-width: 860px) {
+  .usage-mid-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.usage-quota-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.q-row-v4 {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.usage-spark-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.usage-spark-svg {
+  width: 100%;
+  height: 112px;
+  display: block;
 }

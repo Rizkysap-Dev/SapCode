@@ -9,7 +9,7 @@ import type {
   WorkflowStepSpec,
 } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
-import { IconPlay, IconPlus, IconRefresh, IconTrash, IconWorkflow } from './Icons.js';
+import { IconCheck, IconCpu, IconPlay, IconPlus, IconRefresh, IconShield, IconTerminal, IconTrash, IconWorkflow } from './Icons.js';
 
 interface WorkflowCanvasViewProps {
   readonly api: CoreApiClient | null;
@@ -656,7 +656,7 @@ export function WorkflowCanvasView(props: WorkflowCanvasViewProps): React.ReactE
                     key={st.stepKey}
                     role="button"
                     tabIndex={0}
-                    className={`wf-node ${isSelected ? 'selected' : ''}`}
+                    className={`wf-node ${isSelected ? 'selected' : ''} ${st.kind === 'manual_approval' ? 'wf-node-gate' : ''}`}
                     style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${NODE_W}px`, height: `${NODE_H}px` }}
                     onMouseDown={(e) => {
                       setSelectedStepKey(st.stepKey);
@@ -680,14 +680,33 @@ export function WorkflowCanvasView(props: WorkflowCanvasViewProps): React.ReactE
                     <span className="wf-socket wf-socket-in" />
                     <span className="wf-socket wf-socket-out" />
                     <div className="wf-node-hdr">
-                      <span className="status-pill">{st.kind}</span>
+                      <span className="wf-step-idx mono">
+                        STEP {String(steps.indexOf(st) + 1).padStart(2, '0')}
+                      </span>
                       {runStep ? (
-                        <span className={`status-pill status-${runStep.status}`}>{runStep.status}</span>
+                        <span className={`wf-step-state mono st-${runStep.status}`}>
+                          ● {runStep.status}
+                        </span>
                       ) : (
-                        <span className="mono muted">{st.condition}</span>
+                        <span className="wf-step-state mono muted">
+                          {st.kind === 'manual_approval' ? 'gate' : st.condition}
+                        </span>
                       )}
                     </div>
-                    <div className="wf-node-title">{st.name}</div>
+                    <div className="wf-node-head-v4">
+                      <span className="wf-node-ic" aria-hidden="true">
+                        {st.kind === 'quality_gate' ? (
+                          <IconCheck size={12} />
+                        ) : st.kind === 'manual_approval' ? (
+                          <IconShield size={12} />
+                        ) : st.kind === 'agent_turn' ? (
+                          <IconCpu size={12} />
+                        ) : (
+                          <IconTerminal size={12} />
+                        )}
+                      </span>
+                      <span className="wf-node-title">{st.name}</span>
+                    </div>
                     <div className="wf-node-sub mono">
                       {st.stepKey} · {summary}
                     </div>
