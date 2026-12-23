@@ -1302,7 +1302,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
               </div>
             ) : null}
 
-            <div className="studio-grid-2">
+            <div className="rt-grid-v4">
               {props.agents.length === 0 ? (
                 <div className="empty-center">
                   <IconBlocks size={22} />

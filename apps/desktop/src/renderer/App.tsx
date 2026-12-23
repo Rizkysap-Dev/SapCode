@@ -22,15 +22,25 @@ import { ChatPanel } from './components/ChatPanel.js';
 import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette.js';
 import { ExternalImportModal } from './components/ExternalImportModal.js';
 import {
+  IconBlocks,
+  IconBot,
+  IconDatabase,
   IconFileCode,
   IconGitBranch,
   IconGitCompare,
   IconGlobe,
+  IconMessage,
+  IconMoon,
   IconPanelLeft,
   IconPlay,
   IconSearch,
+  IconSettings,
+  IconSun,
   IconTerminal,
+  IconWorkflow,
 } from './components/Icons.js';
+import { FileExplorerEditor } from './components/FileExplorerEditor.js';
+import { WebPreviewPanel } from './components/WebPreviewPanel.js';
 import { MultiTabTerminalDock, type PtyTabEntry } from './components/MultiTabTerminalDock.js';
 import { Sidebar, type StudioSection } from './components/Sidebar.js';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer.js';
@@ -57,6 +67,7 @@ export function App(): React.ReactElement {
   const [section, setSection] = useState<StudioSection>('workspace');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [ideSplitMode, setIdeSplitMode] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'git' | 'files' | 'preview'>('git');
   const [externalOpenReq, setExternalOpenReq] = useState<{
     readonly path: string;
@@ -908,7 +919,101 @@ export function App(): React.ReactElement {
               }}
             />
           </>
-        ) : null}
+        ) : (
+          <aside className="compact-rail" aria-label="Compact navigation rail">
+            <div className="rail-top">
+              <button
+                type="button"
+                className="r-btn"
+                title="Expand Sidebar (⌘B)"
+                aria-label="Expand sidebar"
+                onClick={() => setSidebarOpen(true)}
+              >
+                <IconPanelLeft size={15} />
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'workspace' && !ideSplitMode ? 'active' : ''}`}
+                title="Workspace Chat"
+                aria-label="Workspace chat"
+                onClick={() => {
+                  setSection('workspace');
+                  setIdeSplitMode(false);
+                }}
+              >
+                <IconMessage size={15} />
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'workspace' && ideSplitMode ? 'active' : ''}`}
+                title="Full-stage IDE Split"
+                aria-label="IDE split view"
+                onClick={() => {
+                  setSection('workspace');
+                  setIdeSplitMode(true);
+                }}
+              >
+                <IconFileCode size={15} />
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'workflows' ? 'active' : ''}`}
+                title="Workflows DAG"
+                aria-label="Workflows"
+                onClick={() => setSection('workflows')}
+              >
+                <IconWorkflow size={15} />
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'agents' ? 'active' : ''}`}
+                title="Bots & Swarm"
+                aria-label="Bots & Swarm"
+                onClick={() => setSection('agents')}
+              >
+                <IconBot size={15} />
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'memory' ? 'active' : ''}`}
+                title="Scoped Memory"
+                aria-label="Scoped Memory"
+                onClick={() => setSection('memory')}
+              >
+                <IconDatabase size={15} />
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'extensions' ? 'active' : ''}`}
+                title="MCP & Models"
+                aria-label="MCP & Models"
+                onClick={() => setSection('extensions')}
+              >
+                <IconBlocks size={15} />
+              </button>
+            </div>
+            <div className="rail-bot">
+              <button
+                type="button"
+                className="r-btn"
+                title={theme === 'dark' ? 'Switch to Porcelain Light' : 'Switch to Obsidian Dark'}
+                aria-label="Toggle color theme"
+                onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              >
+                {theme === 'dark' ? <IconMoon size={15} /> : <IconSun size={15} />}
+              </button>
+              <button
+                type="button"
+                className={`r-btn ${section === 'system' ? 'active' : ''}`}
+                title="Settings & Vault"
+                aria-label="Settings & Vault"
+                onClick={() => setSection('system')}
+              >
+                <IconSettings size={15} />
+              </button>
+            </div>
+          </aside>
+        )}
 
         <div className={`sheet-wrapper ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
           <div className="floating-sheet">
@@ -960,10 +1065,11 @@ export function App(): React.ReactElement {
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={inspectorOpen && drawerTab === 'git'}
-                      className={`seg-btn ${inspectorOpen && drawerTab === 'git' ? 'active' : ''}`}
+                      aria-selected={!ideSplitMode && inspectorOpen && drawerTab === 'git'}
+                      className={`seg-btn ${!ideSplitMode && inspectorOpen && drawerTab === 'git' ? 'active' : ''}`}
                       onClick={() => {
-                        if (inspectorOpen && drawerTab === 'git') {
+                        setIdeSplitMode(false);
+                        if (inspectorOpen && drawerTab === 'git' && !ideSplitMode) {
                           setInspectorOpen(false);
                         } else {
                           setDrawerTab('git');
@@ -980,10 +1086,11 @@ export function App(): React.ReactElement {
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={inspectorOpen && drawerTab === 'files'}
-                      className={`seg-btn ${inspectorOpen && drawerTab === 'files' ? 'active' : ''}`}
+                      aria-selected={!ideSplitMode && inspectorOpen && drawerTab === 'files'}
+                      className={`seg-btn ${!ideSplitMode && inspectorOpen && drawerTab === 'files' ? 'active' : ''}`}
                       onClick={() => {
-                        if (inspectorOpen && drawerTab === 'files') {
+                        setIdeSplitMode(false);
+                        if (inspectorOpen && drawerTab === 'files' && !ideSplitMode) {
                           setInspectorOpen(false);
                         } else {
                           setDrawerTab('files');
@@ -998,10 +1105,11 @@ export function App(): React.ReactElement {
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={inspectorOpen && drawerTab === 'preview'}
-                      className={`seg-btn ${inspectorOpen && drawerTab === 'preview' ? 'active' : ''}`}
+                      aria-selected={!ideSplitMode && inspectorOpen && drawerTab === 'preview'}
+                      className={`seg-btn ${!ideSplitMode && inspectorOpen && drawerTab === 'preview' ? 'active' : ''}`}
                       onClick={() => {
-                        if (inspectorOpen && drawerTab === 'preview') {
+                        setIdeSplitMode(false);
+                        if (inspectorOpen && drawerTab === 'preview' && !ideSplitMode) {
                           setInspectorOpen(false);
                         } else {
                           setDrawerTab('preview');
@@ -1011,6 +1119,19 @@ export function App(): React.ReactElement {
                     >
                       <IconGlobe size={11} />
                       <span>Preview</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ideSplitMode}
+                      aria-label="Toggle full-stage IDE split"
+                      title="Full-stage IDE Split: Explorer + CodeMirror 6 + Live Preview"
+                      className={`seg-btn ${ideSplitMode ? 'active' : ''}`}
+                      onClick={() => setIdeSplitMode((prev) => !prev)}
+                    >
+                      <IconFileCode size={11} />
+                      <span>IDE</span>
                     </button>
 
                     <button
@@ -1050,7 +1171,30 @@ export function App(): React.ReactElement {
 
             <div className="sheet-body">
               <div className="sheet-upper">
-                {section === 'workspace' ? (
+                {section === 'workspace' && ideSplitMode ? (
+                  <div className="ide-full-split">
+                    <div className="ide-full-editor">
+                      <FileExplorerEditor
+                        api={api}
+                        project={activeProject}
+                        externalOpenRequest={externalOpenReq}
+                        searchFocusNonce={searchFocusNonce}
+                        theme={theme}
+                        onError={setErrorMsg}
+                      />
+                    </div>
+                    <div className="ide-full-preview">
+                      <WebPreviewPanel
+                        project={activeProject}
+                        {...(projectConfig?.config?.scripts !== undefined
+                          ? { scripts: projectConfig.config.scripts }
+                          : {})}
+                        onRunProjectScript={handleRunProjectScript}
+                        onError={setErrorMsg}
+                      />
+                    </div>
+                  </div>
+                ) : section === 'workspace' ? (
                   <>
                     <div className="main-stage">
                       <ChatPanel

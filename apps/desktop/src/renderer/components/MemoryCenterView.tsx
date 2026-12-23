@@ -58,6 +58,7 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
   const [memContent, setMemContent] = useState('');
   const [memPinned, setMemPinned] = useState(false);
   const [memLocked, setMemLocked] = useState(false);
+  const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
 
   const [ctxKind, setCtxKind] = useState<ContextEntryKind>('fact');
   const [ctxTitle, setCtxTitle] = useState('');
@@ -122,6 +123,19 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
       }),
     [memories, scopeFilter, includeStale],
   );
+
+  const approxTokens = useMemo(
+    () =>
+      visibleMemories.reduce(
+        (acc, m) => acc + Math.max(1, Math.ceil((m.title.length + m.content.length) / 4)),
+        0,
+      ),
+    [visibleMemories],
+  );
+  const budgetLimit = 4000;
+  const budgetPct = Math.min(100, Math.round((approxTokens / budgetLimit) * 100));
+  const activeMemory =
+    visibleMemories.find((m) => m.id === selectedMemoryId) ?? visibleMemories[0] ?? null;
 
   if (!props.project) {
     return (
@@ -268,6 +282,17 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                   />
                   Include stale
                 </label>
+                <div className="mem-budget-v4" aria-label="Context token budget">
+                  <span className="mono muted" style={{ fontSize: '10.5px', whiteSpace: 'nowrap' }}>
+                    Context {approxTokens.toLocaleString()} / {budgetLimit.toLocaleString()} tok
+                  </span>
+                  <div className="usage-bar-track" style={{ width: '96px', marginTop: 0 }}>
+                    <div
+                      className={`usage-bar-fill ${budgetPct >= 80 ? 'warn' : 'brand'}`}
+                      style={{ width: `${Math.max(budgetPct > 0 ? 4 : 0, budgetPct)}%` }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -376,33 +401,72 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
               </form>
             ) : null}
 
-            <div className="studio-stack-list">
-              {visibleMemories.length === 0 ? (
-                <div className="empty-state">No scoped memory entries match your current filter.</div>
-              ) : (
-                visibleMemories.map((mem) => (
-                  <div key={mem.id} className="studio-card">
+            <div className="mem-split-v4">
+              <div className="mem-feed-v4">
+                {visibleMemories.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '24px' }}>
+                    No scoped memory entries match your current filter.
+                  </div>
+                ) : (
+                  visibleMemories.map((mem) => {
+                    const isSelected = activeMemory?.id === mem.id;
+                    const estTok = Math.max(1, Math.ceil((mem.title.length + mem.content.length) / 4));
+                    return (
+                      <div
+                        key={mem.id}
+                        role="button"
+                        tabIndex={0}
+                        className={`mem-row-v4 ${isSelected ? 'selected' : ''}`}
+                        onClick={() => setSelectedMemoryId(mem.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedMemoryId(mem.id);
+                          }
+                        }}
+                      >
+                        <div className="item-row">
+                          <div className="header-actions" style={{ gap: '6px', minWidth: 0 }}>
+                            <strong style={{ fontSize: '12.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {mem.title}
+                            </strong>
+                          </div>
+                          <div className="mono muted" style={{ fontSize: '10.5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                            {mem.scope} · {estTok} tok
+                            {mem.pinned ? <span style={{ color: 'var(--ok)', marginLeft: '6px' }}>pinned</span> : null}
+                            {mem.stale ? <span style={{ color: 'var(--danger)', marginLeft: '6px' }}>stale</span> : null}
+                          </div>
+                        </div>
+                        <div className="mem-row-preview">{mem.content}</div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <aside className="mem-detail-v4" aria-label="Selected memory inspector">
+                {activeMemory ? (
+                  <>
                     <div className="item-row">
-                      <div className="header-actions">
-                        <span className="status-pill">{mem.scope}</span>
-                        <span className="status-pill">{mem.kind}</span>
-                        {mem.pinned ? <span className="status-pill status-ok">pinned</span> : null}
-                        {mem.locked ? (
+                      <div className="header-actions" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                        <span className="status-pill">{activeMemory.scope}</span>
+                        <span className="status-pill">{activeMemory.kind}</span>
+                        {activeMemory.pinned ? <span className="status-pill status-ok">pinned</span> : null}
+                        {activeMemory.locked ? (
                           <span className="status-pill status-awaiting_approval">locked</span>
                         ) : null}
-                        {mem.stale ? <span className="status-pill status-failed">stale</span> : null}
-                        <strong>{mem.title}</strong>
+                        {activeMemory.stale ? <span className="status-pill status-failed">stale</span> : null}
                       </div>
                       <div className="header-actions">
                         <button
                           type="button"
-                          className={`icon-btn ${mem.pinned ? 'active' : ''}`}
-                          title={mem.pinned ? 'Unpin memory' : 'Pin memory'}
-                          aria-label={mem.pinned ? 'Unpin memory' : 'Pin memory'}
+                          className={`icon-btn ${activeMemory.pinned ? 'active' : ''}`}
+                          title={activeMemory.pinned ? 'Unpin memory' : 'Pin memory'}
+                          aria-label={activeMemory.pinned ? 'Unpin memory' : 'Pin memory'}
                           onClick={() => {
                             if (!props.api) return;
                             void props.api
-                              .updateMemory(mem.id, { pinned: !mem.pinned })
+                              .updateMemory(activeMemory.id, { pinned: !activeMemory.pinned })
                               .then((updated) =>
                                 setMemories((prev) =>
                                   prev.map((item) => (item.id === updated.id ? updated : item)),
@@ -417,13 +481,13 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                         </button>
                         <button
                           type="button"
-                          className={`icon-btn ${mem.locked ? 'active' : ''}`}
-                          title={mem.locked ? 'Unlock memory' : 'Lock memory'}
-                          aria-label={mem.locked ? 'Unlock memory' : 'Lock memory'}
+                          className={`icon-btn ${activeMemory.locked ? 'active' : ''}`}
+                          title={activeMemory.locked ? 'Unlock memory' : 'Lock memory'}
+                          aria-label={activeMemory.locked ? 'Unlock memory' : 'Lock memory'}
                           onClick={() => {
                             if (!props.api) return;
                             void props.api
-                              .updateMemory(mem.id, { locked: !mem.locked })
+                              .updateMemory(activeMemory.id, { locked: !activeMemory.locked })
                               .then((updated) =>
                                 setMemories((prev) =>
                                   prev.map((item) => (item.id === updated.id ? updated : item)),
@@ -434,21 +498,22 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                               );
                           }}
                         >
-                          {mem.locked ? <IconLock size={12} /> : <IconUnlock size={12} />}
+                          {activeMemory.locked ? <IconLock size={12} /> : <IconUnlock size={12} />}
                         </button>
                         <button
                           type="button"
                           className="icon-btn danger"
                           title="Delete memory"
-                          aria-label={`Delete ${mem.title}`}
-                          disabled={mem.locked}
+                          aria-label={`Delete ${activeMemory.title}`}
+                          disabled={activeMemory.locked}
                           onClick={() => {
                             if (!props.api) return;
                             void props.api
-                              .deleteMemory(mem.id)
-                              .then(() =>
-                                setMemories((prev) => prev.filter((item) => item.id !== mem.id)),
-                              )
+                              .deleteMemory(activeMemory.id)
+                              .then(() => {
+                                setMemories((prev) => prev.filter((item) => item.id !== activeMemory.id));
+                                setSelectedMemoryId(null);
+                              })
                               .catch((err: unknown) =>
                                 props.onError(err instanceof Error ? err.message : String(err)),
                               );
@@ -459,28 +524,36 @@ export function MemoryCenterView(props: MemoryCenterViewProps): React.ReactEleme
                       </div>
                     </div>
 
-                    {mem.sourcePath ? (
+                    <strong style={{ fontSize: '14px', letterSpacing: '-0.015em' }}>
+                      {activeMemory.title}
+                    </strong>
+
+                    {activeMemory.sourcePath ? (
                       <div>
                         <button
                           type="button"
                           className="btn-link-quiet mono"
                           disabled={!props.onOpenFileInEditor}
                           onClick={() => {
-                            if (mem.sourcePath && props.onOpenFileInEditor) {
-                              props.onOpenFileInEditor(mem.sourcePath);
+                            if (activeMemory.sourcePath && props.onOpenFileInEditor) {
+                              props.onOpenFileInEditor(activeMemory.sourcePath);
                             }
                           }}
                         >
                           <IconFileCode size={11} />
-                          <span>{mem.sourcePath}</span>
+                          <span>{activeMemory.sourcePath}</span>
                         </button>
                       </div>
                     ) : null}
 
-                    <div className="event-body">{mem.content}</div>
-                  </div>
-                ))
-              )}
+                    <div className="event-body" style={{ fontSize: '12.5px', lineHeight: 1.6 }}>
+                      {activeMemory.content}
+                    </div>
+                  </>
+                ) : (
+                  <div className="item-sub">Select a memory entry to inspect details.</div>
+                )}
+              </aside>
             </div>
           </>
         ) : tab === 'rules' ? (

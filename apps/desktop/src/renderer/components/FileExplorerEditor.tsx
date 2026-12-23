@@ -660,6 +660,17 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
           ) : null}
         </div>
 
+        {activeTab ? (
+          <div className="ed-crumb mono">
+            <span className="ed-crumb-path">
+              {activeTab.relativePath.split('/').join(' › ')}
+            </span>
+            <span className="ed-crumb-meta">
+              UTF-8 · {activeTab.size.toLocaleString()} B · {isDirty ? 'Modified' : 'Clean'}
+            </span>
+          </div>
+        ) : null}
+
         <div ref={editorHostRef} className="codemirror-host" />
       </div>
     </div>

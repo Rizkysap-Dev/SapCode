@@ -5814,3 +5814,266 @@ textarea:focus {
   height: 112px;
   display: block;
 }
+
+/* ============================================================================
+   TAHAP 3: 100% PARITY (IDE Full-Split, Compact Rail, DAG Trace, Memory Split, 3-Col Runtime Grid)
+   ============================================================================ */
+
+/* Compact 48px Icon Rail (Stitch Screen 02) */
+.compact-rail {
+  width: 48px;
+  flex-shrink: 0;
+  background: var(--bg-chrome);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 36px 0 10px;
+}
+
+.rail-top,
+.rail-bot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.r-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.r-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.r-btn.active {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
+[data-theme='light'] .r-btn.active {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* Full-Stage 3-Column IDE Split (Explorer + CodeMirror 6 + Live Preview) */
+.ide-full-split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.ide-full-editor {
+  flex: 1 1 58%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ide-full-preview {
+  flex: 0 0 42%;
+  min-width: 340px;
+  max-width: 560px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line-hairline);
+  background: var(--bg-sidebar);
+}
+
+/* Editor Breadcrumb Bar (Stitch Screen 02 .ed-crumb) */
+.ed-crumb {
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-hairline);
+  background: var(--bg-canvas);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.ed-crumb-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-crumb-meta {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+/* Workflows DAG Live Run Trace Strip (Stitch Screen 05 .trace-strip) */
+.wf-trace-strip {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line-hairline);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+}
+
+.wf-trace-head {
+  height: 32px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.wf-trace-hl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.wf-trace-body {
+  padding: 8px 16px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  max-height: 76px;
+  overflow: auto;
+}
+
+.wf-trace-out {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink-primary);
+}
+
+/* Memory Center Split & Token Budget Bar (Stitch Screen 06) */
+.mem-budget-v4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.mem-split-v4 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  border: 1px solid var(--line-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  min-height: 340px;
+}
+
+@media (max-width: 900px) {
+  .mem-split-v4 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mem-feed-v4 {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line-hairline);
+}
+
+.mem-row-v4 {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line-hairline);
+  cursor: pointer;
+}
+
+.mem-row-v4:last-child {
+  border-bottom: none;
+}
+
+.mem-row-v4:hover {
+  background: var(--bg-subtle);
+}
+
+.mem-row-v4.selected {
+  background: var(--bg-panel);
+}
+
+.mem-row-v4.selected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--brand);
+}
+
+.mem-row-preview {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mem-detail-v4 {
+  background: var(--bg-sidebar);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Extensions Hub 3-Column Runtime Matrix (Stitch Screen 07) */
+.rt-grid-v4 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--line-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+@media (max-width: 1120px) {
+  .rt-grid-v4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rt-grid-v4 .runtime-matrix-card {
+  border: none;
+  border-right: 1px solid var(--line-hairline);
+  border-bottom: 1px solid var(--line-hairline);
+  border-radius: 0;
+  background: var(--bg-canvas);
+  padding: 14px 16px;
+}
+
+.rt-grid-v4 .runtime-matrix-card:hover {
+  background: var(--bg-panel);
+}
