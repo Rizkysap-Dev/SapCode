@@ -404,6 +404,7 @@ export class ClaudeCodeCliAdapter implements AgentAdapter {
           ...(this.#configDir ? { CLAUDE_CONFIG_DIR: this.#configDir } : {}),
           ...(state.config.env ?? {}),
         },
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(this.#command) ? { shell: true } : {}),
       });
       state.activeChild = child;
       child.stdin.on('error', () => undefined);

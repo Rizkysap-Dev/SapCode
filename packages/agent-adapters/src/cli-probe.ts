@@ -32,6 +32,7 @@ export function runShortCommand(
       ...(options.cwd ? { cwd: options.cwd } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, ...(options.env ?? {}) },
+      ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(command) ? { shell: true } : {}),
     });
 
     const timer = setTimeout(() => {

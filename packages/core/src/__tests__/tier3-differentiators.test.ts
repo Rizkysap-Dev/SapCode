@@ -168,7 +168,7 @@ afterEach(async () => {
   }
 });
 
-describe('@sapcode/core Tier 3 Exclusive Differentiators', () => {
+describe('@sapcode/core Compare Arena, GitHub Context & Usage Dashboard', () => {
   it('runs 2-runtime Compare Arena in isolated worktrees, inspects diffs, enforces owner-only /apply, and applies winner with checkpoint', async () => {
     const dir = makeTempDir('sapcode-tier3-arena-');
     const repoDir = path.join(dir, 'repo');

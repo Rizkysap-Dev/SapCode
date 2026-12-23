@@ -376,8 +376,12 @@ if (args[0] === 'models') {
       'utf8',
     );
     fs.chmodSync(fakeAgy, 0o755);
+    const agyCmd = process.platform === 'win32' ? path.join(dir, 'fake-agy.cmd') : fakeAgy;
+    if (process.platform === 'win32') {
+      fs.writeFileSync(agyCmd, `@echo off\r\n"${process.execPath}" "${fakeAgy}" %*\r\n`, 'utf8');
+    }
 
-    const agy = new AntigravityAcpAdapter({ command: fakeAgy, probeUsageInHealth: true });
+    const agy = new AntigravityAcpAdapter({ command: agyCmd, probeUsageInHealth: true });
     const agyHealth = await agy.healthCheck();
     expect(agyHealth.status).toBe('ready');
     expect(agyHealth.auth?.status).toBe('authenticated');
@@ -428,11 +432,15 @@ process.stdin.on('data', (chunk) => {
       'utf8',
     );
     fs.chmodSync(fakeClaude, 0o755);
+    const claudeCmd = process.platform === 'win32' ? path.join(dir, 'fake-claude.cmd') : fakeClaude;
+    if (process.platform === 'win32') {
+      fs.writeFileSync(claudeCmd, `@echo off\r\n"${process.execPath}" "${fakeClaude}" %*\r\n`, 'utf8');
+    }
 
-    const claude = new ClaudeCodeCliAdapter({ command: fakeClaude });
+    const claude = new ClaudeCodeCliAdapter({ command: claudeCmd });
     const clHealth = await claude.healthCheck();
     expect(clHealth.status).toBe('auth_required');
-    expect(clHealth.auth?.loginCommand).toEqual([fakeClaude, 'auth', 'login']);
+    expect(clHealth.auth?.loginCommand).toEqual([claudeCmd, 'auth', 'login']);
 
     await claude.createSession({
       sessionId: 'ses_claude_ctrl',

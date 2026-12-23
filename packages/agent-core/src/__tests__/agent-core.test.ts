@@ -14,7 +14,9 @@ describe('@sapcode/agent-core probe, registry & replay adapter', () => {
     const crashed = await probeBinary(
       'crash-cli',
       process.execPath,
-      ['-e', 'process.kill(process.pid, "SIGKILL")'],
+      process.platform === 'win32'
+        ? ['-e', 'process.exit(0xC0000005)']
+        : ['-e', 'process.kill(process.pid, "SIGKILL")'],
     );
     expect(crashed.status).toBe('binary_crashed');
   });

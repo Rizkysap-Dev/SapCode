@@ -19,6 +19,7 @@ export function probeBinary(
     const child = spawn(command, [...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env },
+      ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(command) ? { shell: true } : {}),
     });
 
     const timer = setTimeout(() => {
@@ -66,12 +67,18 @@ export function probeBinary(
       settled = true;
       clearTimeout(timer);
 
-      if (signal) {
+      const isWindowsCrashExit =
+        process.platform === 'win32' &&
+        typeof code === 'number' &&
+        (code < 0 || code >= 0xc0000000);
+      if (signal || isWindowsCrashExit) {
         resolve({
           runtimeId,
           status: 'binary_crashed',
           binaryPath: command,
-          diagnostic: `Binary exited via signal ${signal}`,
+          diagnostic: signal
+            ? `Binary exited via signal ${signal}`
+            : `Binary crashed with NTSTATUS exit code 0x${((code ?? 0) >>> 0).toString(16)}`,
         });
         return;
       }

@@ -1,10 +1,10 @@
-/* SapCode v4.1 Master Suite — Carbon-Graphite Obsidian Dark × Sunlit Porcelain Light */
+/* SapCode Design System — Carbon-Graphite Obsidian Dark × Sunlit Porcelain Light */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Core Architectural Tokens (v4.1 Carbon-Graphite Obsidian) */
+  /* Core Architectural Tokens (Carbon-Graphite Obsidian) */
   --bg-chrome: #0c0c0e;
   --bg-sidebar: #101012;
   --bg-canvas: #131315;
@@ -84,7 +84,7 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  /* Sunlit Porcelain Light (v4.1) */
+  /* Sunlit Porcelain Light */
   --bg-chrome: #ecece8;
   --bg-sidebar: #f6f6f3;
   --bg-canvas: #ffffff;
@@ -2888,7 +2888,7 @@ textarea:focus {
 }
 
 /* ============================================================================
-   SPRINT UX-3: SPLIT DIFF, WEB PREVIEW, VISUAL DAG, SWARM, MEMORY, HUB, SETTINGS
+   SPLIT DIFF, WEB PREVIEW, VISUAL DAG, SWARM, MEMORY, HUB, SETTINGS
    ============================================================================ */
 
 /* Git Worktree Strip & Side-by-Side Split Diff */
@@ -4114,7 +4114,7 @@ textarea:focus {
   white-space: nowrap;
 }
 
-/* Bespoke Monochrome Agent & Role Mark Housing (Flagship · 00B) */
+/* Monochrome Agent & Role Mark Housing */
 .agent-mark-badge {
   display: inline-flex;
   align-items: center;
@@ -4441,9 +4441,9 @@ textarea:focus {
 }
 
 /* ============================================================================
-   SAPCODE v4.1 MASTER SUITE — OVERRIDES & VISUAL POLISH
+   SAPCODE DESIGN SYSTEM — SURFACE OVERRIDES & VISUAL POLISH
    Carbon-Graphite Obsidian Dark × Sunlit Porcelain Light
-   Zero AI Slop · Inset Rounded Stage · Monochrome CTA + Cobalt Anchor
+   Inset Rounded Stage · Monochrome CTA + Cobalt Precision Anchor
    ============================================================================ */
 
 /* Global tabular numerals for metrics, timestamps, tables & diffs */
@@ -4472,7 +4472,7 @@ textarea:focus {
   box-shadow: none !important;
 }
 
-/* Quiet Sidebar (v4.1 Recessed Chrome Rail) */
+/* Quiet Sidebar (Recessed Chrome Rail) */
 .quiet-sidebar {
   background: var(--bg-chrome);
   padding: 10px 10px 8px 12px;
@@ -4687,7 +4687,7 @@ textarea:focus {
   color: var(--danger);
 }
 
-/* Inset Rounded Workspace Stage (v4.1 Signature Architecture) */
+/* Inset Rounded Workspace Stage */
 .sheet-wrapper {
   padding: 6px 6px 0 0;
 }
@@ -4807,7 +4807,7 @@ textarea:focus {
   border-color: var(--line-strong);
 }
 
-/* Bespoke Provider Marks (Restrained v4.1 Signatures) */
+/* Bespoke Provider Marks */
 .agent-mark-badge {
   border-radius: 5px;
   background: var(--pmark-bg);
@@ -4835,7 +4835,7 @@ textarea:focus {
   color: var(--pmark-ollama);
 }
 
-/* Thread Subbar, Chat Timeline & Composer (v4.1 Screens 01 & 12) */
+/* Thread Subbar, Chat Timeline & Composer */
 .thread-subbar {
   min-height: 34px;
   background: var(--bg-canvas);
@@ -4865,7 +4865,7 @@ textarea:focus {
   font-size: 11.5px;
 }
 
-/* 1-Line 429 Auto-Failover Notice (v4.1 .failover-row) */
+/* 1-Line 429 Auto-Failover Notice (.failover-row) */
 .failover-notice {
   background: transparent;
   border: none;
@@ -4897,7 +4897,7 @@ textarea:focus {
   box-shadow: var(--shadow-md);
 }
 
-/* Composer Dock (v4.1 Elevated Neutral Card + Square-Rounded Send Button) */
+/* Composer Dock */
 .zen-composer {
   background: var(--bg-panel);
   border: 1px solid var(--line-strong);
@@ -4927,7 +4927,7 @@ textarea:focus {
   background: var(--cta-bg-hover);
 }
 
-/* Onboarding Launcher (v4.1 Screen 10) */
+/* Onboarding Launcher */
 .zen-mark-tile {
   width: 48px;
   height: 48px;
@@ -4961,7 +4961,7 @@ textarea:focus {
   border-color: var(--line-strong);
 }
 
-/* Right Inspector, Git Workbench, Explorer & Preview (v4.1 Screens 01, 02, 12) */
+/* Right Inspector, Git Workbench, Explorer & Preview */
 .workspace-drawer.inspector-only {
   background: var(--bg-sidebar);
   border-left: 1px solid var(--line-hairline);
@@ -4994,7 +4994,7 @@ textarea:focus {
   border-bottom: 1px solid var(--line-hairline);
 }
 
-/* Command Palette & External Import (v4.1 Screen 03 Neutral Glass) */
+/* Command Palette & External Import */
 .cmd-backdrop {
   background: var(--scrim-bg);
 }
@@ -5015,7 +5015,7 @@ textarea:focus {
   background: var(--brand);
 }
 
-/* Workflows DAG Dot-Grid Canvas & Node Hairline Accent (v4.1 Screen 05) */
+/* Workflows DAG Dot-Grid Canvas & Node Hairline Accent */
 .wf-canvas-scroll {
   background-color: var(--bg-canvas);
   background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px);
@@ -5070,7 +5070,7 @@ textarea:focus {
   white-space: nowrap;
 }
 
-/* Settings Category Rail & Auto-Failover Priority Chain (v4.1 Screen 08) */
+/* Settings Category Rail & Auto-Failover Priority Chain */
 .settings-nav {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--line-hairline);
@@ -5113,7 +5113,7 @@ textarea:focus {
   border-bottom-right-radius: 8px;
 }
 
-/* Usage & Quota Dashboard — Swiss Editorial Ledger (v4.1 Screen 09) */
+/* Usage & Quota Dashboard */
 .kpi-grid-4 {
   gap: 0;
   border: 1px solid var(--line-hairline);
@@ -5177,7 +5177,7 @@ textarea:focus {
   border-bottom: none;
 }
 
-/* Compare Arena & Swarm Cards (v4.1 Screens 04 & 11) */
+/* Compare Arena & Swarm Cards */
 .studio-card {
   background: var(--bg-panel);
   border: 1px solid var(--line-hairline);
@@ -5207,7 +5207,7 @@ textarea:focus {
   background: var(--danger-soft);
 }
 
-/* Usage Share Bar (v4.1 3px Swiss Hairline Bar) */
+/* Usage Share Bar (3px Hairline Bar) */
 .usage-bar-track {
   width: 100%;
   height: 3px;
@@ -5265,8 +5265,8 @@ textarea:focus {
 }
 
 /* ============================================================================
-   TAHAP 2: 1-TO-1 STRUCTURAL v4.1 MASTER SUITE CLASSES
-   (Zero Cobalt Misuse · Ghost Controls · Arena Split · DAG Icons · Sparkline)
+   STRUCTURAL LAYOUT & VIEW-SPECIFIC CLASSES
+   (Ghost Controls · Arena Split · DAG Icons · Sparkline)
    ============================================================================ */
 
 /* Emerald & Amber semantic pills (strictly NO Cobalt on status badges) */
@@ -5292,7 +5292,7 @@ textarea:focus {
   background: var(--bg-subtle);
 }
 
-/* Sidebar v4.1 Action Row (New thread + Square Search Button) */
+/* Sidebar Action Row (New thread + Square Search Button) */
 .sb-actions-row {
   display: flex;
   align-items: center;
@@ -5543,7 +5543,7 @@ textarea:focus {
   color: var(--ink-primary);
 }
 
-/* Onboarding Launcher v4.1 (3-Column Starter Grid, Zero Capsule Soup) */
+/* Onboarding Launcher (3-Column Starter Grid) */
 .zen-repo-strip-v4 {
   border: none;
   padding: 0 2px;
@@ -5576,7 +5576,7 @@ textarea:focus {
   }
 }
 
-/* Command Palette v4.1 Mode Switcher & Footer */
+/* Command Palette Mode Switcher & Footer */
 .pal-modes {
   display: inline-flex;
   align-items: center;
@@ -5628,7 +5628,7 @@ textarea:focus {
   color: var(--ink-muted);
 }
 
-/* Compare Arena v4.1 Full-Width 2-Column Split (Zero Nested Card Borders) */
+/* Compare Arena Full-Width 2-Column Split */
 .arena-applied-banner {
   display: flex;
   align-items: center;
@@ -5704,7 +5704,7 @@ textarea:focus {
   gap: 10px;
 }
 
-/* Swarm Runs v4.1 Parallel Worker Lanes */
+/* Swarm Runs Parallel Worker Lanes */
 .swarm-lanes-v4 {
   border: 1px solid var(--line-hairline);
   border-radius: 9px;
@@ -5739,7 +5739,7 @@ textarea:focus {
   background: var(--brand);
 }
 
-/* Workflows DAG v4.1 Node Icons & Approval Gate */
+/* Workflows DAG Node Icons & Approval Gate */
 .wf-node-gate {
   border-style: dashed !important;
   border-color: var(--line-strong) !important;
@@ -5790,7 +5790,7 @@ textarea:focus {
   color: var(--brand);
 }
 
-/* Usage & Quota v4.1 2-Column Split & Token Sparkline */
+/* Usage & Quota 2-Column Split & Token Sparkline */
 .usage-mid-split {
   display: grid;
   grid-template-columns: 56% 44%;
@@ -5831,10 +5831,10 @@ textarea:focus {
 }
 
 /* ============================================================================
-   TAHAP 3: 100% PARITY (IDE Full-Split, Compact Rail, DAG Trace, Memory Split, 3-Col Runtime Grid)
+   IDE FULL-SPLIT, COMPACT RAIL, DAG TRACE, MEMORY SPLIT & RUNTIME GRID
    ============================================================================ */
 
-/* Compact 48px Icon Rail (Stitch Screen 02) */
+/* Compact 48px Icon Rail */
 .compact-rail {
   width: 48px;
   flex-shrink: 0;
@@ -5911,7 +5911,7 @@ textarea:focus {
   background: var(--bg-sidebar);
 }
 
-/* Editor Breadcrumb Bar (Stitch Screen 02 .ed-crumb) */
+/* Editor Breadcrumb Bar (.ed-crumb) */
 .ed-crumb {
   height: 26px;
   flex-shrink: 0;
@@ -5938,7 +5938,7 @@ textarea:focus {
   color: var(--ink-muted);
 }
 
-/* Workflows DAG Live Run Trace Strip (Stitch Screen 05 .trace-strip) */
+/* Workflows DAG Live Run Trace Strip (.wf-trace-strip) */
 .wf-trace-strip {
   flex-shrink: 0;
   border-top: 1px solid var(--line-hairline);
@@ -5984,7 +5984,7 @@ textarea:focus {
   color: var(--ink-primary);
 }
 
-/* Memory Center Split & Token Budget Bar (Stitch Screen 06) */
+/* Memory Center Split & Token Budget Bar */
 .mem-budget-v4 {
   display: inline-flex;
   align-items: center;
@@ -6064,7 +6064,7 @@ textarea:focus {
   gap: 12px;
 }
 
-/* Extensions Hub 3-Column Runtime Matrix (Stitch Screen 07) */
+/* Extensions Hub 3-Column Runtime Matrix */
 .rt-grid-v4 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

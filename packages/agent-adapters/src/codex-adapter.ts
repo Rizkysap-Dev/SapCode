@@ -304,6 +304,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           ...process.env,
           ...(this.#codexHome ? { CODEX_HOME: this.#codexHome } : {}),
         },
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(this.#command) ? { shell: true } : {}),
       });
       let buf = '';
       let settled = false;
@@ -430,6 +431,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           ...process.env,
           ...(this.#codexHome ? { CODEX_HOME: this.#codexHome } : {}),
         },
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(this.#command) ? { shell: true } : {}),
       });
 
       let buf = '';
@@ -488,6 +490,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
         ...(this.#codexHome ? { CODEX_HOME: this.#codexHome } : {}),
         ...(config.env ?? {}),
       },
+      ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(this.#command) ? { shell: true } : {}),
     });
 
     const state: CodexSessionState = {

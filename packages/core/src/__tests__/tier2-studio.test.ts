@@ -64,7 +64,7 @@ afterEach(async () => {
   }
 });
 
-describe('@sapcode/core Tier 2 Power-User Studio features', () => {
+describe('@sapcode/core Power-User Studio features', () => {
   it('supports sapcode.json full edit roundtrip persisting copyFiles, setup commands, and scripts on disk', async () => {
     const dir = makeTempDir('sapcode-tier2-cfg-');
     const repoDir = path.join(dir, 'repo');

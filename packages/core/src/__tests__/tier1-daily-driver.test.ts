@@ -77,7 +77,7 @@ afterEach(async () => {
   }
 });
 
-describe('@sapcode/core Tier 1 Daily Driver features', () => {
+describe('@sapcode/core Daily Driver features', () => {
   it('manages sapcode.json config, safely copies copyFiles & runs setup hooks on worktree create, and synthesizes PR drafts', async () => {
     const dir = makeTempDir('sapcode-tier1-cfg-');
     const repoDir = path.join(dir, 'repo');

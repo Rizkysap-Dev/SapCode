@@ -142,6 +142,7 @@ export class StrictAcpAdapter implements AgentAdapter {
       cwd: config.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...(config.env ?? {}) },
+      ...(process.platform === 'win32' && /\.(cmd|bat)$/iu.test(this.#command) ? { shell: true } : {}),
     });
 
     const state: AcpSessionState = {
