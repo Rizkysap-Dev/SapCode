@@ -724,39 +724,53 @@ export function AgentMarkBadge({
   const iconSize = Math.max(11, Math.round(size * 0.58));
 
   let glyph: React.ReactElement;
+  let tone = 'pmark-default';
   if (key.includes('antigravity') || key.includes('agy')) {
     glyph = <IconProviderAntigravity size={iconSize} />;
+    tone = 'pmark-antigravity';
   } else if (key.includes('claude') || key.includes('anthropic')) {
     glyph = <IconProviderClaude size={iconSize} />;
+    tone = 'pmark-claude';
   } else if (key.includes('codex') || key.includes('openai')) {
     glyph = <IconProviderCodex size={iconSize} />;
+    tone = 'pmark-codex';
   } else if (key.includes('cursor')) {
     glyph = <IconProviderCursor size={iconSize} />;
+    tone = 'pmark-codex';
   } else if (key.includes('kiro')) {
     glyph = <IconProviderKiro size={iconSize} />;
+    tone = 'pmark-codex';
   } else if (key.includes('copilot')) {
     glyph = <IconProviderCopilot size={iconSize} />;
+    tone = 'pmark-codex';
   } else if (key.includes('opencode')) {
     glyph = <IconProviderOpenCode size={iconSize} />;
+    tone = 'pmark-codex';
   } else if (key.includes('gemini') || key.includes('google') || key.includes('acp')) {
     glyph = <IconProviderGemini size={iconSize} />;
+    tone = 'pmark-gemini';
   } else if (key.includes('ollama')) {
     glyph = <IconProviderOllama size={iconSize} />;
+    tone = 'pmark-ollama';
   } else if (key.includes('vllm') || key.includes('local') || key.includes('lm')) {
     glyph = <IconProviderVllm size={iconSize} />;
+    tone = 'pmark-ollama';
   } else if (key.includes('github')) {
     glyph = <IconProviderGitHub size={iconSize} />;
+    tone = 'pmark-codex';
   } else if (key.includes('postgres') || key.includes('pg') || key.includes('sql')) {
     glyph = <IconProviderPostgres size={iconSize} />;
+    tone = 'pmark-gemini';
   } else if (key.includes('file') || key.includes('fs')) {
     glyph = <IconProviderFS size={iconSize} />;
+    tone = 'pmark-default';
   } else {
     glyph = <IconCpu size={iconSize} />;
   }
 
   return (
     <span
-      className={className ? `agent-mark-badge ${className}` : 'agent-mark-badge'}
+      className={['agent-mark-badge', tone, className].filter(Boolean).join(' ')}
       style={{ width: `${size}px`, height: `${size}px` }}
       aria-hidden="true"
     >

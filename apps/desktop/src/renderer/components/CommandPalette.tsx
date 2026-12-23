@@ -17,6 +17,8 @@ interface CommandPaletteProps {
   readonly items: readonly CommandPaletteItem[];
   readonly files: readonly string[];
   readonly onSelectFile: (relativePath: string) => void;
+  readonly onSwitchMode?: (mode: 'commands' | 'files') => void;
+  readonly onOpenImport?: () => void;
   readonly onClose: () => void;
 }
 
@@ -131,6 +133,44 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement |
               }
             }}
           />
+          {props.onSwitchMode || props.onOpenImport ? (
+            <div className="pal-modes" role="tablist" aria-label="Palette mode">
+              {props.onSwitchMode ? (
+                <>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={props.mode === 'commands'}
+                    className={`pm ${props.mode === 'commands' ? 'on' : ''}`}
+                    onClick={() => props.onSwitchMode?.('commands')}
+                  >
+                    Commands
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={props.mode === 'files'}
+                    className={`pm ${props.mode === 'files' ? 'on' : ''}`}
+                    onClick={() => props.onSwitchMode?.('files')}
+                  >
+                    Files
+                  </button>
+                </>
+              ) : null}
+              {props.onOpenImport ? (
+                <button
+                  type="button"
+                  className="pm"
+                  onClick={() => {
+                    props.onClose();
+                    props.onOpenImport?.();
+                  }}
+                >
+                  Import CLI
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <kbd className="cmd-esc">ESC</kbd>
           <button
             type="button"
@@ -190,6 +230,10 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement |
               <div className="cmd-preview-desc">Select an item to preview details.</div>
             )}
           </div>
+        </div>
+        <div className="cmd-footer-v4 mono">
+          <span>↑↓ Navigate · ↵ Open · ESC Close</span>
+          <span>⌘K Commands · ⌘P Files</span>
         </div>
       </div>
     </div>

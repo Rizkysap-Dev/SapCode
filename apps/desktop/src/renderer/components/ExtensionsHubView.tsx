@@ -605,7 +605,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                             <AgentMarkBadge runtimeId={srv.name} size={20} />
                             <strong>{srv.name}</strong>
                             <span
-                              className={`status-pill ${srv.enabled ? 'status-running' : 'status-failed'}`}
+                              className={`status-pill ${srv.enabled ? 'status-ok' : 'status-failed'}`}
                             >
                               {srv.enabled ? 'enabled' : 'disabled'}
                             </span>
@@ -763,7 +763,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                       <div className="item-row">
                         <div className="header-actions">
                           <span
-                            className={`status-pill ${sk.enabled ? 'status-running' : 'status-failed'}`}
+                            className={`status-pill ${sk.enabled ? 'status-ok' : 'status-failed'}`}
                           >
                             {sk.enabled ? 'enabled' : 'disabled'}
                           </span>
@@ -933,7 +933,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                       <div className="header-actions">
                         <AgentMarkBadge runtimeId={`${prov.id} ${prov.kind}`} size={20} />
                         <strong>{prov.displayName}</strong>
-                        <span className={`status-pill ${prov.enabled ? 'status-running' : 'status-failed'}`}>
+                        <span className={`status-pill ${prov.enabled ? 'status-ok' : 'status-failed'}`}>
                           {prov.enabled ? 'enabled' : 'disabled'}
                         </span>
                         <span className="tool-chip mono">{prov.id}</span>
@@ -1129,7 +1129,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                       <div className="header-actions">
                         <AgentMarkBadge runtimeId={`${cp.id} acp`} size={20} />
                         <strong>{cp.displayName}</strong>
-                        <span className={`status-pill ${cp.enabled ? 'status-running' : 'status-failed'}`}>
+                        <span className={`status-pill ${cp.enabled ? 'status-ok' : 'status-failed'}`}>
                           {cp.enabled ? 'enabled' : 'disabled'}
                         </span>
                         <span className="tool-chip mono">{cp.id}</span>
@@ -1239,7 +1239,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
                         <div className="header-actions">
                           <AgentMarkBadge runtimeId={acc.provider} size={20} />
                           <strong>{acc.label}</strong>
-                          <span className={`status-pill ${acc.active ? 'status-running' : 'status-queued'}`}>
+                          <span className={`status-pill ${acc.active ? 'status-ok' : 'status-queued'}`}>
                             {acc.active ? 'active' : 'standby'}
                           </span>
                           <span className="tool-chip mono">{acc.provider}</span>
@@ -1302,7 +1302,7 @@ export function ExtensionsHubView(props: ExtensionsHubViewProps): React.ReactEle
               </div>
             ) : null}
 
-            <div className="studio-grid-2">
+            <div className="rt-grid-v4">
               {props.agents.length === 0 ? (
                 <div className="empty-center">
                   <IconBlocks size={22} />

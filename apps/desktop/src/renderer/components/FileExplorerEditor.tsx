@@ -30,25 +30,25 @@ interface OpenEditorTab {
 }
 
 const obsidianHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#60a5fa' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#6ee7b7' },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#fbbf24' },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#c4b5fd' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#86efac' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#eab308' },
   { tag: [tags.propertyName, tags.attributeName], color: '#93c5fd' },
-  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#f4f4f5' },
-  { tag: [tags.typeName, tags.className], color: '#38bdf8' },
-  { tag: tags.comment, color: '#71717a', fontStyle: 'italic' },
-  { tag: [tags.punctuation, tags.bracket], color: '#a1a1aa' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#93c5fd' },
+  { tag: [tags.typeName, tags.className], color: '#7dd3fc' },
+  { tag: tags.comment, color: '#63636b', fontStyle: 'italic' },
+  { tag: [tags.punctuation, tags.bracket], color: '#9a9aa2' },
 ]);
 
 const porcelainHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#1d4ed8' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#047857' },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#b45309' },
-  { tag: [tags.propertyName, tags.attributeName], color: '#1e40af' },
-  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#09090b' },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#6d28d9' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#15803d' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#c27803' },
+  { tag: [tags.propertyName, tags.attributeName], color: '#1d4ed8' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#1d4ed8' },
   { tag: [tags.typeName, tags.className], color: '#0369a1' },
-  { tag: tags.comment, color: '#71717a', fontStyle: 'italic' },
-  { tag: [tags.punctuation, tags.bracket], color: '#52525b' },
+  { tag: tags.comment, color: '#8a8d96', fontStyle: 'italic' },
+  { tag: [tags.punctuation, tags.bracket], color: '#585a62' },
 ]);
 
 interface FileExplorerEditorProps {
@@ -59,6 +59,27 @@ interface FileExplorerEditorProps {
   readonly onError: (msg: string) => void;
   readonly onFileSaved?: () => void;
   readonly theme?: 'dark' | 'light';
+}
+
+function FileTypeIcon({ name }: { readonly name: string }): React.ReactElement {
+  const lower = name.toLowerCase();
+  const color =
+    lower.endsWith('.ts') || lower.endsWith('.tsx')
+      ? '#60a5fa'
+      : lower.endsWith('.rs')
+        ? '#f59e0b'
+        : lower.endsWith('.json') || lower.endsWith('.toml')
+          ? '#eab308'
+          : lower.endsWith('.css') || lower.endsWith('.scss')
+            ? '#38bdf8'
+            : lower.endsWith('.md')
+              ? '#9a9aa2'
+              : 'currentColor';
+  return (
+    <span style={{ display: 'inline-flex', color, flexShrink: 0 }} aria-hidden="true">
+      <IconFileCode size={13} />
+    </span>
+  );
 }
 
 export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactElement {
@@ -412,7 +433,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
                     isExpanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />
                   ) : null}
                 </span>
-                {isDir ? <IconFolder size={13} /> : <IconFileCode size={13} />}
+                {isDir ? <IconFolder size={13} /> : <FileTypeIcon name={entry.name} />}
                 <span className="tree-node-label">{entry.name}</span>
               </button>
               <span className="tree-row-actions">
@@ -594,6 +615,7 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
                       title={tab.relativePath}
                       onClick={() => setActivePath(tab.relativePath)}
                     >
+                      <FileTypeIcon name={tab.name} />
                       <span>{tab.name}</span>
                       {tabDirty ? <span className="tab-dirty-dot" title="Unsaved changes" /> : null}
                     </button>
@@ -637,6 +659,17 @@ export function FileExplorerEditor(props: FileExplorerEditorProps): React.ReactE
             </div>
           ) : null}
         </div>
+
+        {activeTab ? (
+          <div className="ed-crumb mono">
+            <span className="ed-crumb-path">
+              {activeTab.relativePath.split('/').join(' › ')}
+            </span>
+            <span className="ed-crumb-meta">
+              UTF-8 · {activeTab.size.toLocaleString()} B · {isDirty ? 'Modified' : 'Clean'}
+            </span>
+          </div>
+        ) : null}
 
         <div ref={editorHostRef} className="codemirror-host" />
       </div>

@@ -481,7 +481,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                     </div>
                     <div className="header-actions">
                       <span
-                        className={`status-pill ${repoCfgExists ? 'status-running' : 'status-queued'}`}
+                        className={`status-pill ${repoCfgExists ? 'status-ok' : 'status-queued'}`}
                       >
                         {repoCfgExists ? 'configured' : 'unsaved'}
                       </span>
@@ -713,63 +713,166 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
               </div>
             </div>
 
-            <div className="studio-card stack-form">
-              <div className="item-row">
-                <div>
-                  <strong>Live Subscription Quotas</strong>
-                  <div className="item-sub">
-                    Reads live usage windows reported by ready subscription CLIs (AGY, Codex, Claude).
+            <div className="usage-mid-split">
+              <div className="studio-card stack-form">
+                <div className="item-row" style={{ alignItems: 'flex-start', gap: '8px' }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong>Subscription &amp; Runtime Quotas</strong>
+                    <div className="item-sub" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      Live usage windows (AGY, Codex, Claude).
+                    </div>
+                  </div>
+                  <div className="header-actions" style={{ flexShrink: 0, gap: '4px' }}>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={!props.api || probingQuotas}
+                      onClick={() => void handleRefreshQuotas()}
+                    >
+                      <IconRefresh size={11} />
+                      <span>{probingQuotas ? 'Probing…' : 'Refresh'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Refresh token summary"
+                      onClick={() => void refreshSettingsData()}
+                    >
+                      <IconRefresh size={12} />
+                    </button>
                   </div>
                 </div>
-                <div className="header-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary btn-xs"
-                    disabled={!props.api || probingQuotas}
-                    onClick={() => void handleRefreshQuotas()}
-                  >
-                    <IconRefresh size={11} />
-                    <span>{probingQuotas ? 'Probing…' : 'Refresh Live Quotas'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Refresh token summary"
-                    onClick={() => void refreshSettingsData()}
-                  >
-                    <IconRefresh size={12} />
-                  </button>
-                </div>
-              </div>
-              {Object.keys(liveQuotas).length === 0 ? (
-                <div className="item-sub">
-                  Click &ldquo;Refresh Live Quotas&rdquo; to query ready subscription CLIs.
-                </div>
-              ) : (
-                <div className="studio-stack-list">
-                  {Object.entries(liveQuotas).map(([rtId, windows]) => (
-                    <div key={rtId} className="item-row">
-                      <strong className="mono">{rtId}</strong>
-                      <div className="header-actions">
-                        {windows.length === 0 ? (
-                          <span className="item-sub mono">no usage window reported</span>
-                        ) : (
-                          windows.map((w) => (
-                            <span key={w.id} className="tool-chip mono">
-                              {w.label}: {Math.max(0, Math.round(100 - w.usedPercent))}% left
-                              {w.resetsAt ? ` (resets ${w.resetsAt})` : ''}
+                {Object.keys(liveQuotas).length === 0 ? (
+                  <div className="usage-quota-empty">
+                    {(usageSummary?.byRuntime ?? []).slice(0, 4).map((rt) => {
+                      const totalTok = rt.inputTokens + rt.outputTokens;
+                      const grandTok = Math.max(
+                        1,
+                        (usageSummary?.totalInputTokens ?? 0) + (usageSummary?.totalOutputTokens ?? 0),
+                      );
+                      const pct = Math.min(100, Math.round((totalTok / grandTok) * 100));
+                      return (
+                        <div key={rt.runtimeId} className="q-row-v4">
+                          <div className="item-row">
+                            <span className="agent-mark-inline">
+                              <AgentMarkBadge runtimeId={rt.runtimeId} size={18} />
+                              <span className="mono" style={{ fontSize: '12px', fontWeight: 500 }}>
+                                {rt.runtimeId}
+                              </span>
                             </span>
-                          ))
-                        )}
+                            <span className="mono muted" style={{ fontSize: '11px' }}>
+                              {pct}% share · {totalTok.toLocaleString()} tok
+                            </span>
+                          </div>
+                          <div className="usage-bar-track">
+                            <div
+                              className={`usage-bar-fill ${pct >= 60 ? 'brand' : ''}`}
+                              style={{ width: `${Math.max(4, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(usageSummary?.byRuntime.length ?? 0) === 0 ? (
+                      <div className="item-sub">
+                        Click &ldquo;Refresh Live Quotas&rdquo; to query ready subscription CLIs.
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="studio-stack-list">
+                    {Object.entries(liveQuotas).map(([rtId, windows]) => (
+                      <div key={rtId} className="q-row-v4">
+                        <div className="item-row">
+                          <span className="agent-mark-inline">
+                            <AgentMarkBadge runtimeId={rtId} size={18} />
+                            <strong className="mono" style={{ fontSize: '12px' }}>{rtId}</strong>
+                          </span>
+                          <div className="header-actions">
+                            {windows.length === 0 ? (
+                              <span className="item-sub mono">no usage window reported</span>
+                            ) : (
+                              windows.map((w) => (
+                                <span key={w.id} className="mono muted" style={{ fontSize: '11px' }}>
+                                  {w.label}: {Math.max(0, Math.round(100 - w.usedPercent))}% left
+                                  {w.resetsAt ? ` (${w.resetsAt})` : ''}
+                                </span>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                        {windows[0] ? (
+                          <div className="usage-bar-track">
+                            <div
+                              className={`usage-bar-fill ${windows[0].usedPercent >= 80 ? 'warn' : 'brand'}`}
+                              style={{ width: `${Math.max(2, Math.min(100, windows[0].usedPercent))}%` }}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="studio-card stack-form">
+                <div className="item-row">
+                  <strong>Token Distribution Sparkline</strong>
+                  <span className="item-sub mono">Local SQLite</span>
+                </div>
+                {(() => {
+                  const rows = usageSummary?.byRuntime ?? [];
+                  const maxVal = Math.max(
+                    1,
+                    ...rows.map((r) => r.inputTokens + r.outputTokens),
+                  );
+                  const pts =
+                    rows.length === 0
+                      ? [0, 0, 0, 0, 0, 0]
+                      : rows.length === 1
+                        ? [0, rows[0]!.inputTokens, rows[0]!.outputTokens, rows[0]!.inputTokens + rows[0]!.outputTokens]
+                        : rows.flatMap((r) => [r.inputTokens, r.inputTokens + r.outputTokens]);
+                  const localMax = Math.max(1, ...pts);
+                  const w = 320;
+                  const h = 110;
+                  const step = pts.length > 1 ? w / (pts.length - 1) : w;
+                  const pathD = pts
+                    .map((v, i) => {
+                      const x = Math.round(i * step);
+                      const y = Math.round(h - 10 - (v / localMax) * (h - 24));
+                      return `${i === 0 ? 'M' : 'L'}${x},${y}`;
+                    })
+                    .join(' ');
+                  const areaD = `${pathD} L${w},${h} L0,${h} Z`;
+                  return (
+                    <div className="usage-spark-wrap">
+                      <svg
+                        viewBox={`0 0 ${w} ${h}`}
+                        className="usage-spark-svg"
+                        preserveAspectRatio="none"
+                        aria-label="Token usage sparkline"
+                      >
+                        <line x1="0" y1={h - 10} x2={w} y2={h - 10} stroke="var(--line-hairline)" strokeWidth="1" />
+                        <line x1="0" y1={Math.round(h / 2)} x2={w} y2={Math.round(h / 2)} stroke="var(--line-hairline)" strokeDasharray="3 3" strokeWidth="1" />
+                        <path d={areaD} fill="var(--brand)" opacity="0.08" />
+                        <path d={pathD} fill="none" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      <div className="item-row mono muted" style={{ fontSize: '10.5px', paddingTop: '6px', borderTop: '1px solid var(--line-hairline)' }}>
+                        <span>{rows.length} active runtime{rows.length === 1 ? '' : 's'}</span>
+                        <span>peak {maxVal.toLocaleString()} tok</span>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                })()}
+              </div>
             </div>
 
             <div className="studio-card stack-form">
-              <strong>Usage by Runtime</strong>
+              <div className="item-row">
+                <strong>Usage by Runtime</strong>
+                <span className="item-sub mono">SQLite ledger · tabular metrics</span>
+              </div>
               {!usageSummary || usageSummary.byRuntime.length === 0 ? (
                 <div className="item-sub">No runtime turns recorded in SQLite yet.</div>
               ) : (
@@ -777,31 +880,57 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                   <thead>
                     <tr>
                       <th>Runtime</th>
-                      <th>Sessions</th>
-                      <th>Turns</th>
-                      <th>Input Tokens</th>
-                      <th>Output Tokens</th>
-                      <th>Avg Latency</th>
+                      <th style={{ textAlign: 'right' }}>Sessions</th>
+                      <th style={{ textAlign: 'right' }}>Turns</th>
+                      <th style={{ textAlign: 'right' }}>Input Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Output Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Avg Latency</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {usageSummary.byRuntime.map((rt) => (
-                      <tr key={rt.runtimeId}>
-                        <td className="mono">{rt.runtimeId}</td>
-                        <td className="mono">{rt.sessions}</td>
-                        <td className="mono">{rt.turns}</td>
-                        <td className="mono">{rt.inputTokens.toLocaleString()}</td>
-                        <td className="mono">{rt.outputTokens.toLocaleString()}</td>
-                        <td className="mono">{rt.avgLatencyMs}ms</td>
-                      </tr>
-                    ))}
+                    {usageSummary.byRuntime.map((rt) => {
+                      const totalTok = rt.inputTokens + rt.outputTokens;
+                      const grandTok = Math.max(
+                        1,
+                        (usageSummary.totalInputTokens ?? 0) + (usageSummary.totalOutputTokens ?? 0),
+                      );
+                      const pct = Math.min(100, Math.round((totalTok / grandTok) * 100));
+                      return (
+                        <tr key={rt.runtimeId}>
+                          <td>
+                            <div className="header-actions" style={{ gap: '8px', flexWrap: 'nowrap' }}>
+                              <AgentMarkBadge runtimeId={rt.runtimeId} size={18} />
+                              <div style={{ minWidth: '100px', flex: 1 }}>
+                                <div className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                  {rt.runtimeId}
+                                </div>
+                                <div className="usage-bar-track">
+                                  <div
+                                    className={`usage-bar-fill ${pct >= 60 ? 'brand' : ''}`}
+                                    style={{ width: `${Math.max(2, pct)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.sessions}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.turns}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.inputTokens.toLocaleString()}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.outputTokens.toLocaleString()}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.avgLatencyMs}ms</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
             </div>
 
             <div className="studio-card stack-form">
-              <strong>Usage by Project</strong>
+              <div className="item-row">
+                <strong>Usage by Project</strong>
+                <span className="item-sub mono">Workspace totals</span>
+              </div>
               {!usageSummary || usageSummary.byProject.length === 0 ? (
                 <div className="item-sub">No project sessions recorded yet.</div>
               ) : (
@@ -809,20 +938,20 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                   <thead>
                     <tr>
                       <th>Project</th>
-                      <th>Sessions</th>
-                      <th>Turns</th>
-                      <th>Input Tokens</th>
-                      <th>Output Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Sessions</th>
+                      <th style={{ textAlign: 'right' }}>Turns</th>
+                      <th style={{ textAlign: 'right' }}>Input Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Output Tokens</th>
                     </tr>
                   </thead>
                   <tbody>
                     {usageSummary.byProject.map((pr) => (
                       <tr key={pr.projectId}>
-                        <td>{pr.projectName}</td>
-                        <td className="mono">{pr.sessions}</td>
-                        <td className="mono">{pr.turns}</td>
-                        <td className="mono">{pr.inputTokens.toLocaleString()}</td>
-                        <td className="mono">{pr.outputTokens.toLocaleString()}</td>
+                        <td style={{ fontWeight: 500 }}>{pr.projectName}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.sessions}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.turns}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.inputTokens.toLocaleString()}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.outputTokens.toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -842,7 +971,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                 </div>
                 <div className="header-actions">
                   <span
-                    className={`status-pill ${failoverDraft.enabled ? 'status-running' : 'status-queued'}`}
+                    className={`status-pill ${failoverDraft.enabled ? 'status-ok' : 'status-queued'}`}
                   >
                     {failoverDraft.enabled ? 'ACTIVE' : 'OFF'}
                   </span>
@@ -1104,7 +1233,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                           {step.model ? <span className="tool-chip mono">{step.model}</span> : null}
                           {accLabel ? <span className="tool-chip mono">{accLabel}</span> : null}
                           <span
-                            className={`status-pill ${cooldown ? 'status-failed' : step.enabled ? 'status-running' : 'status-queued'}`}
+                            className={`status-pill ${cooldown ? 'status-failed' : step.enabled ? 'status-ok' : 'status-queued'}`}
                           >
                             {cooldown
                               ? `COOLDOWN ${Math.ceil(cooldown.remainingSeconds / 60)}m`
@@ -1242,7 +1371,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
               <div className="item-row">
                 <div className="header-actions">
                   <span
-                    className={`status-pill ${sandboxCaps?.supported ? 'status-running' : 'status-awaiting_approval'}`}
+                    className={`status-pill ${sandboxCaps?.supported ? 'status-ok' : 'status-awaiting_approval'}`}
                   >
                     {sandboxCaps?.supported ? 'ACTIVE' : 'FALLBACK'}
                   </span>
@@ -1269,7 +1398,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                   </div>
                 </div>
                 <span
-                  className={`status-pill ${vaultStatus?.available ? 'status-running' : 'status-failed'}`}
+                  className={`status-pill ${vaultStatus?.available ? 'status-ok' : 'status-failed'}`}
                 >
                   {vaultStatus ? vaultStatus.backendName : 'probing...'}
                 </span>
@@ -1456,7 +1585,7 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                     <div className="header-actions">
                       <span
                         className={`status-pill ${
-                          node.status === 'active' ? 'status-running' : 'status-failed'
+                          node.status === 'active' ? 'status-ok' : 'status-failed'
                         }`}
                       >
                         {node.status}

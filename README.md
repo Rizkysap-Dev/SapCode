@@ -39,13 +39,25 @@ No mandatory accounts. No vendor lock-in. **Zero default telemetry.**
 
 ## Screenshots
 
-### Workspace, Cross-Provider Sub-Agent & Live 429 Auto-Failover
+### Main Workspace (Obsidian Graphite Dark) — Sub-Agent, 429 Auto-Failover, Syntax Diff & Rust PTY
 ![SapCode Workspace with Cross-Provider Sub-Agent and Live Auto-Failover](./docs/assets/workspace-subagent-failover.png)
+
+### Main Workspace (Sunlit Porcelain Light)
+![SapCode Main Workspace in Sunlit Porcelain Light Mode](./docs/assets/workspace-light.png)
+
+### CodeMirror 6 Editor, Explorer & Live Web Preview
+![SapCode CodeMirror 6 Code Editor, Explorer and Live Web Preview](./docs/assets/editor-preview.png)
 
 ### Multi-Agent Compare Arena (Isolated Worktrees)
 ![SapCode Multi-Agent Compare Arena](./docs/assets/compare-arena.png)
 
-### Global Usage & Quota Dashboard (Light Porcelain Theme)
+### Visual Workflows DAG Studio
+![SapCode Visual Workflows DAG Studio](./docs/assets/workflows-dag.png)
+
+### Scoped Memory & Context Center
+![SapCode Scoped Memory and Context Center](./docs/assets/memory-center.png)
+
+### Global Usage & Quota Dashboard (Porcelain Light)
 ![SapCode Global Usage and Quota Dashboard in Light Porcelain Theme](./docs/assets/usage-dashboard-light.png)
 
 ## Quick Start

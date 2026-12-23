@@ -29,11 +29,11 @@ export function TerminalPanel(props: TerminalPanelProps): React.ReactElement {
     const term = new Terminal({
       convertEol: true,
       fontSize: 12,
-      fontFamily: "'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace",
+      fontFamily: "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
       theme:
         props.theme === 'light'
-          ? { background: '#fafafa', foreground: '#09090b', cursor: '#1d4ed8' }
-          : { background: '#09090b', foreground: '#f4f4f5', cursor: '#3b82f6' },
+          ? { background: '#f6f6f3', foreground: '#141416', cursor: '#455ce9' }
+          : { background: '#0d0d0f', foreground: '#b4b4bc', cursor: '#4f67ff' },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);

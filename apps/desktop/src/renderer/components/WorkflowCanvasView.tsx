@@ -9,7 +9,7 @@ import type {
   WorkflowStepSpec,
 } from '@sapcode/contracts';
 import type { CoreApiClient } from '../api.js';
-import { IconPlay, IconPlus, IconRefresh, IconTrash, IconWorkflow } from './Icons.js';
+import { IconCheck, IconCpu, IconPlay, IconPlus, IconRefresh, IconShield, IconTerminal, IconTrash, IconWorkflow } from './Icons.js';
 
 interface WorkflowCanvasViewProps {
   readonly api: CoreApiClient | null;
@@ -656,7 +656,7 @@ export function WorkflowCanvasView(props: WorkflowCanvasViewProps): React.ReactE
                     key={st.stepKey}
                     role="button"
                     tabIndex={0}
-                    className={`wf-node ${isSelected ? 'selected' : ''}`}
+                    className={`wf-node ${isSelected ? 'selected' : ''} ${st.kind === 'manual_approval' ? 'wf-node-gate' : ''}`}
                     style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${NODE_W}px`, height: `${NODE_H}px` }}
                     onMouseDown={(e) => {
                       setSelectedStepKey(st.stepKey);
@@ -680,14 +680,33 @@ export function WorkflowCanvasView(props: WorkflowCanvasViewProps): React.ReactE
                     <span className="wf-socket wf-socket-in" />
                     <span className="wf-socket wf-socket-out" />
                     <div className="wf-node-hdr">
-                      <span className="status-pill">{st.kind}</span>
+                      <span className="wf-step-idx mono">
+                        STEP {String(steps.indexOf(st) + 1).padStart(2, '0')}
+                      </span>
                       {runStep ? (
-                        <span className={`status-pill status-${runStep.status}`}>{runStep.status}</span>
+                        <span className={`wf-step-state mono st-${runStep.status}`}>
+                          ● {runStep.status}
+                        </span>
                       ) : (
-                        <span className="mono muted">{st.condition}</span>
+                        <span className="wf-step-state mono muted">
+                          {st.kind === 'manual_approval' ? 'gate' : st.condition}
+                        </span>
                       )}
                     </div>
-                    <div className="wf-node-title">{st.name}</div>
+                    <div className="wf-node-head-v4">
+                      <span className="wf-node-ic" aria-hidden="true">
+                        {st.kind === 'quality_gate' ? (
+                          <IconCheck size={12} />
+                        ) : st.kind === 'manual_approval' ? (
+                          <IconShield size={12} />
+                        ) : st.kind === 'agent_turn' ? (
+                          <IconCpu size={12} />
+                        ) : (
+                          <IconTerminal size={12} />
+                        )}
+                      </span>
+                      <span className="wf-node-title">{st.name}</span>
+                    </div>
                     <div className="wf-node-sub mono">
                       {st.stepKey} · {summary}
                     </div>
@@ -696,6 +715,82 @@ export function WorkflowCanvasView(props: WorkflowCanvasViewProps): React.ReactE
               })}
             </div>
           </div>
+
+          {!jsonOpen ? (
+            <div className="wf-trace-strip" aria-label="Live workflow step trace">
+              <div className="wf-trace-head">
+                <div className="wf-trace-hl">
+                  <IconTerminal size={12} />
+                  <span>
+                    Live Run Trace · {selectedStep ? selectedStep.name : 'Workflow'}
+                  </span>
+                  <span className="mono muted" style={{ fontSize: '10.5px', fontWeight: 400 }}>
+                    Seatbelt enforced · {steps.length} steps
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  onClick={() => setInspectorTab('runs')}
+                >
+                  Open runs →
+                </button>
+              </div>
+              <div className="wf-trace-body mono">
+                {(() => {
+                  const activeRunStep =
+                    selectedStep && latestRunForSelected
+                      ? latestRunForSelected.steps.find((rs) => rs.stepKey === selectedStep.stepKey)
+                      : undefined;
+                  if (activeRunStep) {
+                    return (
+                      <>
+                        <div className="wf-trace-line">
+                          <span className="muted">status:</span>{' '}
+                          <span className={`wf-step-state st-${activeRunStep.status}`}>
+                            ● {activeRunStep.status}
+                          </span>{' '}
+                          <span className="muted">
+                            · attempt {activeRunStep.attempt}
+                            {activeRunStep.exitCode !== undefined && activeRunStep.exitCode !== null
+                              ? ` · exit ${activeRunStep.exitCode}`
+                              : ''}
+                          </span>
+                        </div>
+                        {activeRunStep.output ? (
+                          <div className="wf-trace-line wf-trace-out">{activeRunStep.output}</div>
+                        ) : activeRunStep.error ? (
+                          <div className="wf-trace-line" style={{ color: 'var(--danger)' }}>
+                            {activeRunStep.error}
+                          </div>
+                        ) : (
+                          <div className="wf-trace-line muted">Waiting for step output…</div>
+                        )}
+                      </>
+                    );
+                  }
+                  if (selectedStep) {
+                    return (
+                      <>
+                        <div className="wf-trace-line">
+                          <span className="muted">$</span>{' '}
+                          {selectedStep.command
+                            ? `${selectedStep.command} ${selectedStep.args.join(' ')}`
+                            : selectedStep.kind === 'manual_approval'
+                              ? `approval gate — ${selectedStep.approvalMessage ?? 'Manual review required'}`
+                              : selectedStep.prompt ?? `step ${selectedStep.stepKey}`}
+                        </div>
+                        <div className="wf-trace-line muted">
+                          preflight ready · kind={selectedStep.kind} · condition={selectedStep.condition} · timeout={selectedStep.timeoutMs}ms · retries={selectedStep.maxRetries}
+                        </div>
+                      </>
+                    );
+                  }
+                  return <div className="wf-trace-line muted">Select a DAG step to inspect live execution trace.</div>;
+                })()}
+              </div>
+            </div>
+          ) : null}
         </div>
 
         {jsonOpen ? (

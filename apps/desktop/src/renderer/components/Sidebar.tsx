@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { AgentDescriptor, Project, Session, WorktreeInfo } from '@sapcode/contracts';
 import {
+  AgentMarkBadge,
   IconBlocks,
   IconBot,
   IconChevronDown,
@@ -133,32 +134,21 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
       <div className="sb-chrome">
         <div className="sb-brand">
           <SapCodeMark size={18} />
-          <span className="sb-brand-name">sapcode</span>
+          <span className="sb-brand-name">SapCode</span>
         </div>
 
-        <div className="sb-chrome-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            title="Command Palette (⌘K)"
-            aria-label="Open command palette"
-            onClick={props.onOpenPalette}
-          >
-            <IconSearch size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Collapse Sidebar (⌘B)"
-            aria-label="Collapse sidebar"
-            onClick={props.onToggleSidebar}
-          >
-            <IconPanelLeft size={13} />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          title="Collapse Sidebar (⌘B)"
+          aria-label="Collapse sidebar"
+          onClick={props.onToggleSidebar}
+        >
+          <IconPanelLeft size={14} />
+        </button>
       </div>
 
-      <div className="sb-cta-wrap">
+      <div className="sb-actions-row">
         <button
           type="button"
           className="new-thread-btn"
@@ -179,6 +169,15 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
             <span>{props.selectedProjectId ? 'New thread' : 'Open repository'}</span>
           </span>
           <kbd className="quiet-kbd">⌘N</kbd>
+        </button>
+        <button
+          type="button"
+          className="btn-search-square"
+          title="Command Palette (⌘K)"
+          aria-label="Open command palette"
+          onClick={props.onOpenPalette}
+        >
+          <IconSearch size={13} />
         </button>
       </div>
 
@@ -471,30 +470,25 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                                   <>
                                     <button
                                       type="button"
-                                      className={`sb-thread-btn ${isSessAct ? 'active' : ''}`}
+                                      className={`sb-thread-btn sb-thread-btn-v4 ${isSessAct ? 'active' : ''} ${s.title.startsWith('[SubAgent') ? 'sb-thread-sub' : ''}`}
                                       onClick={() => props.onSelectSession(s.id)}
+                                      title={`${s.title} (${s.runtimeId} · ${s.status})`}
                                     >
-                                      {isSessAct ? (
-                                        <span className="sb-active-bar" />
-                                      ) : (
-                                        <span className={`sb-status-dot st-${s.status}`} />
-                                      )}
-                                      <span className="sb-thread-col">
-                                        <span className="sb-thread-title">
-                                          {isPinned ? (
-                                            <span className="sb-pin-indicator" title="Pinned thread">
-                                              <IconPin size={10} />
-                                            </span>
-                                          ) : null}
-                                          {s.title}
-                                        </span>
-                                        <span className="sb-thread-meta">
-                                          {s.runtimeId} · {s.status}
-                                          {s.status === 'awaiting_approval' ? (
-                                            <span className="sb-attention-pill">Approval</span>
-                                          ) : null}
-                                        </span>
+                                      {isSessAct ? <span className="sb-active-bar" /> : null}
+                                      <AgentMarkBadge runtimeId={s.runtimeId} size={17} />
+                                      <span className="sb-thread-title-v4">
+                                        {isPinned ? (
+                                          <span className="sb-pin-indicator" title="Pinned thread">
+                                            <IconPin size={10} />
+                                          </span>
+                                        ) : null}
+                                        {s.title}
                                       </span>
+                                      {s.status === 'awaiting_approval' ? (
+                                        <span className="sb-attention-pill">Approval</span>
+                                      ) : (
+                                        <span className={`sb-status-dot sb-status-dot-r st-${s.status}`} />
+                                      )}
                                     </button>
                                     <div className="sb-hover-actions">
                                       <button
@@ -677,17 +671,22 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
         <div className="sb-bottom-tools">
           <button
             type="button"
-            className="icon-btn"
-            title={props.theme === 'dark' ? 'Switch to Alabaster Light' : 'Switch to Obsidian Dark'}
+            className="util-theme util-theme-btn"
+            title={props.theme === 'dark' ? 'Switch to Porcelain Light' : 'Switch to Obsidian Dark'}
             aria-label="Toggle color theme"
             onClick={props.onToggleTheme}
           >
-            {props.theme === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+            <span className={`u-tbtn ${props.theme === 'dark' ? 'on' : ''}`}>
+              <IconMoon size={12} />
+            </span>
+            <span className={`u-tbtn ${props.theme === 'light' ? 'on' : ''}`}>
+              <IconSun size={12} />
+            </span>
           </button>
 
           <button
             type="button"
-            className="btn-danger-ghost btn-xs"
+            className="btn-stop-quiet"
             title="Emergency Stop all sessions & PTYs"
             onClick={props.onEmergencyStop}
           >
