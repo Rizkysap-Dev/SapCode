@@ -133,7 +133,7 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
       <div className="sb-chrome">
         <div className="sb-brand">
           <SapCodeMark size={18} />
-          <span className="sb-brand-name">sapcode</span>
+          <span className="sb-brand-name">SapCode</span>
         </div>
 
         <div className="sb-chrome-actions">
@@ -675,19 +675,24 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
         })}
 
         <div className="sb-bottom-tools">
-          <button
-            type="button"
-            className="icon-btn"
-            title={props.theme === 'dark' ? 'Switch to Alabaster Light' : 'Switch to Obsidian Dark'}
-            aria-label="Toggle color theme"
-            onClick={props.onToggleTheme}
-          >
-            {props.theme === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-          </button>
+          <div className="util-theme" role="group" aria-label="Theme mode">
+            <button
+              type="button"
+              className={`u-tbtn ${props.theme === 'dark' ? 'on' : ''}`}
+              title={props.theme === 'dark' ? 'Switch to Porcelain Light' : 'Switch to Obsidian Dark'}
+              aria-label="Toggle color theme"
+              onClick={props.onToggleTheme}
+            >
+              {props.theme === 'dark' ? <IconMoon size={12} /> : <IconSun size={12} />}
+            </button>
+            <span className="u-tbtn-label mono">
+              {props.theme === 'dark' ? 'Dark' : 'Light'}
+            </span>
+          </div>
 
           <button
             type="button"
-            className="btn-danger-ghost btn-xs"
+            className="btn-stop-quiet"
             title="Emergency Stop all sessions & PTYs"
             onClick={props.onEmergencyStop}
           >

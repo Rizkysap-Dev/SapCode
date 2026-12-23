@@ -1,49 +1,65 @@
-/* SapCode Studio — Flagship: Obsidian Minimalist × Alabaster Light */
+/* SapCode v4.1 Master Suite — Carbon-Graphite Obsidian Dark × Sunlit Porcelain Light */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Core Architectural Tokens (Obsidian Minimalist) */
-  --bg-canvas: #0e0e10;
-  --bg-chrome: #080809;
-  --bg-panel: #111113;
-  --bg-well: #0a0a0c;
-  --bg-elevated: #151518;
-  --bg-subtle: #18181c;
+  /* Core Architectural Tokens (v4.1 Carbon-Graphite Obsidian) */
+  --bg-chrome: #0c0c0e;
+  --bg-sidebar: #101012;
+  --bg-canvas: #131315;
+  --bg-panel: #17171a;
+  --bg-well: #0d0d0f;
+  --bg-elevated: #1e1e22;
+  --bg-subtle: rgba(255, 255, 255, 0.055);
 
-  --line-hairline: #1c1c20;
-  --line-subtle: #232328;
-  --line-strong: #34343d;
+  --line-hairline: rgba(255, 255, 255, 0.072);
+  --line-subtle: rgba(255, 255, 255, 0.088);
+  --line-strong: rgba(255, 255, 255, 0.125);
 
-  --ink-primary: #f4f4f5;
-  --ink-secondary: #a1a1aa;
+  --ink-primary: #ededef;
+  --ink-secondary: #9a9aa2;
+  --ink-prose: #c9c9d0;
   --ink-muted: #63636b;
-  --ink-faint: #52525b;
+  --ink-faint: #484850;
 
-  --cta-bg: #f4f4f5;
+  --cta-bg: #ededef;
   --cta-bg-hover: #ffffff;
-  --cta-ink: #09090b;
+  --cta-ink: #0c0c0e;
 
-  --brand: #4e8eff;
-  --brand-hover: #6ea2ff;
+  --brand: #4f67ff;
+  --brand-hover: #667bff;
   --brand-soft: rgba(255, 255, 255, 0.06);
 
-  --ok: #4ade80;
-  --ok-soft: rgba(34, 197, 94, 0.1);
-  --warn: #a1a1aa;
-  --warn-soft: rgba(161, 161, 170, 0.1);
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.11);
+  --warn: #eab308;
+  --warn-soft: rgba(234, 179, 8, 0.12);
   --danger: #f87171;
-  --danger-soft: rgba(239, 68, 68, 0.1);
+  --danger-soft: rgba(248, 113, 113, 0.11);
 
-  --diff-add-bg: rgba(34, 197, 94, 0.08);
-  --diff-add-ink: #bbf7d0;
-  --diff-del-bg: rgba(239, 68, 68, 0.08);
+  --diff-add-bg: rgba(52, 211, 153, 0.085);
+  --diff-add-ink: #86efac;
+  --diff-del-bg: rgba(248, 113, 113, 0.085);
   --diff-del-ink: #fca5a5;
+
+  --pmark-bg: rgba(255, 255, 255, 0.065);
+  --pmark-claude: #e2b887;
+  --pmark-gemini: #93c5fd;
+  --pmark-codex: #ededef;
+  --pmark-antigravity: #4f67ff;
+  --pmark-ollama: #c9c9d0;
+
+  --dot-grid: rgba(255, 255, 255, 0.065);
+  --stage-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --stage-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --composer-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --modal-bg: #18181b;
+  --scrim-bg: rgba(8, 8, 10, 0.56);
 
   /* Backward-compatible semantic aliases */
   --bg: var(--bg-canvas);
-  --bg-rail: var(--bg-chrome);
+  --bg-rail: var(--bg-sidebar);
   --surface: var(--bg-panel);
   --surface-elevated: var(--bg-elevated);
   --surface-hover: var(--bg-subtle);
@@ -55,58 +71,74 @@
   --accent: var(--ink-primary);
   --accent-hover: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.06);
-  --focus: #52525b;
+  --focus: rgba(255, 255, 255, 0.22);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.55);
-  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.72);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.52);
+  --shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.72);
 
-  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
 [data-theme='light'] {
   color-scheme: light;
 
-  /* Alabaster Light */
+  /* Sunlit Porcelain Light (v4.1) */
+  --bg-chrome: #ecece8;
+  --bg-sidebar: #f6f6f3;
   --bg-canvas: #ffffff;
-  --bg-chrome: #f2f2f4;
-  --bg-panel: #fafafb;
-  --bg-well: #f8f8fa;
-  --bg-elevated: #ffffff;
-  --bg-subtle: #efeff2;
+  --bg-panel: #f8f8f6;
+  --bg-well: #f6f6f3;
+  --bg-elevated: #efefeb;
+  --bg-subtle: rgba(18, 19, 22, 0.045);
 
-  --line-hairline: #e4e4e7;
-  --line-subtle: #d4d4d8;
-  --line-strong: #a1a1aa;
+  --line-hairline: rgba(18, 19, 22, 0.085);
+  --line-subtle: rgba(18, 19, 22, 0.105);
+  --line-strong: rgba(18, 19, 22, 0.14);
 
-  --ink-primary: #09090b;
-  --ink-secondary: #52525b;
-  --ink-muted: #71717a;
-  --ink-faint: #a1a1aa;
+  --ink-primary: #141416;
+  --ink-secondary: #585a62;
+  --ink-prose: #2c2d33;
+  --ink-muted: #8a8d96;
+  --ink-faint: #a3a6ae;
 
-  --cta-bg: #09090b;
-  --cta-bg-hover: #18181b;
+  --cta-bg: #141416;
+  --cta-bg-hover: #242529;
   --cta-ink: #ffffff;
 
-  --brand: #2563eb;
-  --brand-hover: #1d4ed8;
-  --brand-soft: rgba(9, 9, 11, 0.06);
+  --brand: #455ce9;
+  --brand-hover: #364ad1;
+  --brand-soft: rgba(18, 19, 22, 0.055);
 
-  --ok: #15803d;
-  --ok-soft: rgba(22, 163, 74, 0.09);
-  --warn: #52525b;
-  --warn-soft: rgba(82, 82, 91, 0.08);
-  --danger: #b91c1c;
-  --danger-soft: rgba(220, 38, 38, 0.08);
+  --ok: #16a34a;
+  --ok-soft: rgba(22, 163, 74, 0.1);
+  --warn: #c27803;
+  --warn-soft: rgba(194, 120, 3, 0.1);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.09);
 
-  --diff-add-bg: rgba(22, 163, 74, 0.09);
+  --diff-add-bg: rgba(22, 163, 74, 0.085);
   --diff-add-ink: #15803d;
   --diff-del-bg: rgba(220, 38, 38, 0.08);
   --diff-del-ink: #b91c1c;
 
+  --pmark-bg: #efefeb;
+  --pmark-claude: #b45309;
+  --pmark-gemini: #2563eb;
+  --pmark-codex: #141416;
+  --pmark-antigravity: #455ce9;
+  --pmark-ollama: #585a62;
+
+  --dot-grid: rgba(18, 19, 22, 0.085);
+  --stage-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --stage-shadow: 0 8px 28px rgba(0, 0, 0, 0.045);
+  --composer-shadow: 0 6px 20px rgba(0, 0, 0, 0.05);
+  --modal-bg: #ffffff;
+  --scrim-bg: rgba(20, 20, 22, 0.34);
+
   --bg: var(--bg-canvas);
-  --bg-rail: var(--bg-chrome);
+  --bg-rail: var(--bg-sidebar);
   --surface: var(--bg-panel);
   --surface-elevated: var(--bg-elevated);
   --surface-hover: var(--bg-subtle);
@@ -116,13 +148,13 @@
   --text-secondary: var(--ink-secondary);
   --text-muted: var(--ink-muted);
   --accent: var(--ink-primary);
-  --accent-hover: #18181b;
-  --accent-soft: rgba(9, 9, 11, 0.06);
-  --focus: #a1a1aa;
+  --accent-hover: #242529;
+  --accent-soft: rgba(18, 19, 22, 0.055);
+  --focus: rgba(18, 19, 22, 0.24);
 
-  --shadow-sm: 0 1px 2px rgba(9, 9, 11, 0.05);
-  --shadow-md: 0 8px 24px rgba(9, 9, 11, 0.08);
-  --shadow-lg: 0 20px 56px rgba(9, 9, 11, 0.14);
+  --shadow-sm: 0 1px 2px rgba(18, 19, 22, 0.05);
+  --shadow-md: 0 8px 24px rgba(18, 19, 22, 0.075);
+  --shadow-lg: 0 24px 64px rgba(18, 19, 22, 0.14);
 }
 
 *,
@@ -139,17 +171,18 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-canvas);
+  background: var(--bg-chrome);
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.48;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 .mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .muted {
@@ -4392,10 +4425,802 @@ textarea:focus {
   border: 1px solid var(--line-hairline);
 }
 
-.subagent-drawer {
-  margin-bottom: 8px;
-  padding: 10px 12px;
+/* ============================================================================
+   SAPCODE v4.1 MASTER SUITE — OVERRIDES & VISUAL POLISH
+   Carbon-Graphite Obsidian Dark × Sunlit Porcelain Light
+   Zero AI Slop · Inset Rounded Stage · Monochrome CTA + Cobalt Anchor
+   ============================================================================ */
+
+/* Global tabular numerals for metrics, timestamps, tables & diffs */
+.kpi-value,
+.status-pill,
+.kbd-table td,
+.kbd-table th,
+.git-stat,
+.sheet-branch-mono,
+.sb-thread-meta,
+.quiet-status-strip,
+.quota-meta,
+.cmd-kbd {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Zero-glow crisp status dots */
+.dot {
+  width: 6px;
+  height: 6px;
+  box-shadow: none !important;
+}
+
+.dot.ok {
+  background: var(--ok);
+  box-shadow: none !important;
+}
+
+/* Quiet Sidebar (v4.1 Recessed Chrome Rail) */
+.quiet-sidebar {
+  background: var(--bg-chrome);
+  padding: 10px 10px 8px 12px;
+  gap: 10px;
+}
+
+.quiet-sidebar.darwin {
+  padding-top: 34px;
+}
+
+.sb-brand-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+}
+
+.new-thread-btn {
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+[data-theme='light'] .new-thread-btn {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.new-thread-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--line-strong);
+}
+
+.sb-nested-threads {
+  gap: 2px;
+  padding-left: 10px;
+  margin-left: 10px;
+  border-left: 1px solid var(--line-hairline);
+}
+
+.sb-thread-wrap {
+  border-radius: 6px;
+}
+
+.sb-thread-wrap:hover {
+  background: var(--bg-subtle);
+}
+
+.sb-thread-wrap.active {
+  background: var(--bg-elevated);
+}
+
+[data-theme='light'] .sb-thread-wrap.active {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.sb-active-bar {
+  width: 2px;
+  left: 1px;
+  top: 7px;
+  bottom: 7px;
+  background: var(--brand);
+}
+
+.sb-status-dot {
+  width: 6px;
+  height: 6px;
+  box-shadow: none !important;
+}
+
+.sb-status-dot.st-awaiting_approval {
+  background: var(--warn);
+  box-shadow: none !important;
+}
+
+.sb-status-dot.st-running {
+  background: var(--ok);
+}
+
+.quiet-utility-nav {
+  border-top: 1px solid var(--line-hairline);
+  padding-top: 8px;
+  gap: 1px;
+}
+
+.quiet-nav-btn {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.quiet-nav-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.quiet-nav-btn.active {
+  background: var(--bg-elevated);
+  border-color: transparent;
+  color: var(--ink-primary);
+}
+
+[data-theme='light'] .quiet-nav-btn.active {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.quiet-nav-btn.active .brand-ico {
+  color: var(--brand);
+}
+
+.sb-bottom-tools {
+  border-top: 1px solid var(--line-hairline);
+  padding-top: 8px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.util-theme {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  border-radius: 6px;
+  padding: 2px 8px 2px 2px;
+}
+
+[data-theme='light'] .util-theme {
+  background: var(--bg-canvas);
+}
+
+.u-tbtn {
+  width: 24px;
+  height: 21px;
+  padding: 0;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.u-tbtn.on {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
+.u-tbtn:hover:not(:disabled) {
+  color: var(--ink-primary);
+}
+
+.u-tbtn-label {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.btn-stop-quiet {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.btn-stop-quiet:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Inset Rounded Workspace Stage (v4.1 Signature Architecture) */
+.sheet-wrapper {
+  padding: 6px 6px 0 0;
+}
+
+.sheet-wrapper.sidebar-collapsed {
+  padding-left: 6px;
+}
+
+.floating-sheet {
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--stage-shadow);
+}
+
+.sheet-header {
+  height: 43px;
+  padding: 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.sheet-crumb {
+  color: var(--ink-muted);
+  font-size: 12.5px;
+}
+
+.sheet-title {
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.sheet-branch-mono {
+  background: transparent;
+  border: none;
+  padding: 0 4px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.segmented-tabs {
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--line-hairline);
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.seg-btn.active {
+  background: var(--bg-elevated);
+  border-color: transparent;
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+[data-theme='light'] .seg-btn.active {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* Bottom 26px Statusbar */
+.quiet-status-strip {
+  height: 26px;
+  background: var(--bg-chrome);
+  border-top: none;
+  padding: 0 14px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.quiet-status-strip .dot {
+  width: 5.5px;
+  height: 5.5px;
+}
+
+/* Monochrome Primary CTAs (Dark #EDEDEF / Light #141416) */
+.btn-cta,
+.btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-color: transparent;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.btn-cta:hover:not(:disabled),
+.btn-primary:hover:not(:disabled) {
+  background: var(--cta-bg-hover);
+  color: var(--cta-ink);
+  border-color: transparent;
+}
+
+.btn-secondary {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  border-color: var(--line-hairline);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--line-strong);
+}
+
+/* Bespoke Provider Marks (Restrained v4.1 Signatures) */
+.agent-mark-badge {
+  border-radius: 5px;
+  background: var(--pmark-bg);
+  border: 1px solid var(--line-hairline);
+  color: var(--ink-secondary);
+}
+
+.agent-mark-badge.pmark-claude {
+  color: var(--pmark-claude);
+}
+
+.agent-mark-badge.pmark-gemini {
+  color: var(--pmark-gemini);
+}
+
+.agent-mark-badge.pmark-codex {
+  color: var(--pmark-codex);
+}
+
+.agent-mark-badge.pmark-antigravity {
+  color: var(--pmark-antigravity);
+}
+
+.agent-mark-badge.pmark-ollama {
+  color: var(--pmark-ollama);
+}
+
+/* Thread Subbar, Chat Timeline & Composer (v4.1 Screens 01 & 12) */
+.thread-subbar {
+  min-height: 34px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--line-hairline);
+  padding: 4px 20px;
+}
+
+.bubble-user,
+.msg-user {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  border-radius: 9px;
+  padding: 12px 15px;
+}
+
+.md-body {
+  color: var(--ink-prose);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.md-body code {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11.5px;
+}
+
+/* 1-Line 429 Auto-Failover Notice (v4.1 .failover-row) */
+.failover-notice {
+  background: transparent;
+  border: none;
+  border-left: 2px solid var(--warn);
+  border-radius: 0;
+  padding: 4px 6px 4px 12px;
+  margin: 4px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+/* Sub-Agent Cards & Drawer */
+.subagent-strip {
+  gap: 6px;
+}
+
+.subagent-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
   border-radius: 8px;
+  padding: 10px 13px;
+}
+
+.subagent-drawer {
   background: var(--bg-panel);
   border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  box-shadow: var(--shadow-md);
+}
+
+/* Composer Dock (v4.1 Elevated Neutral Card + Square-Rounded Send Button) */
+.zen-composer {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  box-shadow: var(--composer-shadow);
+}
+
+[data-theme='light'] .zen-composer {
+  background: var(--bg-canvas);
+}
+
+.zen-composer:focus-within {
+  border-color: var(--focus);
+}
+
+.zen-send-circle {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border: none;
+  box-shadow: none;
+}
+
+.zen-send-circle:hover:not(:disabled) {
+  background: var(--cta-bg-hover);
+}
+
+/* Onboarding Launcher (v4.1 Screen 10) */
+.zen-mark-tile {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--stage-inset-highlight);
+}
+
+.zen-headline {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+}
+
+.zen-subtitle {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.zen-launch-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  border-radius: 9px;
+}
+
+.zen-launch-card:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--line-strong);
+}
+
+/* Right Inspector, Git Workbench, Explorer & Preview (v4.1 Screens 01, 02, 12) */
+.workspace-drawer.inspector-only {
+  background: var(--bg-sidebar);
+  border-left: 1px solid var(--line-hairline);
+}
+
+.git-workbench {
+  background: var(--bg-sidebar);
+}
+
+.git-topbar {
+  min-height: 34px;
+  border-bottom: 1px solid var(--line-hairline);
+  background: var(--bg-sidebar);
+}
+
+.git-commit-box {
+  border-top: 1px solid var(--line-hairline);
+  background: var(--bg-sidebar);
+}
+
+/* Rust PTY Dock */
+.pty-dock {
+  background: var(--bg-well);
+  border-top: 1px solid var(--line-strong);
+}
+
+.pty-dock-header {
+  height: 32px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+/* Command Palette & External Import (v4.1 Screen 03 Neutral Glass) */
+.cmd-backdrop {
+  background: var(--scrim-bg);
+}
+
+.cmd-modal-spotlight {
+  background: var(--modal-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg), var(--stage-inset-highlight);
+}
+
+.cmd-item.active {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
+.cmd-active-bar {
+  background: var(--brand);
+}
+
+/* Workflows DAG Dot-Grid Canvas & Node Hairline Accent (v4.1 Screen 05) */
+.wf-canvas-scroll {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.wf-node {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  border-radius: 9px;
+}
+
+.wf-node.selected {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.wf-node.selected::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  background: var(--brand);
+  border-radius: 2px;
+}
+
+.wf-node-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wf-node-hdr .status-pill {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  padding: 2px 6px;
+}
+
+.wf-node-hdr .mono.muted {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+/* Settings Category Rail & Auto-Failover Priority Chain (v4.1 Screen 08) */
+.settings-nav {
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--line-hairline);
+}
+
+.settings-nav-btn {
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.settings-nav-btn.active {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+[data-theme='light'] .settings-nav-btn.active {
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.failover-step-row {
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 0;
+  background: var(--bg-panel);
+  border: none;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.failover-step-row:first-child {
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+}
+
+.failover-step-row:last-child {
+  border-bottom: none;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+/* Usage & Quota Dashboard — Swiss Editorial Ledger (v4.1 Screen 09) */
+.kpi-grid-4 {
+  gap: 0;
+  border: 1px solid var(--line-hairline);
+  border-radius: 9px;
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.kpi-card {
+  gap: 7px;
+  padding: 20px 22px 18px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--line-hairline);
+}
+
+.kpi-card:last-child {
+  border-right: none;
+}
+
+@media (max-width: 780px) {
+  .kpi-card {
+    border-bottom: 1px solid var(--line-hairline);
+  }
+}
+
+.kpi-value {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  color: var(--ink-primary);
+}
+
+.kbd-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.kbd-table th {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+  color: var(--ink-muted);
+  border-bottom: 1px solid var(--line-hairline);
+  padding: 8px 10px;
+}
+
+.kbd-table td {
+  padding: 10px 10px;
+  border-bottom: 1px solid var(--line-hairline);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+}
+
+.kbd-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Compare Arena & Swarm Cards (v4.1 Screens 04 & 11) */
+.studio-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-hairline);
+  border-radius: 9px;
+}
+
+.status-pill {
+  font-variant-numeric: tabular-nums;
+  box-shadow: none !important;
+}
+
+.status-pill.status-running {
+  border-color: rgba(79, 103, 255, 0.35);
+  color: var(--brand);
+  background: rgba(79, 103, 255, 0.1);
+}
+
+.status-pill.status-succeeded {
+  border-color: rgba(52, 211, 153, 0.28);
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.status-pill.status-failed {
+  border-color: rgba(248, 113, 113, 0.3);
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* Usage Share Bar (v4.1 3px Swiss Hairline Bar) */
+.usage-bar-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-hairline);
+  overflow: hidden;
+  margin-top: 5px;
+}
+
+.usage-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ink-primary);
+  transition: width 180ms ease;
+}
+
+.usage-bar-fill.brand {
+  background: var(--brand);
+}
+
+.usage-bar-fill.warn {
+  background: var(--warn);
+}
+
+/* Arena Diff & Swarm Running Edge */
+.arena-diff-pre {
+  background: var(--bg-well);
+  border: 1px solid var(--line-hairline);
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.swarm-run-card-running {
+  position: relative;
+}
+
+.swarm-run-card-running::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+
+/* Clean Scrollbars on Light Porcelain */
+[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background: rgba(18, 19, 22, 0.14);
+}
+
+[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(18, 19, 22, 0.26);
 }

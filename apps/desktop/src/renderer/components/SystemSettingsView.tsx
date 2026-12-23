@@ -769,7 +769,10 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
             </div>
 
             <div className="studio-card stack-form">
-              <strong>Usage by Runtime</strong>
+              <div className="item-row">
+                <strong>Usage by Runtime</strong>
+                <span className="item-sub mono">SQLite ledger · tabular metrics</span>
+              </div>
               {!usageSummary || usageSummary.byRuntime.length === 0 ? (
                 <div className="item-sub">No runtime turns recorded in SQLite yet.</div>
               ) : (
@@ -777,31 +780,57 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                   <thead>
                     <tr>
                       <th>Runtime</th>
-                      <th>Sessions</th>
-                      <th>Turns</th>
-                      <th>Input Tokens</th>
-                      <th>Output Tokens</th>
-                      <th>Avg Latency</th>
+                      <th style={{ textAlign: 'right' }}>Sessions</th>
+                      <th style={{ textAlign: 'right' }}>Turns</th>
+                      <th style={{ textAlign: 'right' }}>Input Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Output Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Avg Latency</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {usageSummary.byRuntime.map((rt) => (
-                      <tr key={rt.runtimeId}>
-                        <td className="mono">{rt.runtimeId}</td>
-                        <td className="mono">{rt.sessions}</td>
-                        <td className="mono">{rt.turns}</td>
-                        <td className="mono">{rt.inputTokens.toLocaleString()}</td>
-                        <td className="mono">{rt.outputTokens.toLocaleString()}</td>
-                        <td className="mono">{rt.avgLatencyMs}ms</td>
-                      </tr>
-                    ))}
+                    {usageSummary.byRuntime.map((rt) => {
+                      const totalTok = rt.inputTokens + rt.outputTokens;
+                      const grandTok = Math.max(
+                        1,
+                        (usageSummary.totalInputTokens ?? 0) + (usageSummary.totalOutputTokens ?? 0),
+                      );
+                      const pct = Math.min(100, Math.round((totalTok / grandTok) * 100));
+                      return (
+                        <tr key={rt.runtimeId}>
+                          <td>
+                            <div className="header-actions" style={{ gap: '8px', flexWrap: 'nowrap' }}>
+                              <AgentMarkBadge runtimeId={rt.runtimeId} size={18} />
+                              <div style={{ minWidth: '100px', flex: 1 }}>
+                                <div className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                  {rt.runtimeId}
+                                </div>
+                                <div className="usage-bar-track">
+                                  <div
+                                    className={`usage-bar-fill ${pct >= 60 ? 'brand' : ''}`}
+                                    style={{ width: `${Math.max(2, pct)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.sessions}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.turns}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.inputTokens.toLocaleString()}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.outputTokens.toLocaleString()}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{rt.avgLatencyMs}ms</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
             </div>
 
             <div className="studio-card stack-form">
-              <strong>Usage by Project</strong>
+              <div className="item-row">
+                <strong>Usage by Project</strong>
+                <span className="item-sub mono">Workspace totals</span>
+              </div>
               {!usageSummary || usageSummary.byProject.length === 0 ? (
                 <div className="item-sub">No project sessions recorded yet.</div>
               ) : (
@@ -809,20 +838,20 @@ export function SystemSettingsView(props: SystemSettingsViewProps): React.ReactE
                   <thead>
                     <tr>
                       <th>Project</th>
-                      <th>Sessions</th>
-                      <th>Turns</th>
-                      <th>Input Tokens</th>
-                      <th>Output Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Sessions</th>
+                      <th style={{ textAlign: 'right' }}>Turns</th>
+                      <th style={{ textAlign: 'right' }}>Input Tokens</th>
+                      <th style={{ textAlign: 'right' }}>Output Tokens</th>
                     </tr>
                   </thead>
                   <tbody>
                     {usageSummary.byProject.map((pr) => (
                       <tr key={pr.projectId}>
-                        <td>{pr.projectName}</td>
-                        <td className="mono">{pr.sessions}</td>
-                        <td className="mono">{pr.turns}</td>
-                        <td className="mono">{pr.inputTokens.toLocaleString()}</td>
-                        <td className="mono">{pr.outputTokens.toLocaleString()}</td>
+                        <td style={{ fontWeight: 500 }}>{pr.projectName}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.sessions}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.turns}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.inputTokens.toLocaleString()}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{pr.outputTokens.toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>

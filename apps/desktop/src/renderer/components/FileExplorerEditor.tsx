@@ -30,25 +30,25 @@ interface OpenEditorTab {
 }
 
 const obsidianHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#60a5fa' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#6ee7b7' },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#fbbf24' },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#c4b5fd' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#86efac' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#eab308' },
   { tag: [tags.propertyName, tags.attributeName], color: '#93c5fd' },
-  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#f4f4f5' },
-  { tag: [tags.typeName, tags.className], color: '#38bdf8' },
-  { tag: tags.comment, color: '#71717a', fontStyle: 'italic' },
-  { tag: [tags.punctuation, tags.bracket], color: '#a1a1aa' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#93c5fd' },
+  { tag: [tags.typeName, tags.className], color: '#7dd3fc' },
+  { tag: tags.comment, color: '#63636b', fontStyle: 'italic' },
+  { tag: [tags.punctuation, tags.bracket], color: '#9a9aa2' },
 ]);
 
 const porcelainHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#1d4ed8' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#047857' },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#b45309' },
-  { tag: [tags.propertyName, tags.attributeName], color: '#1e40af' },
-  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#09090b' },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#6d28d9' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#15803d' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#c27803' },
+  { tag: [tags.propertyName, tags.attributeName], color: '#1d4ed8' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#1d4ed8' },
   { tag: [tags.typeName, tags.className], color: '#0369a1' },
-  { tag: tags.comment, color: '#71717a', fontStyle: 'italic' },
-  { tag: [tags.punctuation, tags.bracket], color: '#52525b' },
+  { tag: tags.comment, color: '#8a8d96', fontStyle: 'italic' },
+  { tag: [tags.punctuation, tags.bracket], color: '#585a62' },
 ]);
 
 interface FileExplorerEditorProps {
